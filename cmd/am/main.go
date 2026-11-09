@@ -5,22 +5,30 @@ import (
 	"os"
 	"strings"
 
+	"agents_management/internal/auth"
+	"agents_management/internal/config"
 	"agents_management/internal/runner"
 	"agents_management/internal/syncer"
 	"agents_management/internal/untracked"
 	"agents_management/internal/workspace"
 )
 
-const version = "0.1.0"
+const version = "0.2.0"
 
 const rootHelp = `Usage: am <command> [arguments] [options]
 
-Agents Management (am) - Distributed workspace & file synchronization tool.
+Agents Management (am) - Distributed workspace synchronization & trust management tool.
 
-Commands:
+File & Workspace Commands:
   push         Push current Git repository committed history to remote node
   pull         Pull committed Git history from remote node into current repository
   untracked    Synchronize uncommitted & non-ignored files with large-file gatekeeper
+
+Access & Node Management Commands:
+  node         Manage registered target nodes (~/.config/agents-management)
+  grant        Grant node A permission to access node B via SSH key exchange
+  revoke       Revoke node A's permission to access node B
+  listauth     List active inter-node authorization relationships in managed pool
 
 Global Options:
   -h, --help      Show help for am or a specific command
@@ -28,19 +36,85 @@ Global Options:
   -q, --quiet     Suppress non-error output
   --verbose       Show verbose execution logs (including underlying SSH & Git commands)
 
-Context & Directory Resolution:
-  am operates strictly on the Git repository of the current working directory.
-  - Automatically identifies the Git top-level root (even if run inside a subfolder).
-  - Validates that the repository resides under ~/Works/ (macOS, Linux, or Windows).
-  - Matches the identical relative path structure on the remote target host.
-
 Use 'am <command> --help' for detailed information about a specific command.`
+
+const nodeHelp = `Usage: am node <subcommand> [arguments] [options]
+
+Manage managed nodes in ~/.config/agents-management/nodes.json.
+
+Subcommands:
+  add <node>       Register a node into the managed pool
+  rm <node>        Remove a node from the managed pool
+  list             List all registered nodes currently managed by am
+
+Examples:
+  am node add 18835                      # Register node 18835
+  am node rm old-server                  # Unregister node old-server
+  am node list                           # Display all managed nodes`
+
+const grantHelp = `Usage: am grant <from-node> <to-node> [options]
+
+Grant <from-node> direct SSH access to <to-node>.
+
+The controller retrieves or generates <from-node>'s public key,
+and injects it into <to-node>'s authorized_keys with metadata tagging.
+Both nodes are automatically registered into the managed pool if absent.
+Updates local authorization ledger (~/.config/agents-management/auth_ledger.json).
+
+Arguments:
+  <from-node>    Source node name in ~/.ssh/config (requesting access)
+  <to-node>      Destination node name in ~/.ssh/config (granting access)
+
+Options:
+  --no-verify    Skip direct connectivity test after granting access
+  -h, --help     Show this help message
+
+Examples:
+  am grant 18835 linux-worker-01          # Authorize Windows 18835 to access Linux
+  am grant gpu-01 storage-srv --no-verify # Authorize without running probe`
+
+const revokeHelp = `Usage: am revoke <from-node> <to-node> [options]
+
+Revoke <from-node>'s SSH access to <to-node>.
+
+Safely removes <from-node>'s tagged public key from <to-node>'s authorized_keys
+and removes the record from the local authorization ledger.
+
+Arguments:
+  <from-node>    Source node name in ~/.ssh/config (to be revoked)
+  <to-node>      Destination node name in ~/.ssh/config
+
+Options:
+  -h, --help     Show this help message
+
+Examples:
+  am revoke 18835 linux-worker-01        # Revoke 18835's access to linux-worker-01`
+
+const listauthHelp = `Usage: am listauth [node] [options]
+
+List active inter-node SSH authorization status in the managed pool.
+
+Default behavior: directly reads local ledger (~/.config/agents-management/auth_ledger.json).
+With --check: concurrently probes remote nodes in managed pool and shows diff vs local ledger.
+
+Arguments:
+  [node]             Target node name to inspect (optional, directly probes that single node)
+
+Options:
+  --check            Poll remote nodes in managed pool and compare against local ledger (Diff)
+  --json             Output result in JSON format
+  -h, --help         Show this help message
+
+Examples:
+  am listauth                            # Fast view from local authority ledger (0.01s)
+  am listauth --check                    # Concurrently probe remote nodes and show drift table
+  am listauth 18835                      # Directly inspect node 18835's actual authorized_keys`
 
 const pushHelp = `Usage: am push <node> [options]
 
 Push committed Git history of the current repository to a remote node.
 
-The push target is the remote bare repository (~/Works/.bare/<rel_path>.git).
+The push target is the remote bare repository (C:/Works/.bare/... on Windows, ~/Works/.bare/... on POSIX).
 On successful push, am commands the remote host via SSH to fast-forward its workspace.
 If the repository does not exist on the remote host, am automatically initializes it.
 
@@ -53,12 +127,8 @@ Options:
   -f, --force            Force push to remote bare repository (use with caution)
   -h, --help             Show this help message
 
-Dirty Tree Protection:
-  If the remote workspace has uncommitted changes, am preserves the commits
-  in the remote bare repo, halts the workspace merge, and outputs a warning.
-
 Examples:
-  am push gpu-01                           # Push current repo to gpu-01
+  am push 18835                            # Push current repo to 18835
   am push gpu-01 -b dev                    # Push 'dev' branch to gpu-01`
 
 const pullHelp = `Usage: am pull <node> [options]
@@ -73,12 +143,8 @@ Options:
   --rebase               Use rebase instead of fast-forward merge
   -h, --help             Show this help message
 
-Conflict Handling:
-  If incoming commits conflict with local uncommitted changes or divergent history,
-  am outputs a detailed list of conflicted files and pauses for manual resolution.
-
 Examples:
-  am pull gpu-01                           # Pull current project from gpu-01`
+  am pull 18835                            # Pull current project from 18835`
 
 const untrackedHelp = `Usage: am untracked <direction> <node> [options]
 
@@ -98,14 +164,10 @@ Options:
   --delete               Delete destination files that do not exist on the source
   -h, --help             Show this help message
 
-Large File Gatekeeper:
-  Files exceeding --max-size are blocked and reported immediately.
-
 Examples:
-  am untracked push gpu-01                 # Push untracked files via rsync
-  am untracked push gpu-01 --proto tar     # Push untracked files via tar stream pipe
-  am untracked pull gpu-01 --dry-run       # Preview untracked files from remote
-  am untracked push gpu-01 --max-size 50M  # Set file limit to 50MB`
+  am untracked push 18835                 # Push untracked files via rsync
+  am untracked push 18835 --proto tar     # Push untracked files via tar stream pipe
+  am untracked pull 18835 --dry-run       # Preview untracked files from remote`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -145,7 +207,35 @@ func main() {
 	subCmd := remainingArgs[0]
 	subArgs := remainingArgs[1:]
 
+	// 快速子命令帮助响应
+	if showHelp || (len(subArgs) > 0 && (subArgs[0] == "-h" || subArgs[0] == "--help")) {
+		switch subCmd {
+		case "push":
+			fmt.Println(pushHelp)
+		case "pull":
+			fmt.Println(pullHelp)
+		case "untracked":
+			fmt.Println(untrackedHelp)
+		case "node":
+			fmt.Println(nodeHelp)
+		case "grant":
+			fmt.Println(grantHelp)
+		case "revoke":
+			fmt.Println(revokeHelp)
+		case "listauth":
+			fmt.Println(listauthHelp)
+		default:
+			fmt.Println(rootHelp)
+		}
+		os.Exit(0)
+	}
+
 	r := runner.New(verbose, quiet)
+	cfgMgr, err := config.New()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error initializing config manager: %v\n", err)
+		os.Exit(1)
+	}
 
 	switch subCmd {
 	case "push":
@@ -154,8 +244,159 @@ func main() {
 		handlePull(r, subArgs, showHelp)
 	case "untracked":
 		handleUntracked(r, subArgs, showHelp)
+	case "node":
+		handleNode(cfgMgr, subArgs, showHelp)
+	case "grant":
+		handleGrant(r, cfgMgr, subArgs, showHelp)
+	case "revoke":
+		handleRevoke(r, cfgMgr, subArgs, showHelp)
+	case "listauth":
+		handleListAuth(r, cfgMgr, subArgs, showHelp)
 	default:
 		fmt.Fprintf(os.Stderr, "Error: unknown command %q\n\n%s\n", subCmd, rootHelp)
+		os.Exit(1)
+	}
+}
+
+func handleNode(cfg *config.Manager, args []string, globalHelp bool) {
+	if len(args) == 0 || globalHelp || args[0] == "-h" || args[0] == "--help" {
+		fmt.Println(nodeHelp)
+		os.Exit(0)
+	}
+
+	action := args[0]
+	switch action {
+	case "add":
+		if len(args) < 2 {
+			fmt.Fprintln(os.Stderr, "Error: missing node name: am node add <node>")
+			os.Exit(1)
+		}
+		nodeName := args[1]
+		if err := cfg.AddNode(nodeName); err != nil {
+			fmt.Fprintf(os.Stderr, "Error adding node: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("✅ Registered node %s into managed inventory.\n", nodeName)
+	case "rm", "remove", "del":
+		if len(args) < 2 {
+			fmt.Fprintln(os.Stderr, "Error: missing node name: am node rm <node>")
+			os.Exit(1)
+		}
+		nodeName := args[1]
+		if err := cfg.RemoveNode(nodeName); err != nil {
+			fmt.Fprintf(os.Stderr, "Error removing node: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("✅ Removed node %s from managed inventory.\n", nodeName)
+	case "list", "ls":
+		nodes, err := cfg.LoadNodes()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error loading nodes: %v\n", err)
+			os.Exit(1)
+		}
+		if len(nodes) == 0 {
+			fmt.Println("ℹ️  No managed nodes registered yet. Use 'am node add <node>' to add one.")
+			return
+		}
+		fmt.Printf("📋 Managed Nodes Pool (~/.config/agents-management/nodes.json):\n\n")
+		fmt.Printf("%-20s %-25s\n", "NODE NAME", "REGISTERED AT")
+		fmt.Println(strings.Repeat("-", 45))
+		for _, n := range nodes {
+			fmt.Printf("%-20s %-25s\n", n.Name, n.AddedAt)
+		}
+		fmt.Printf("\nTotal %d node(s) in managed inventory.\n", len(nodes))
+	default:
+		fmt.Fprintf(os.Stderr, "Error: unknown node action %q\n\n%s\n", action, nodeHelp)
+		os.Exit(1)
+	}
+}
+
+func handleGrant(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
+	var noVerify bool
+	var positional []string
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "-h" || arg == "--help" || globalHelp {
+			fmt.Println(grantHelp)
+			os.Exit(0)
+		} else if arg == "--no-verify" {
+			noVerify = true
+		} else if !strings.HasPrefix(arg, "-") {
+			positional = append(positional, arg)
+		}
+	}
+
+	if len(positional) < 2 {
+		fmt.Fprintf(os.Stderr, "Error: grant requires <from-node> and <to-node>\n\n%s\n", grantHelp)
+		os.Exit(1)
+	}
+
+	fromNode := positional[0]
+	toNode := positional[1]
+
+	authMgr := auth.New(r, cfg)
+	if err := authMgr.Grant(fromNode, toNode, noVerify); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func handleRevoke(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
+	var positional []string
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "-h" || arg == "--help" || globalHelp {
+			fmt.Println(revokeHelp)
+			os.Exit(0)
+		} else if !strings.HasPrefix(arg, "-") {
+			positional = append(positional, arg)
+		}
+	}
+
+	if len(positional) < 2 {
+		fmt.Fprintf(os.Stderr, "Error: revoke requires <from-node> and <to-node>\n\n%s\n", revokeHelp)
+		os.Exit(1)
+	}
+
+	fromNode := positional[0]
+	toNode := positional[1]
+
+	authMgr := auth.New(r, cfg)
+	if err := authMgr.Revoke(fromNode, toNode); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func handleListAuth(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
+	var checkRemote bool
+	var jsonOutput bool
+	var positional []string
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "-h" || arg == "--help" || globalHelp {
+			fmt.Println(listauthHelp)
+			os.Exit(0)
+		} else if arg == "--check" || arg == "--diff" || arg == "--remote" {
+			checkRemote = true
+		} else if arg == "--json" {
+			jsonOutput = true
+		} else if !strings.HasPrefix(arg, "-") {
+			positional = append(positional, arg)
+		}
+	}
+
+	var targetNode string
+	if len(positional) > 0 {
+		targetNode = positional[0]
+	}
+
+	authMgr := auth.New(r, cfg)
+	if err := authMgr.ListAuth(targetNode, checkRemote, jsonOutput); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
 }

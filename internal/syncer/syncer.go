@@ -166,8 +166,8 @@ func (s *Syncer) pushPOSIX(node, branch string, opts PushOptions) error {
 		}
 	}
 
-	// 2. 本地执行 git push 推入远端 Bare 仓库
-	pushRemoteURL := fmt.Sprintf("ssh://%s/%s", node, remoteBare)
+	// 2. 本地执行 git push 推入远端 Bare 仓库 (采用 scp 格式 node:~/Works/... 获得最高 POSIX 兼容性)
+	pushRemoteURL := fmt.Sprintf("%s:~/Works/.bare/%s.git", node, s.WS.RelPath)
 	pushArgs := []string{"push", pushRemoteURL, fmt.Sprintf("%s:%s", branch, branch)}
 	if opts.Force {
 		pushArgs = append(pushArgs, "--force")
@@ -257,8 +257,7 @@ func (s *Syncer) Pull(node string, opts PullOptions) error {
 		uploadPackArg := fmt.Sprintf("--upload-pack=\"%s\" -c 'git-upload-pack \"$@\"' --", env.GitShPath)
 		fetchArgs = append(fetchArgs, uploadPackArg, fetchURL, branch)
 	} else {
-		remoteBare := fmt.Sprintf("~/Works/.bare/%s.git", s.WS.RelPath)
-		fetchURL = fmt.Sprintf("ssh://%s/%s", node, remoteBare)
+		fetchURL = fmt.Sprintf("%s:~/Works/.bare/%s.git", node, s.WS.RelPath)
 		fetchArgs = append(fetchArgs, fetchURL, branch)
 	}
 

@@ -22,6 +22,12 @@ type Result struct {
 	ExitCode int
 }
 
+// NodeEnv 记录目标节点的操作系统与运行时特征
+type NodeEnv struct {
+	IsWindows bool
+	GitShPath string // Windows 环境下 Git 的 sh.exe 路径 (用于绕过 OpenSSH 单引号缺陷)
+}
+
 // New 创建命令执行器实例
 func New(verbose, quiet bool) *Runner {
 	return &Runner{
@@ -70,7 +76,6 @@ func (r *Runner) RunSSH(node, remoteCmd string) (*Result, error) {
 		fmt.Fprintf(os.Stderr, "➜ [ssh -> %s] %s\n", node, remoteCmd)
 	}
 
-	// 直接调用本地系统的 OpenSSH 客户端
 	cmd := exec.Command("ssh", node, remoteCmd)
 	var stdoutBuf, stderrBuf bytes.Buffer
 	cmd.Stdout = &stdoutBuf
@@ -128,4 +133,34 @@ func (r *Runner) RunLocalStreamInPipe(dir string, stdin io.Reader, name string, 
 	}
 
 	return res, nil
+}
+
+// DetectNodeEnv 动态探测远端目标主机的操作系统类型与环境
+func (r *Runner) DetectNodeEnv(node string) (*NodeEnv, error) {
+	// 尝试运行 uname -s 探测 POSIX 系统 (Linux / macOS)
+	res, err := r.RunSSH(node, "uname -s")
+	if err == nil {
+		out := strings.ToLower(res.Stdout)
+		if strings.Contains(out, "darwin") || strings.Contains(out, "linux") {
+			return &NodeEnv{IsWindows: false}, nil
+		}
+	}
+
+	// 若 uname 失败，测试 Windows 环境
+	// 在 Windows 上通过 PowerShell 动态探测 Git 的 sh.exe 路径
+	psProbeCmd := `powershell -NoProfile -Command "$g = (Get-Command git -ErrorAction SilentlyContinue).Source; if ($g) { $s = Join-Path (Split-Path (Split-Path $g)) 'bin\sh.exe'; if (Test-Path $s) { Write-Output $s } }"`
+	psRes, psErr := r.RunSSH(node, psProbeCmd)
+	if psErr == nil && len(strings.TrimSpace(psRes.Stdout)) > 0 {
+		shPath := strings.TrimSpace(psRes.Stdout)
+		return &NodeEnv{
+			IsWindows: true,
+			GitShPath: shPath,
+		}, nil
+	}
+
+	// 降级假定 Windows 默认路径
+	return &NodeEnv{
+		IsWindows: true,
+		GitShPath: `C:\Program Files\Git\bin\sh.exe`,
+	}, nil
 }

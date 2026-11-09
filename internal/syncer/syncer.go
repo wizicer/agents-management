@@ -35,13 +35,121 @@ func New(r *runner.Runner, ws *workspace.Info) *Syncer {
 	}
 }
 
-// Push 执行向远端节点的增量推送流转 (遵循 AAAB + 冷启动全自动规范)
+// Push 执行向远端节点的增量推送流转 (自动适配 Linux/macOS 与 Windows)
 func (s *Syncer) Push(node string, opts PushOptions) error {
 	branch := opts.Branch
 	if branch == "" {
 		branch = s.WS.Branch
 	}
 
+	// 1. 自动探测远端节点的操作系统环境
+	env, err := s.Runner.DetectNodeEnv(node)
+	if err != nil {
+		return fmt.Errorf("failed to detect remote node environment for %s: %w", node, err)
+	}
+
+	if env.IsWindows {
+		return s.pushWindows(node, branch, opts, env)
+	}
+	return s.pushPOSIX(node, branch, opts)
+}
+
+// pushWindows 专门处理 Windows 目标节点的流转逻辑
+func (s *Syncer) pushWindows(node, branch string, opts PushOptions, env *runner.NodeEnv) error {
+	relPath := s.WS.RelPath
+	// Windows 路径在 PowerShell 下用正斜杠也能被 Windows 文件系统原生识别
+	psBarePath := fmt.Sprintf("$HOME/Works/.bare/%s.git", relPath)
+	psWorkDir := fmt.Sprintf("$HOME/Works/%s", relPath)
+
+	// 1. 探测远端 Bare 库是否存在
+	checkBareCmd := fmt.Sprintf("powershell -NoProfile -Command \"Test-Path %s\"", psBarePath)
+	res, _ := s.Runner.RunSSH(node, checkBareCmd)
+	if !strings.EqualFold(strings.TrimSpace(res.Stdout), "True") {
+		if !s.Runner.Quiet {
+			fmt.Printf("📦 Initializing remote bare repository on Windows node %s...\n", node)
+		}
+		initBareCmd := fmt.Sprintf("powershell -NoProfile -Command \"New-Item -ItemType Directory -Force -Path %s; git init --bare %s\"", psBarePath, psBarePath)
+		if _, initErr := s.Runner.RunSSH(node, initBareCmd); initErr != nil {
+			return fmt.Errorf("failed to initialize bare repo on Windows node: %w", initErr)
+		}
+	}
+
+	// 2. 本地执行 git push 推入远端 Bare 仓库
+	// Windows OpenSSH 下，采用 scp 风格相对路径 Works/.bare/... 结合 Git sh 包装器，彻底消除单引号缺陷
+	remoteURL := fmt.Sprintf("%s:Works/.bare/%s.git", node, relPath)
+	receivePackArg := fmt.Sprintf("--receive-pack=\"%s\" -c 'git-receive-pack \"$@\"' --", env.GitShPath)
+
+	pushArgs := []string{"push", receivePackArg, remoteURL, fmt.Sprintf("%s:%s", branch, branch)}
+	if opts.Force {
+		pushArgs = append(pushArgs, "--force")
+	}
+
+	if !s.Runner.Quiet {
+		fmt.Printf("🚀 Pushing commits on branch %q to %s (Windows)...\n", branch, node)
+	}
+
+	if _, pushErr := s.Runner.RunLocal(s.WS.RepoRoot, "git", pushArgs...); pushErr != nil {
+		return fmt.Errorf("git push to Windows node %s failed: %w", node, pushErr)
+	}
+
+	if opts.NoCheckout {
+		if !s.Runner.Quiet {
+			fmt.Println("ℹ️  --no-checkout specified: skipped remote workspace update.")
+		}
+		return nil
+	}
+
+	// 3. 探测远端工作区是否存在
+	checkWorkDirCmd := fmt.Sprintf("powershell -NoProfile -Command \"Test-Path %s\"", psWorkDir)
+	resWorkDir, _ := s.Runner.RunSSH(node, checkWorkDirCmd)
+	if !strings.EqualFold(strings.TrimSpace(resWorkDir.Stdout), "True") {
+		// 远端工作区不存在：冷启动自动 clone
+		if !s.Runner.Quiet {
+			fmt.Printf("📂 Remote workspace not found. Automatically cloning to %s on %s...\n", psWorkDir, node)
+		}
+		cloneCmd := fmt.Sprintf("powershell -NoProfile -Command \"New-Item -ItemType Directory -Force -Path (Split-Path %s); git clone -b %s %s %s\"", psWorkDir, branch, psBarePath, psWorkDir)
+		if _, cloneErr := s.Runner.RunSSH(node, cloneCmd); cloneErr != nil {
+			return fmt.Errorf("failed to clone remote workspace on Windows node: %w", cloneErr)
+		}
+		if !s.Runner.Quiet {
+			fmt.Printf("✅ Remote workspace successfully cloned on %s.\n", node)
+		}
+		return nil
+	}
+
+	// 4. 远端工作区已存在：执行 Dirty 保护检测
+	dirtyCheckCmd := fmt.Sprintf("powershell -NoProfile -Command \"cd %s; git status --porcelain\"", psWorkDir)
+	statusRes, err := s.Runner.RunSSH(node, dirtyCheckCmd)
+	if err == nil && len(strings.TrimSpace(statusRes.Stdout)) > 0 {
+		fmt.Printf("\n⚠️  [DIRTY TREE PROTECTION] Remote Windows workspace at %s on %s has uncommitted changes:\n", psWorkDir, node)
+		lines := strings.Split(strings.TrimSpace(statusRes.Stdout), "\n")
+		for _, line := range lines {
+			fmt.Printf("   %s\n", line)
+		}
+		fmt.Println("\n💡 Notice: Latest commits are safely stored in remote bare repo.")
+		fmt.Println("   Workspace update was aborted to prevent overwriting your remote uncommitted work.")
+		return nil
+	}
+
+	// 5. 远端工作区 Clean：触发远端本地拉取更新
+	if !s.Runner.Quiet {
+		fmt.Printf("🔄 Updating remote Windows workspace at %s...\n", psWorkDir)
+	}
+
+	pullRemoteCmd := fmt.Sprintf("powershell -NoProfile -Command \"cd %s; git checkout %s; git pull %s %s\"", psWorkDir, branch, psBarePath, branch)
+	pullRes, pullErr := s.Runner.RunSSH(node, pullRemoteCmd)
+	if pullErr != nil {
+		return fmt.Errorf("failed to update remote workspace on Windows node:\n%s\n%w", pullRes.Stderr, pullErr)
+	}
+
+	if !s.Runner.Quiet {
+		fmt.Printf("✅ Successfully synchronized workspace to %s on %s.\n", psWorkDir, node)
+	}
+	return nil
+}
+
+// pushPOSIX 处理 Linux / macOS 目标节点的流转逻辑
+func (s *Syncer) pushPOSIX(node, branch string, opts PushOptions) error {
 	remoteBare := fmt.Sprintf("~/Works/.bare/%s.git", s.WS.RelPath)
 	remoteWorkDir := fmt.Sprintf("~/Works/%s", s.WS.RelPath)
 
@@ -58,7 +166,7 @@ func (s *Syncer) Push(node string, opts PushOptions) error {
 		}
 	}
 
-	// 2. 本地执行 git push 推入远端 Bare 仓库 (仅传输增量 Packfile)
+	// 2. 本地执行 git push 推入远端 Bare 仓库
 	pushRemoteURL := fmt.Sprintf("ssh://%s/%s", node, remoteBare)
 	pushArgs := []string{"push", pushRemoteURL, fmt.Sprintf("%s:%s", branch, branch)}
 	if opts.Force {
@@ -84,7 +192,6 @@ func (s *Syncer) Push(node string, opts PushOptions) error {
 	checkWorkDirCmd := fmt.Sprintf("test -d %s", remoteWorkDir)
 	_, workDirErr := s.Runner.RunSSH(node, checkWorkDirCmd)
 	if workDirErr != nil {
-		// 远端工作区不存在：冷启动自动 clone
 		if !s.Runner.Quiet {
 			fmt.Printf("📂 Remote workspace not found. Automatically cloning to %s...\n", remoteWorkDir)
 		}
@@ -98,7 +205,7 @@ func (s *Syncer) Push(node string, opts PushOptions) error {
 		return nil
 	}
 
-	// 4. 远端工作区存在：执行 Dirty 树检测 (决策 2 - 选项 A：最安全保守保护)
+	// 4. 远端工作区存在：执行 Dirty 树检测
 	dirtyCheckCmd := fmt.Sprintf("cd %s && git status --porcelain", remoteWorkDir)
 	statusRes, err := s.Runner.RunSSH(node, dirtyCheckCmd)
 	if err == nil && len(strings.TrimSpace(statusRes.Stdout)) > 0 {
@@ -126,7 +233,6 @@ func (s *Syncer) Push(node string, opts PushOptions) error {
 	if !s.Runner.Quiet {
 		fmt.Printf("✅ Successfully synchronized workspace to %s on %s.\n", remoteWorkDir, node)
 	}
-
 	return nil
 }
 
@@ -137,20 +243,35 @@ func (s *Syncer) Pull(node string, opts PullOptions) error {
 		branch = s.WS.Branch
 	}
 
-	remoteBare := fmt.Sprintf("~/Works/.bare/%s.git", s.WS.RelPath)
-	fetchURL := fmt.Sprintf("ssh://%s/%s", node, remoteBare)
-
-	if !s.Runner.Quiet {
-		fmt.Printf("📥 Fetching latest commits from %s:%s (branch: %s)...\n", node, remoteBare, branch)
+	// 1. 探测远端操作系统环境
+	env, err := s.Runner.DetectNodeEnv(node)
+	if err != nil {
+		return fmt.Errorf("failed to detect remote node environment for %s: %w", node, err)
 	}
 
-	// 1. 本地拉取 FETCH_HEAD
-	fetchArgs := []string{"fetch", fetchURL, branch}
+	var fetchURL string
+	fetchArgs := []string{"fetch"}
+
+	if env.IsWindows {
+		fetchURL = fmt.Sprintf("%s:Works/.bare/%s.git", node, s.WS.RelPath)
+		uploadPackArg := fmt.Sprintf("--upload-pack=\"%s\" -c 'git-upload-pack \"$@\"' --", env.GitShPath)
+		fetchArgs = append(fetchArgs, uploadPackArg, fetchURL, branch)
+	} else {
+		remoteBare := fmt.Sprintf("~/Works/.bare/%s.git", s.WS.RelPath)
+		fetchURL = fmt.Sprintf("ssh://%s/%s", node, remoteBare)
+		fetchArgs = append(fetchArgs, fetchURL, branch)
+	}
+
+	if !s.Runner.Quiet {
+		fmt.Printf("📥 Fetching latest commits from %s (branch: %s)...\n", node, branch)
+	}
+
+	// 2. 本地拉取 FETCH_HEAD
 	if _, fetchErr := s.Runner.RunLocal(s.WS.RepoRoot, "git", fetchArgs...); fetchErr != nil {
 		return fmt.Errorf("git fetch from %s failed: %w", node, fetchErr)
 	}
 
-	// 2. 本地合并
+	// 3. 本地合并
 	var mergeArgs []string
 	if opts.Rebase {
 		mergeArgs = []string{"rebase", "FETCH_HEAD"}

@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.env
+.venv
+env/
+venv/
+
+# Logs & temp
+*.log
+logs/
+tmp/
+dist/
+build/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Task runtime data
+runtime_data/
+collected_data/

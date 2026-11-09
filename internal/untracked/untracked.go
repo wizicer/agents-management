@@ -142,8 +142,8 @@ func (m *UntrackedManager) syncPush(opts SyncOptions, proto string, maxBytes int
 	tmpList.Close()
 
 	if env.IsWindows {
-		// Windows 目标节点
-		psWorkDir := fmt.Sprintf("$HOME/Works/%s", m.WS.RelPath)
+		// Windows 目标节点 (固定基准 C:/Works)
+		psWorkDir := fmt.Sprintf("C:/Works/%s", m.WS.RelPath)
 		m.Runner.RunSSH(opts.Node, fmt.Sprintf("powershell -NoProfile -Command \"New-Item -ItemType Directory -Force -Path %s\"", psWorkDir))
 
 		if proto == "tar" {
@@ -155,7 +155,7 @@ func (m *UntrackedManager) syncPush(opts SyncOptions, proto string, maxBytes int
 			}
 		} else {
 			// rsync push
-			rsyncDest := fmt.Sprintf("%s:Works/%s/", opts.Node, m.WS.RelPath)
+			rsyncDest := fmt.Sprintf("%s:/cygdrive/c/Works/%s/", opts.Node, m.WS.RelPath)
 			rsyncArgs := []string{"-avz", "--files-from=" + tmpList.Name(), "./", rsyncDest}
 			if opts.Delete {
 				rsyncArgs = append(rsyncArgs, "--delete")
@@ -197,7 +197,7 @@ func (m *UntrackedManager) syncPush(opts SyncOptions, proto string, maxBytes int
 // syncPull 从远端拉取未追踪文件
 func (m *UntrackedManager) syncPull(opts SyncOptions, proto string, maxBytes int64, env *runner.NodeEnv) error {
 	if env.IsWindows {
-		psWorkDir := fmt.Sprintf("$HOME/Works/%s", m.WS.RelPath)
+		psWorkDir := fmt.Sprintf("C:/Works/%s", m.WS.RelPath)
 		if !m.Runner.Quiet {
 			fmt.Printf("🔍 Scanning remote untracked files on Windows node %s:%s...\n", opts.Node, psWorkDir)
 		}

@@ -25,12 +25,17 @@ func DetectContext() (*Info, error) {
 		return nil, fmt.Errorf("current directory is not inside a git repository: %w", err)
 	}
 
-	// 2. 获取当前用户主目录与 Works 根基准
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		return nil, fmt.Errorf("unable to determine user home directory: %w", err)
+	// 2. 获取 Works 根基准 (Windows 下固定为 C:\Works，macOS/Linux 为 ~/Works)
+	var worksRoot string
+	if os.PathSeparator == '\\' {
+		worksRoot = `C:\Works`
+	} else {
+		homeDir, err := os.UserHomeDir()
+		if err != nil {
+			return nil, fmt.Errorf("unable to determine user home directory: %w", err)
+		}
+		worksRoot = filepath.Join(homeDir, "Works")
 	}
-	worksRoot := filepath.Join(homeDir, "Works")
 
 	// 3. 校验 Git 根目录是否位于 ~/Works/ 之下
 	relPath, err := filepath.Rel(worksRoot, repoRoot)

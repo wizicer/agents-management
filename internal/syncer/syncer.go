@@ -54,19 +54,18 @@ func (s *Syncer) Push(node string, opts PushOptions) error {
 	return s.pushPOSIX(node, branch, opts)
 }
 
-// pushWindows 专门处理 Windows 目标节点的流转逻辑
+// pushWindows 专门处理 Windows 目标节点的流转逻辑 (基准路径固定为 C:/Works)
 func (s *Syncer) pushWindows(node, branch string, opts PushOptions, env *runner.NodeEnv) error {
 	relPath := s.WS.RelPath
-	// Windows 路径在 PowerShell 下用正斜杠也能被 Windows 文件系统原生识别
-	psBarePath := fmt.Sprintf("$HOME/Works/.bare/%s.git", relPath)
-	psWorkDir := fmt.Sprintf("$HOME/Works/%s", relPath)
+	psBarePath := fmt.Sprintf("C:/Works/.bare/%s.git", relPath)
+	psWorkDir := fmt.Sprintf("C:/Works/%s", relPath)
 
 	// 1. 探测远端 Bare 库是否存在
 	checkBareCmd := fmt.Sprintf("powershell -NoProfile -Command \"Test-Path %s\"", psBarePath)
 	res, _ := s.Runner.RunSSH(node, checkBareCmd)
 	if !strings.EqualFold(strings.TrimSpace(res.Stdout), "True") {
 		if !s.Runner.Quiet {
-			fmt.Printf("📦 Initializing remote bare repository on Windows node %s...\n", node)
+			fmt.Printf("📦 Initializing remote bare repository on Windows node %s at %s...\n", node, psBarePath)
 		}
 		initBareCmd := fmt.Sprintf("powershell -NoProfile -Command \"New-Item -ItemType Directory -Force -Path %s; git init --bare %s\"", psBarePath, psBarePath)
 		if _, initErr := s.Runner.RunSSH(node, initBareCmd); initErr != nil {
@@ -74,9 +73,8 @@ func (s *Syncer) pushWindows(node, branch string, opts PushOptions, env *runner.
 		}
 	}
 
-	// 2. 本地执行 git push 推入远端 Bare 仓库
-	// Windows OpenSSH 下，采用 scp 风格相对路径 Works/.bare/... 结合 Git sh 包装器，彻底消除单引号缺陷
-	remoteURL := fmt.Sprintf("%s:Works/.bare/%s.git", node, relPath)
+	// 2. 本地执行 git push 推入远端 Bare 仓库 (URL 采用 C:/Works/.bare/... 绝对路径结合 Git sh 包装器)
+	remoteURL := fmt.Sprintf("%s:C:/Works/.bare/%s.git", node, relPath)
 	receivePackArg := fmt.Sprintf("--receive-pack=\"%s\" -c 'git-receive-pack \"$@\"' --", env.GitShPath)
 
 	pushArgs := []string{"push", receivePackArg, remoteURL, fmt.Sprintf("%s:%s", branch, branch)}
@@ -85,7 +83,7 @@ func (s *Syncer) pushWindows(node, branch string, opts PushOptions, env *runner.
 	}
 
 	if !s.Runner.Quiet {
-		fmt.Printf("🚀 Pushing commits on branch %q to %s (Windows)...\n", branch, node)
+		fmt.Printf("🚀 Pushing commits on branch %q to %s (Windows: %s)...\n", branch, node, psBarePath)
 	}
 
 	if _, pushErr := s.Runner.RunLocal(s.WS.RepoRoot, "git", pushArgs...); pushErr != nil {
@@ -112,7 +110,7 @@ func (s *Syncer) pushWindows(node, branch string, opts PushOptions, env *runner.
 			return fmt.Errorf("failed to clone remote workspace on Windows node: %w", cloneErr)
 		}
 		if !s.Runner.Quiet {
-			fmt.Printf("✅ Remote workspace successfully cloned on %s.\n", node)
+			fmt.Printf("✅ Remote workspace successfully cloned on %s at %s.\n", node, psWorkDir)
 		}
 		return nil
 	}
@@ -253,7 +251,7 @@ func (s *Syncer) Pull(node string, opts PullOptions) error {
 	fetchArgs := []string{"fetch"}
 
 	if env.IsWindows {
-		fetchURL = fmt.Sprintf("%s:Works/.bare/%s.git", node, s.WS.RelPath)
+		fetchURL = fmt.Sprintf("%s:C:/Works/.bare/%s.git", node, s.WS.RelPath)
 		uploadPackArg := fmt.Sprintf("--upload-pack=\"%s\" -c 'git-upload-pack \"$@\"' --", env.GitShPath)
 		fetchArgs = append(fetchArgs, uploadPackArg, fetchURL, branch)
 	} else {

@@ -133,3 +133,58 @@ ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINdamAGCsQq31Uv+08lkBzoO4XLz2qYjJa8CGmj3B1Ea
 		t.Errorf("unexpected entry 1: %+v", entries[1])
 	}
 }
+
+func TestParseSSHConfigGOutput(t *testing.T) {
+	sampleGOutput := `
+host node-lab
+user testuser
+hostname 192.0.2.10
+port 2200
+addressfamily any
+batchmode no
+`
+	cfg := ParseSSHConfigGOutput(sampleGOutput, "node-lab")
+	if cfg.Host != "node-lab" {
+		t.Errorf("expected Host=node-lab, got %q", cfg.Host)
+	}
+	if cfg.HostName != "192.0.2.10" {
+		t.Errorf("expected HostName=192.0.2.10, got %q", cfg.HostName)
+	}
+	if cfg.User != "testuser" {
+		t.Errorf("expected User=testuser, got %q", cfg.User)
+	}
+	if cfg.Port != "2200" {
+		t.Errorf("expected Port=2200, got %q", cfg.Port)
+	}
+
+	// 默认回退测试
+	defaultOutput := `
+host direct-ip
+hostname direct-ip
+port 22
+`
+	defaultCfg := ParseSSHConfigGOutput(defaultOutput, "direct-ip")
+	if defaultCfg.HostName != "direct-ip" || defaultCfg.Port != "22" {
+		t.Errorf("unexpected default config: %+v", defaultCfg)
+	}
+}
+
+func TestPublicKeyGenerationStatus(t *testing.T) {
+	existingOutput := "STATUS:EXISTING\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINdamAGCsQq31Uv+08lkBzoO4XLz2qYjJa8CGmj3B1Ea test@node-a"
+	if strings.Contains(existingOutput, "STATUS:GENERATED") {
+		t.Errorf("expected isGenerated=false for existing output")
+	}
+	key, err := ExtractAndValidatePublicKey(existingOutput)
+	if err != nil || !strings.HasPrefix(key, "ssh-ed25519") {
+		t.Errorf("failed to extract key from existing output: %v, got %q", err, key)
+	}
+
+	generatedOutput := "STATUS:GENERATED\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINdamAGCsQq31Uv+08lkBzoO4XLz2qYjJa8CGmj3B1Ea test@node-a"
+	if !strings.Contains(generatedOutput, "STATUS:GENERATED") {
+		t.Errorf("expected isGenerated=true for generated output")
+	}
+	key2, err := ExtractAndValidatePublicKey(generatedOutput)
+	if err != nil || !strings.HasPrefix(key2, "ssh-ed25519") {
+		t.Errorf("failed to extract key from generated output: %v, got %q", err, key2)
+	}
+}

@@ -45,6 +45,40 @@ func New(r *runner.Runner, cfg *config.Manager) *AuthManager {
 	}
 }
 
+// HostConfig 保存解析出的 SSH 目标主机连接属性
+type HostConfig struct {
+	Host     string
+	HostName string
+	User     string
+	Port     string
+}
+
+// ParseSSHConfigGOutput 解析 ssh -G 输出中的核心连接属性
+func ParseSSHConfigGOutput(raw string, defaultHost string) *HostConfig {
+	cfg := &HostConfig{
+		Host:     defaultHost,
+		HostName: defaultHost,
+		Port:     "22",
+	}
+
+	scanner := bufio.NewScanner(strings.NewReader(raw))
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		fields := strings.Fields(line)
+		if len(fields) >= 2 {
+			switch strings.ToLower(fields[0]) {
+			case "hostname":
+				cfg.HostName = fields[1]
+			case "user":
+				cfg.User = fields[1]
+			case "port":
+				cfg.Port = fields[1]
+			}
+		}
+	}
+	return cfg
+}
+
 // Grant 授予 fromNode 到 toNode 的 SSH 免密访问权限
 func (a *AuthManager) Grant(fromNode, toNode string, noVerify bool) error {
 	if fromNode == toNode {
@@ -55,23 +89,44 @@ func (a *AuthManager) Grant(fromNode, toNode string, noVerify bool) error {
 	_ = a.Cfg.AddNode(fromNode)
 	_ = a.Cfg.AddNode(toNode)
 
+	// [1/4] 检查或生成源节点公钥
 	if !a.Runner.Quiet {
-		fmt.Printf("🔑 [1/3] Retrieving or generating public key from %s...\n", fromNode)
+		fmt.Printf("🔑 [1/4] Checking SSH public key on %s...\n", fromNode)
 	}
 
-	pubKey, err := a.getOrGeneratePublicKey(fromNode)
+	pubKey, isGenerated, err := a.getOrGeneratePublicKey(fromNode)
 	if err != nil {
 		return fmt.Errorf("failed to get public key from source node %s: %w", fromNode, err)
 	}
 
 	keyType, fingerprint := parseKeyMeta(pubKey)
-
 	if !a.Runner.Quiet {
-		fmt.Printf("📝 [2/3] Injecting authorized key into %s with tracking tag...\n", toNode)
+		if isGenerated {
+			fmt.Printf("   ✨ No existing key found on %s. Generated new ed25519 key pair (~/.ssh/id_ed25519.pub)\n", fromNode)
+			fmt.Printf("   Fingerprint: %s (%s)\n", fingerprint, keyType)
+		} else {
+			fmt.Printf("   ℹ️  Found existing public key on %s (%s, %s)\n", fromNode, keyType, fingerprint)
+		}
+	}
+
+	// [2/4] 在源节点上为目标节点建立/校验 SSH Client 别名配置
+	if !a.Runner.Quiet {
+		fmt.Printf("⚙️  [2/4] Ensuring SSH client host configuration on %s for %s...\n", fromNode, toNode)
+	}
+	if err := a.ensureSSHClientConfig(fromNode, toNode); err != nil {
+		return fmt.Errorf("failed to configure SSH client on %s for %s: %w", fromNode, toNode, err)
+	}
+
+	// [3/4] 注入目标节点 authorized_keys
+	if !a.Runner.Quiet {
+		fmt.Printf("📝 [3/4] Injecting authorized key into %s with tracking tag...\n", toNode)
 	}
 
 	if err := a.injectAuthorizedKey(toNode, fromNode, pubKey); err != nil {
 		return fmt.Errorf("failed to inject authorized key into %s: %w", toNode, err)
+	}
+	if !a.Runner.Quiet {
+		fmt.Printf("   ✅ Injected public key into %s authorized_keys (# am-managed: from=%s)\n", toNode, fromNode)
 	}
 
 	// 登记至本地权威权限账本
@@ -79,13 +134,21 @@ func (a *AuthManager) Grant(fromNode, toNode string, noVerify bool) error {
 		fmt.Printf("⚠️  Warning: failed to record grant into local ledger: %v\n", err)
 	}
 
-	// 执行闭环探活
+	// [4/4] 执行闭环探活
 	if !noVerify {
 		if !a.Runner.Quiet {
-			fmt.Printf("🔍 [3/3] Verifying direct connectivity from %s to %s...\n", fromNode, toNode)
+			fmt.Printf("🔍 [4/4] Verifying direct connectivity from %s to %s...\n", fromNode, toNode)
 		}
 		if err := a.verifyDirectConnection(fromNode, toNode); err != nil {
-			fmt.Printf("⚠️  Notice: Key was injected successfully, but direct probe from %s to %s failed (firewall/internal routing might block):\n    %v\n", fromNode, toNode, err)
+			fmt.Printf("⚠️  Notice: Public key and SSH config were configured, but direct probe from %s to %s failed:\n", fromNode, toNode)
+			fmt.Printf("    Probe command: ssh %s \"echo ok\"\n", toNode)
+			fmt.Printf("    Error details: %v\n", err)
+			fmt.Printf("💡 Routing / Network Notice:\n")
+			fmt.Printf("    The controller communicates with %s via its local route, but %s might\n", toNode, fromNode)
+			fmt.Printf("    require a different network path (e.g. internal LAN IP, VPN, or firewall exception).\n")
+			fmt.Printf("    To adjust the connection rule on %s, you can update its SSH config:\n", fromNode)
+			fmt.Printf("        File: ~/.ssh/config (or %%USERPROFILE%%\\.ssh\\config on Windows)\n")
+			fmt.Printf("        Host: %s\n", toNode)
 			return nil
 		}
 		if !a.Runner.Quiet {
@@ -106,11 +169,19 @@ func (a *AuthManager) Grant(fromNode, toNode string, noVerify bool) error {
 // Revoke 吊销 fromNode 到 toNode 的 SSH 访问权限
 func (a *AuthManager) Revoke(fromNode, toNode string) error {
 	if !a.Runner.Quiet {
-		fmt.Printf("🗑️  Removing authorized key of %s from %s...\n", fromNode, toNode)
+		fmt.Printf("🗑️  [1/2] Removing authorized key of %s from %s...\n", fromNode, toNode)
 	}
 
 	if err := a.removeAuthorizedKey(toNode, fromNode); err != nil {
 		return fmt.Errorf("failed to revoke key from %s: %w", toNode, err)
+	}
+
+	if !a.Runner.Quiet {
+		fmt.Printf("🧹 [2/2] Cleaning up managed SSH client config for %s on %s...\n", toNode, fromNode)
+	}
+
+	if err := a.removeSSHClientConfig(fromNode, toNode); err != nil {
+		fmt.Printf("⚠️  Warning: failed to remove client config on %s: %v\n", fromNode, err)
 	}
 
 	// 同步从本地账本注销
@@ -310,11 +381,11 @@ func ExtractAndValidatePublicKey(raw string) (string, error) {
 	return "", fmt.Errorf("no valid SSH public key found in output (preview: %q)", preview)
 }
 
-// getOrGeneratePublicKey 连入源节点嗅探或静默生成公钥
-func (a *AuthManager) getOrGeneratePublicKey(node string) (string, error) {
+// getOrGeneratePublicKey 连入源节点嗅探或静默生成公钥，并返回 (pubKey, isGenerated, err)
+func (a *AuthManager) getOrGeneratePublicKey(node string) (string, bool, error) {
 	env, err := a.Runner.DetectNodeEnv(node)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 
 	var rawOutput string
@@ -330,46 +401,242 @@ $ed = Join-Path $sshDir 'id_ed25519.pub'
 $rsa = Join-Path $sshDir 'id_rsa.pub'
 $ecdsa = Join-Path $sshDir 'id_ecdsa.pub'
 
-if (Test-Path $ed) { Get-Content $ed -Raw }
-elseif (Test-Path $rsa) { Get-Content $rsa -Raw }
-elseif (Test-Path $ecdsa) { Get-Content $ecdsa -Raw }
-else {
+if (Test-Path $ed) {
+	Write-Output "STATUS:EXISTING"
+	Get-Content $ed -Raw
+} elseif (Test-Path $rsa) {
+	Write-Output "STATUS:EXISTING"
+	Get-Content $rsa -Raw
+} elseif (Test-Path $ecdsa) {
+	Write-Output "STATUS:EXISTING"
+	Get-Content $ecdsa -Raw
+} else {
 	New-Item -ItemType Directory -Force $sshDir | Out-Null
 	$privKey = Join-Path $sshDir 'id_ed25519'
 	& ssh-keygen -t ed25519 -N '""' -f $privKey -q
-	if (Test-Path $ed) { Get-Content $ed -Raw }
-	else { Write-Error "ssh-keygen failed to generate key at $ed"; exit 1 }
+	if (Test-Path $ed) {
+		Write-Output "STATUS:GENERATED"
+		Get-Content $ed -Raw
+	} else {
+		Write-Error "ssh-keygen failed to generate key at $ed"
+		exit 1
+	}
 }
 `
 		res, err := a.Runner.RunPowerShell(node, psScript)
 		if err != nil {
-			return "", fmt.Errorf("failed to retrieve/generate public key on Windows node %s: %w (stderr: %s)", node, err, res.Stderr)
+			return "", false, fmt.Errorf("failed to retrieve/generate public key on Windows node %s: %w (stderr: %s)", node, err, res.Stderr)
 		}
 		rawOutput = res.Stdout
 	} else {
 		// POSIX 平台
 		shCmd := `sh -c '
-			if [ -f ~/.ssh/id_ed25519.pub ]; then cat ~/.ssh/id_ed25519.pub;
-			elif [ -f ~/.ssh/id_rsa.pub ]; then cat ~/.ssh/id_rsa.pub;
-			elif [ -f ~/.ssh/id_ecdsa.pub ]; then cat ~/.ssh/id_ecdsa.pub;
+			if [ -f ~/.ssh/id_ed25519.pub ]; then
+				echo "STATUS:EXISTING"
+				cat ~/.ssh/id_ed25519.pub
+			elif [ -f ~/.ssh/id_rsa.pub ]; then
+				echo "STATUS:EXISTING"
+				cat ~/.ssh/id_rsa.pub
+			elif [ -f ~/.ssh/id_ecdsa.pub ]; then
+				echo "STATUS:EXISTING"
+				cat ~/.ssh/id_ecdsa.pub
 			else
-				mkdir -p ~/.ssh && chmod 700 ~/.ssh;
-				ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519 -q;
-				cat ~/.ssh/id_ed25519.pub;
+				mkdir -p ~/.ssh && chmod 700 ~/.ssh
+				ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519 -q
+				echo "STATUS:GENERATED"
+				cat ~/.ssh/id_ed25519.pub
 			fi
 		'`
 		res, err := a.Runner.RunSSH(node, shCmd)
 		if err != nil {
-			return "", fmt.Errorf("failed to retrieve/generate public key on node %s: %w (stderr: %s)", node, err, res.Stderr)
+			return "", false, fmt.Errorf("failed to retrieve/generate public key on node %s: %w (stderr: %s)", node, err, res.Stderr)
 		}
 		rawOutput = res.Stdout
 	}
 
+	isGenerated := strings.Contains(rawOutput, "STATUS:GENERATED")
 	pubKey, err := ExtractAndValidatePublicKey(rawOutput)
 	if err != nil {
-		return "", fmt.Errorf("invalid public key obtained from source node %s: %w", node, err)
+		return "", false, fmt.Errorf("invalid public key obtained from source node %s: %w", node, err)
 	}
-	return pubKey, nil
+	return pubKey, isGenerated, nil
+}
+
+// ResolveLocalSSHConfig 从本地控制端解析目标主机的核心连接属性 (HostName, User, Port)
+func (a *AuthManager) ResolveLocalSSHConfig(node string) (*HostConfig, error) {
+	res, err := a.Runner.RunLocal("", "ssh", "-G", node)
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve local ssh config for %s: %w", node, err)
+	}
+	return ParseSSHConfigGOutput(res.Stdout, node), nil
+}
+
+// checkHostConfigExists 检查节点上的 ~/.ssh/config 是否已包含对 targetHost 的 Host 规则
+func (a *AuthManager) checkHostConfigExists(node, targetHost string, isWindows bool) (bool, error) {
+	if isWindows {
+		psScript := fmt.Sprintf(`
+$userDir = if ($env:USERPROFILE) { $env:USERPROFILE } elseif ($HOME) { $HOME } else { '' }
+$cfgFile = Join-Path $userDir '.ssh\config'
+if (Test-Path $cfgFile) {
+	$content = Get-Content $cfgFile -Raw -ErrorAction SilentlyContinue
+	if ($content -match '(?i)(?:^|\r?\n)\s*Host\s+.*\b' + [regex]::Escape('%s') + '\b') {
+		Write-Output "EXISTS"
+	}
+}
+`, targetHost)
+		res, err := a.Runner.RunPowerShell(node, psScript)
+		if err != nil {
+			return false, err
+		}
+		return strings.Contains(res.Stdout, "EXISTS"), nil
+	}
+
+	// POSIX 平台
+	shScript := fmt.Sprintf(`sh -c '
+		if [ -f ~/.ssh/config ]; then
+			if grep -E -i "^[[:space:]]*Host[[:space:]]+.*\<"%s"\>" ~/.ssh/config >/dev/null 2>&1; then
+				echo "EXISTS"
+			fi
+		fi
+	'`, targetHost)
+	res, err := a.Runner.RunSSH(node, shScript)
+	if err != nil {
+		return false, err
+	}
+	return strings.Contains(res.Stdout, "EXISTS"), nil
+}
+
+// ensureSSHClientConfig 确保源节点能够解析并直连目标节点名称 (按规范按需创建 ~/.ssh/config 条目)
+func (a *AuthManager) ensureSSHClientConfig(fromNode, toNode string) error {
+	env, err := a.Runner.DetectNodeEnv(fromNode)
+	if err != nil {
+		return err
+	}
+
+	// 1. 检查源端是否已存在该别名
+	exists, err := a.checkHostConfigExists(fromNode, toNode, env.IsWindows)
+	if err != nil {
+		return fmt.Errorf("failed to check existing SSH config on %s: %w", fromNode, err)
+	}
+	if exists {
+		if !a.Runner.Quiet {
+			fmt.Printf("   ℹ️  Host alias %q is already configured in %s's SSH config. Keeping existing rule.\n", toNode, fromNode)
+		}
+		return nil
+	}
+
+	// 2. 从本地解析目标节点连接属性
+	targetCfg, err := a.ResolveLocalSSHConfig(toNode)
+	if err != nil {
+		return fmt.Errorf("failed to resolve connection configuration for %s: %w", toNode, err)
+	}
+
+	// 3. 构建规范的 SSH Client 规则块
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("# am-managed: target=%s\n", toNode))
+	sb.WriteString(fmt.Sprintf("Host %s\n", toNode))
+	sb.WriteString(fmt.Sprintf("    HostName %s\n", targetCfg.HostName))
+	if targetCfg.User != "" {
+		sb.WriteString(fmt.Sprintf("    User %s\n", targetCfg.User))
+	}
+	if targetCfg.Port != "" && targetCfg.Port != "22" {
+		sb.WriteString(fmt.Sprintf("    Port %s\n", targetCfg.Port))
+	}
+	block := strings.TrimSpace(sb.String())
+
+	if !a.Runner.Quiet {
+		fmt.Printf("   📝 Generated SSH client rule for %s on %s:\n", toNode, fromNode)
+		for _, line := range strings.Split(block, "\n") {
+			fmt.Printf("       %s\n", line)
+		}
+	}
+
+	// 4. 追加写入源节点 ~/.ssh/config
+	if env.IsWindows {
+		psScript := fmt.Sprintf(`
+$userDir = if ($env:USERPROFILE) { $env:USERPROFILE } elseif ($HOME) { $HOME } else { '' }
+if (-not $userDir) { Write-Error "cannot locate user profile on Windows"; exit 1 }
+$sshDir = Join-Path $userDir '.ssh'
+New-Item -ItemType Directory -Force $sshDir | Out-Null
+$cfgFile = Join-Path $sshDir 'config'
+if (-not (Test-Path $cfgFile)) {
+	New-Item -ItemType File -Force $cfgFile | Out-Null
+}
+$content = Get-Content $cfgFile -Raw -ErrorAction SilentlyContinue
+$targetTag = '# am-managed: target=%s'
+if (-not $content -or $content -notmatch [regex]::Escape($targetTag)) {
+	Add-Content -Path $cfgFile -Value @("", "%s") -Encoding utf8
+}
+`, toNode, strings.ReplaceAll(block, "\n", "`r`n"))
+		_, err := a.Runner.RunPowerShell(fromNode, psScript)
+		return err
+	}
+
+	// POSIX
+	shScript := fmt.Sprintf(`sh -c '
+		mkdir -p ~/.ssh && chmod 700 ~/.ssh;
+		touch ~/.ssh/config && chmod 600 ~/.ssh/config;
+		if ! grep -q "# am-managed: target=%s" ~/.ssh/config; then
+			printf "\n%s\n" >> ~/.ssh/config && chmod 600 ~/.ssh/config;
+		fi
+	'`, toNode, block)
+	_, err = a.Runner.RunSSH(fromNode, shScript)
+	return err
+}
+
+// removeSSHClientConfig 从源节点的 ~/.ssh/config 中清理指定目标的受控规则块
+func (a *AuthManager) removeSSHClientConfig(fromNode, toNode string) error {
+	env, err := a.Runner.DetectNodeEnv(fromNode)
+	if err != nil {
+		return err
+	}
+
+	targetTag := fmt.Sprintf("# am-managed: target=%s", toNode)
+
+	if env.IsWindows {
+		psScript := fmt.Sprintf(`
+$userDir = if ($env:USERPROFILE) { $env:USERPROFILE } elseif ($HOME) { $HOME } else { '' }
+$cfgFile = Join-Path $userDir '.ssh\config'
+if (Test-Path $cfgFile) {
+	$lines = Get-Content $cfgFile
+	$out = @()
+	$skip = $false
+	foreach ($line in $lines) {
+		if ($line -like "*%s*") {
+			$skip = $true
+			continue
+		}
+		if ($skip) {
+			if ($line -match '^\s*Host\s+' -or [string]::IsNullOrWhiteSpace($line)) {
+				$skip = $false
+				if ([string]::IsNullOrWhiteSpace($line)) { continue }
+			} else {
+				continue
+			}
+		}
+		$out += $line
+	}
+	$out | Set-Content -Path $cfgFile -Encoding utf8
+}
+`, targetTag)
+		_, err := a.Runner.RunPowerShell(fromNode, psScript)
+		return err
+	}
+
+	// POSIX 平台：过滤 am-managed: target=toNode 块
+	shScript := fmt.Sprintf(`sh -c '
+		if [ -f ~/.ssh/config ]; then
+			awk "
+				/%s/ { skip=1; next }
+				skip && /^[[:space:]]*Host[[:space:]]+/ { skip=0 }
+				skip && /^[[:space:]]*$/ { skip=0; next }
+				skip { next }
+				{ print }
+			" ~/.ssh/config > ~/.ssh/config.tmp && mv ~/.ssh/config.tmp ~/.ssh/config && chmod 600 ~/.ssh/config
+		fi
+	'`, targetTag)
+	_, err = a.Runner.RunSSH(fromNode, shScript)
+	return err
 }
 
 // injectAuthorizedKey 向目标节点追加授权公钥 (附带 am-managed 标签)

@@ -269,6 +269,47 @@ func (a *AuthManager) checkRemoteDrift() error {
 	return nil
 }
 
+// ValidKeyTypes 支持的常见标准 SSH 公钥类型前缀
+var ValidKeyTypes = map[string]bool{
+	"ssh-ed25519":                        true,
+	"ssh-rsa":                            true,
+	"ecdsa-sha2-nistp256":                true,
+	"ecdsa-sha2-nistp384":                true,
+	"ecdsa-sha2-nistp521":                true,
+	"sk-ssh-ed25519@openssh.com":         true,
+	"sk-ecdsa-sha2-nistp256@openssh.com": true,
+	"ssh-dss":                            true,
+}
+
+// ExtractAndValidatePublicKey 从命令输出中提取并严格校验有效的单行 SSH 公钥
+func ExtractAndValidatePublicKey(raw string) (string, error) {
+	scanner := bufio.NewScanner(strings.NewReader(raw))
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && ValidKeyTypes[fields[0]] {
+			// 校验第二段是否为合法 Base64 编码
+			decoded, err := base64.StdEncoding.DecodeString(fields[1])
+			if err == nil && len(decoded) > 0 {
+				return line, nil
+			}
+		}
+	}
+
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return "", fmt.Errorf("no output received (empty string)")
+	}
+	preview := trimmed
+	if len(preview) > 120 {
+		preview = preview[:117] + "..."
+	}
+	return "", fmt.Errorf("no valid SSH public key found in output (preview: %q)", preview)
+}
+
 // getOrGeneratePublicKey 连入源节点嗅探或静默生成公钥
 func (a *AuthManager) getOrGeneratePublicKey(node string) (string, error) {
 	env, err := a.Runner.DetectNodeEnv(node)
@@ -276,45 +317,69 @@ func (a *AuthManager) getOrGeneratePublicKey(node string) (string, error) {
 		return "", err
 	}
 
+	var rawOutput string
+
 	if env.IsWindows {
-		// Windows 平台
-		psCmd := `powershell -NoProfile -Command "
-			$ed = Join-Path $HOME '.ssh\id_ed25519.pub';
-			$rsa = Join-Path $HOME '.ssh\id_rsa.pub';
-			if (Test-Path $ed) { Get-Content $ed -Raw }
-			elseif (Test-Path $rsa) { Get-Content $rsa -Raw }
-			else {
-				New-Item -ItemType Directory -Force (Join-Path $HOME '.ssh') | Out-Null;
-				& ssh-keygen -t ed25519 -N '\"\"' -f (Join-Path $HOME '.ssh\id_ed25519') -q;
-				Get-Content $ed -Raw
-			}
-		"`
-		res, err := a.Runner.RunSSH(node, psCmd)
+		// Windows 平台：使用 EncodedCommand 执行 PowerShell 脚本
+		// 优先使用 $env:USERPROFILE，回退使用 $HOME，定位 .ssh\id_*.pub
+		psScript := `
+$userDir = if ($env:USERPROFILE) { $env:USERPROFILE } elseif ($HOME) { $HOME } else { '' }
+if (-not $userDir) { Write-Error "cannot locate user profile path on Windows"; exit 1 }
+$sshDir = Join-Path $userDir '.ssh'
+$ed = Join-Path $sshDir 'id_ed25519.pub'
+$rsa = Join-Path $sshDir 'id_rsa.pub'
+$ecdsa = Join-Path $sshDir 'id_ecdsa.pub'
+
+if (Test-Path $ed) { Get-Content $ed -Raw }
+elseif (Test-Path $rsa) { Get-Content $rsa -Raw }
+elseif (Test-Path $ecdsa) { Get-Content $ecdsa -Raw }
+else {
+	New-Item -ItemType Directory -Force $sshDir | Out-Null
+	$privKey = Join-Path $sshDir 'id_ed25519'
+	& ssh-keygen -t ed25519 -N '""' -f $privKey -q
+	if (Test-Path $ed) { Get-Content $ed -Raw }
+	else { Write-Error "ssh-keygen failed to generate key at $ed"; exit 1 }
+}
+`
+		res, err := a.Runner.RunPowerShell(node, psScript)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("failed to retrieve/generate public key on Windows node %s: %w (stderr: %s)", node, err, res.Stderr)
 		}
-		return strings.TrimSpace(res.Stdout), nil
+		rawOutput = res.Stdout
+	} else {
+		// POSIX 平台
+		shCmd := `sh -c '
+			if [ -f ~/.ssh/id_ed25519.pub ]; then cat ~/.ssh/id_ed25519.pub;
+			elif [ -f ~/.ssh/id_rsa.pub ]; then cat ~/.ssh/id_rsa.pub;
+			elif [ -f ~/.ssh/id_ecdsa.pub ]; then cat ~/.ssh/id_ecdsa.pub;
+			else
+				mkdir -p ~/.ssh && chmod 700 ~/.ssh;
+				ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519 -q;
+				cat ~/.ssh/id_ed25519.pub;
+			fi
+		'`
+		res, err := a.Runner.RunSSH(node, shCmd)
+		if err != nil {
+			return "", fmt.Errorf("failed to retrieve/generate public key on node %s: %w (stderr: %s)", node, err, res.Stderr)
+		}
+		rawOutput = res.Stdout
 	}
 
-	// POSIX 平台
-	shCmd := `sh -c '
-		if [ -f ~/.ssh/id_ed25519.pub ]; then cat ~/.ssh/id_ed25519.pub;
-		elif [ -f ~/.ssh/id_rsa.pub ]; then cat ~/.ssh/id_rsa.pub;
-		else
-			mkdir -p ~/.ssh && chmod 700 ~/.ssh;
-			ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519 -q;
-			cat ~/.ssh/id_ed25519.pub;
-		fi
-	'`
-	res, err := a.Runner.RunSSH(node, shCmd)
+	pubKey, err := ExtractAndValidatePublicKey(rawOutput)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("invalid public key obtained from source node %s: %w", node, err)
 	}
-	return strings.TrimSpace(res.Stdout), nil
+	return pubKey, nil
 }
 
 // injectAuthorizedKey 向目标节点追加授权公钥 (附带 am-managed 标签)
 func (a *AuthManager) injectAuthorizedKey(toNode, fromNode, pubKey string) error {
+	// 校验公钥合法性
+	cleanPubKey, err := ExtractAndValidatePublicKey(pubKey)
+	if err != nil {
+		return fmt.Errorf("cannot inject invalid public key: %w", err)
+	}
+
 	env, err := a.Runner.DetectNodeEnv(toNode)
 	if err != nil {
 		return err
@@ -322,29 +387,44 @@ func (a *AuthManager) injectAuthorizedKey(toNode, fromNode, pubKey string) error
 
 	now := time.Now().UTC().Format(time.RFC3339)
 	tagComment := fmt.Sprintf("# am-managed: from=%s granted_at=%s", fromNode, now)
-
-	// 提取公钥纯单行内容
-	cleanPubKey := strings.TrimSpace(pubKey)
 	parts := strings.Fields(cleanPubKey)
-	if len(parts) < 2 {
-		return fmt.Errorf("invalid public key format: %q", pubKey)
-	}
 	keyBase64 := parts[1]
 
 	if env.IsWindows {
-		// Windows: 写入 %USERPROFILE%\.ssh\authorized_keys
-		psScript := fmt.Sprintf(`powershell -NoProfile -Command "
-			$sshDir = Join-Path $HOME '.ssh';
-			New-Item -ItemType Directory -Force $sshDir | Out-Null;
-			$authFile = Join-Path $sshDir 'authorized_keys';
-			$content = if (Test-Path $authFile) { Get-Content $authFile -Raw } else { '' };
-			if ($content -notmatch '%s') {
-				Add-Content -Path $authFile -Value '%s' -Encoding utf8;
-				Add-Content -Path $authFile -Value '%s' -Encoding utf8;
-			}
-		"`, keyBase64, tagComment, cleanPubKey)
-		_, err := a.Runner.RunSSH(toNode, psScript)
-		return err
+		// Windows: 考虑当前用户 .ssh\authorized_keys 与管理员组 administrators_authorized_keys
+		psScript := fmt.Sprintf(`
+$userDir = if ($env:USERPROFILE) { $env:USERPROFILE } elseif ($HOME) { $HOME } else { '' }
+$targets = @()
+if ($userDir) {
+	$userSSH = Join-Path $userDir '.ssh'
+	New-Item -ItemType Directory -Force $userSSH | Out-Null
+	$targets += (Join-Path $userSSH 'authorized_keys')
+}
+$adminAuth = Join-Path $env:ProgramData 'ssh\administrators_authorized_keys'
+if (Test-Path (Split-Path $adminAuth)) {
+	$targets += $adminAuth
+}
+
+$keyB64 = '%s'
+$tag = '%s'
+$fullKey = '%s'
+
+foreach ($file in $targets) {
+	if (-not (Test-Path $file)) {
+		New-Item -ItemType File -Force $file | Out-Null
+	}
+	$content = Get-Content $file -Raw -ErrorAction SilentlyContinue
+	if (-not $content -or $content -notmatch [regex]::Escape($keyB64)) {
+		Add-Content -Path $file -Value @($tag, $fullKey) -Encoding utf8
+	}
+}
+`, keyBase64, tagComment, cleanPubKey)
+
+		res, err := a.Runner.RunPowerShell(toNode, psScript)
+		if err != nil {
+			return fmt.Errorf("failed to inject authorized key on Windows node %s: %w (stderr: %s)", toNode, err, res.Stderr)
+		}
+		return nil
 	}
 
 	// POSIX: 追加并校准 chmod 600
@@ -355,8 +435,11 @@ func (a *AuthManager) injectAuthorizedKey(toNode, fromNode, pubKey string) error
 			printf "\n%s\n%s\n" >> ~/.ssh/authorized_keys;
 		fi
 	'`, keyBase64, tagComment, cleanPubKey)
-	_, err = a.Runner.RunSSH(toNode, shScript)
-	return err
+	res, err := a.Runner.RunSSH(toNode, shScript)
+	if err != nil {
+		return fmt.Errorf("failed to inject authorized key on node %s: %w (stderr: %s)", toNode, err, res.Stderr)
+	}
+	return nil
 }
 
 // removeAuthorizedKey 精准从目标机 authorized_keys 中剔除属于 fromNode 的条目
@@ -369,23 +452,42 @@ func (a *AuthManager) removeAuthorizedKey(toNode, fromNode string) error {
 	tagPrefix := fmt.Sprintf("# am-managed: from=%s", fromNode)
 
 	if env.IsWindows {
-		psScript := fmt.Sprintf(`powershell -NoProfile -Command "
-			$authFile = Join-Path $HOME '.ssh\authorized_keys';
-			if (Test-Path $authFile) {
-				$lines = Get-Content $authFile;
-				$out = @();
-				$skipNext = $false;
-				foreach ($line in $lines) {
-					if ($line -like '*%s*') { $skipNext = $true; continue }
-					if ($skipNext -and -not [string]::IsNullOrWhiteSpace($line)) { $skipNext = $false; continue }
-					$skipNext = $false;
-					$out += $line;
-				}
-				$out | Set-Content -Path $authFile -Encoding utf8;
-			}
-		"`, tagPrefix)
-		_, err := a.Runner.RunSSH(toNode, psScript)
-		return err
+		psScript := fmt.Sprintf(`
+$userDir = if ($env:USERPROFILE) { $env:USERPROFILE } elseif ($HOME) { $HOME } else { '' }
+$targets = @()
+if ($userDir) {
+	$userAuth = Join-Path $userDir '.ssh\authorized_keys'
+	if (Test-Path $userAuth) { $targets += $userAuth }
+}
+$adminAuth = Join-Path $env:ProgramData 'ssh\administrators_authorized_keys'
+if (Test-Path $adminAuth) { $targets += $adminAuth }
+
+$tagPrefix = '%s'
+
+foreach ($file in $targets) {
+	$lines = Get-Content $file
+	$out = @()
+	$skipNext = $false
+	foreach ($line in $lines) {
+		if ($line -like "*$tagPrefix*") {
+			$skipNext = $true
+			continue
+		}
+		if ($skipNext -and -not [string]::IsNullOrWhiteSpace($line)) {
+			$skipNext = $false
+			continue
+		}
+		$skipNext = $false
+		$out += $line
+	}
+	$out | Set-Content -Path $file -Encoding utf8
+}
+`, tagPrefix)
+		res, err := a.Runner.RunPowerShell(toNode, psScript)
+		if err != nil {
+			return fmt.Errorf("failed to remove authorized key on Windows node %s: %w (stderr: %s)", toNode, err, res.Stderr)
+		}
+		return nil
 	}
 
 	// POSIX: 逐行扫描过滤
@@ -398,8 +500,11 @@ func (a *AuthManager) removeAuthorizedKey(toNode, fromNode string) error {
 			" ~/.ssh/authorized_keys > ~/.ssh/authorized_keys.tmp && mv ~/.ssh/authorized_keys.tmp ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
 		fi
 	'`, tagPrefix)
-	_, err = a.Runner.RunSSH(toNode, shScript)
-	return err
+	res, err := a.Runner.RunSSH(toNode, shScript)
+	if err != nil {
+		return fmt.Errorf("failed to remove authorized key on node %s: %w (stderr: %s)", toNode, err, res.Stderr)
+	}
+	return nil
 }
 
 // verifyDirectConnection 从 fromNode 直连 toNode 测试免密有效性
@@ -422,23 +527,44 @@ func (a *AuthManager) fetchRemoteManagedKeys(node string) ([]RemoteKeyEntry, err
 		return nil, err
 	}
 
-	var fetchCmd string
+	var rawOutput string
 	if env.IsWindows {
-		fetchCmd = `powershell -NoProfile -Command "
-			$authFile = Join-Path $HOME '.ssh\authorized_keys';
-			if (Test-Path $authFile) { Get-Content $authFile -Raw } else { '' }
-		"`
+		psScript := `
+$userDir = if ($env:USERPROFILE) { $env:USERPROFILE } elseif ($HOME) { $HOME } else { '' }
+$targets = @()
+if ($userDir) {
+	$userAuth = Join-Path $userDir '.ssh\authorized_keys'
+	if (Test-Path $userAuth) { $targets += $userAuth }
+}
+$adminAuth = Join-Path $env:ProgramData 'ssh\administrators_authorized_keys'
+if (Test-Path $adminAuth) { $targets += $adminAuth }
+
+foreach ($file in $targets) {
+	if (Test-Path $file) {
+		Get-Content $file
+	}
+}
+`
+		res, err := a.Runner.RunPowerShell(node, psScript)
+		if err != nil {
+			return nil, fmt.Errorf("failed to fetch authorized keys from Windows node %s: %w (stderr: %s)", node, err, res.Stderr)
+		}
+		rawOutput = res.Stdout
 	} else {
-		fetchCmd = `cat ~/.ssh/authorized_keys 2>/dev/null || true`
+		res, err := a.Runner.RunSSH(node, `cat ~/.ssh/authorized_keys 2>/dev/null || true`)
+		if err != nil {
+			return nil, fmt.Errorf("failed to fetch authorized keys from node %s: %w (stderr: %s)", node, err, res.Stderr)
+		}
+		rawOutput = res.Stdout
 	}
 
-	res, err := a.Runner.RunSSH(node, fetchCmd)
-	if err != nil {
-		return nil, err
-	}
+	return parseManagedAuthorizedKeys(rawOutput), nil
+}
 
+func parseManagedAuthorizedKeys(raw string) []RemoteKeyEntry {
 	var entries []RemoteKeyEntry
-	scanner := bufio.NewScanner(strings.NewReader(res.Stdout))
+	seenKey := make(map[string]bool)
+	scanner := bufio.NewScanner(strings.NewReader(raw))
 	var lastTag string
 
 	for scanner.Scan() {
@@ -453,23 +579,28 @@ func (a *AuthManager) fetchRemoteManagedKeys(node string) ([]RemoteKeyEntry, err
 		}
 
 		// 公钥行
-		if lastTag != "" && (strings.HasPrefix(line, "ssh-") || strings.HasPrefix(line, "ecdsa-")) {
+		if lastTag != "" && (strings.HasPrefix(line, "ssh-") || strings.HasPrefix(line, "ecdsa-") || strings.HasPrefix(line, "sk-")) {
 			fromNode := extractTagParam(lastTag, "from")
 			grantedAt := extractTagParam(lastTag, "granted_at")
 			keyType, fingerprint := parseKeyMeta(line)
 
-			entries = append(entries, RemoteKeyEntry{
-				FromNode:    fromNode,
-				GrantedAt:   grantedAt,
-				KeyType:     keyType,
-				PublicKey:   line,
-				Fingerprint: fingerprint,
-			})
+			// 避免 Windows user auth 和 admin auth 重复包含相同公钥
+			keyID := fromNode + ":" + fingerprint
+			if !seenKey[keyID] {
+				seenKey[keyID] = true
+				entries = append(entries, RemoteKeyEntry{
+					FromNode:    fromNode,
+					GrantedAt:   grantedAt,
+					KeyType:     keyType,
+					PublicKey:   line,
+					Fingerprint: fingerprint,
+				})
+			}
 			lastTag = ""
 		}
 	}
 
-	return entries, nil
+	return entries
 }
 
 func parseKeyMeta(pubKey string) (string, string) {

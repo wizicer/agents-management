@@ -2,11 +2,13 @@ package runner
 
 import (
 	"bytes"
+	"encoding/base64"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"strings"
+	"unicode/utf16"
 )
 
 // Runner 提供本地与远程命令调用的统一执行器
@@ -135,6 +137,27 @@ func (r *Runner) RunLocalStreamInPipe(dir string, stdin io.Reader, name string, 
 	return res, nil
 }
 
+// EncodePowerShell 将脚本转换为 PowerShell -EncodedCommand 所需的 UTF-16LE Base64 编码
+// 能够彻底避免 Windows cmd.exe 在 SSH 传输中对换行符、引号、特殊符号的截断和转义问题
+func EncodePowerShell(script string) string {
+	runes := utf16.Encode([]rune(script))
+	buf := make([]byte, len(runes)*2)
+	for i, r := range runes {
+		buf[i*2] = byte(r)
+		buf[i*2+1] = byte(r >> 8)
+	}
+	return base64.StdEncoding.EncodeToString(buf)
+}
+
+// RunPowerShell 在 Windows 远端节点上通过 EncodedCommand 可靠执行 PowerShell 脚本
+// 默认注入 $ProgressPreference = 'SilentlyContinue' 以消除 CLIXML 进度流污染
+func (r *Runner) RunPowerShell(node, script string) (*Result, error) {
+	fullScript := "$ProgressPreference = 'SilentlyContinue';\n" + script
+	encoded := EncodePowerShell(fullScript)
+	cmd := "powershell -NoProfile -EncodedCommand " + encoded
+	return r.RunSSH(node, cmd)
+}
+
 // DetectNodeEnv 动态探测远端目标主机的操作系统类型与环境
 func (r *Runner) DetectNodeEnv(node string) (*NodeEnv, error) {
 	// 尝试运行 uname -s 探测 POSIX 系统 (Linux / macOS)
@@ -148,8 +171,8 @@ func (r *Runner) DetectNodeEnv(node string) (*NodeEnv, error) {
 
 	// 若 uname 失败，测试 Windows 环境
 	// 在 Windows 上通过 PowerShell 动态探测 Git 的 sh.exe 路径
-	psProbeCmd := `powershell -NoProfile -Command "$g = (Get-Command git -ErrorAction SilentlyContinue).Source; if ($g) { $s = Join-Path (Split-Path (Split-Path $g)) 'bin\sh.exe'; if (Test-Path $s) { Write-Output $s } }"`
-	psRes, psErr := r.RunSSH(node, psProbeCmd)
+	psProbeCmd := `$g = (Get-Command git -ErrorAction SilentlyContinue).Source; if ($g) { $s = Join-Path (Split-Path (Split-Path $g)) 'bin\sh.exe'; if (Test-Path $s) { Write-Output $s } }`
+	psRes, psErr := r.RunPowerShell(node, psProbeCmd)
 	if psErr == nil && len(strings.TrimSpace(psRes.Stdout)) > 0 {
 		shPath := strings.TrimSpace(psRes.Stdout)
 		return &NodeEnv{

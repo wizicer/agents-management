@@ -1,0 +1,744 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>am (Agents Management) 跨机文件流转与工作区同步完整开发设计规范</title>
+  <!-- 外部 CDN 资源：Tailwind CSS (亮色主题) 与 Vue 3 Prod -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.prod.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              50: '#f0f7ff',
+              100: '#e0effe',
+              500: '#0284c7',
+              600: '#0369a1',
+              700: '#075985',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+    pre, code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+  <div id="app" class="max-w-6xl mx-auto px-4 py-8">
+    
+    <!-- 顶部状态栏 -->
+    <header class="bg-white border border-slate-200 rounded-xl p-6 mb-6 shadow-sm">
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4">
+        <div>
+          <div class="inline-flex items-center gap-2 px-3 py-1 bg-emerald-50 border border-emerald-200 rounded-full text-xs font-semibold text-emerald-800 mb-2">
+            <span>开发实现基准定稿 (Specification Final)</span>
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+            <span>全量决策矩阵已锁定 · 历史演进全记录</span>
+          </div>
+          <h1 class="text-2xl font-bold text-slate-900 tracking-tight">
+            <span class="text-sky-600 font-mono">am</span> (Agents Management) 跨机文件与工作区同步开发设计规范
+          </h1>
+          <p class="text-sm text-slate-500 mt-1">
+            跨 OS Works 基准 · 原生 SSH Git 增量 Packfile · 集中 Bare 中转 · 根目录自动识别 · 双协议未追踪文件流转
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 self-start md:self-auto">
+          <span class="text-xs px-2.5 py-1 bg-sky-50 text-sky-700 border border-sky-200 rounded-md font-mono font-bold">CLI: am</span>
+          <span class="text-xs px-2.5 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-md font-medium">亮色主题</span>
+          <span class="text-xs px-2.5 py-1 bg-slate-100 text-slate-600 border border-slate-200 rounded-md">Vue 3 Prod</span>
+        </div>
+      </div>
+
+      <!-- 导航按钮组：自然换行排版 (无横向拖动条) -->
+      <div class="pt-4 border-t border-slate-100">
+        <div class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2.5">设计章节导航 (点击直达)：</div>
+        <nav class="flex flex-wrap gap-2">
+          <button 
+            v-for="tab in tabs" 
+            :key="tab.id"
+            @click="currentTab = tab.id"
+            :class="[
+              'px-3.5 py-2 text-xs font-medium rounded-lg border transition-all text-left flex items-center gap-1.5',
+              currentTab === tab.id 
+                ? 'bg-sky-50 border-sky-500 text-sky-800 font-bold shadow-xs' 
+                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 hover:border-slate-300'
+            ]"
+          >
+            <span :class="['w-1.5 h-1.5 rounded-full', currentTab === tab.id ? 'bg-sky-600' : 'bg-slate-300']"></span>
+            {{ tab.name }}
+          </button>
+        </nav>
+      </div>
+    </header>
+
+    <!-- Tab 0: 历史架构决议全量矩阵 (永不丢失的决策资产) -->
+    <section v-if="currentTab === 'decisions-matrix'" class="space-y-6">
+      <div class="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-lg font-bold text-slate-900 flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+            架构全量设计决议矩阵 (Locked Decisions Matrix)
+          </h2>
+          <span class="text-xs px-2.5 py-1 bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-md font-mono font-bold">
+            全部决策已锁定并生效
+          </span>
+        </div>
+        <p class="text-sm text-slate-600 leading-relaxed mb-6">
+          下表完整保留并沉淀了方案演进过程中的全部 7 项核心架构决策、备选方案对比与最终敲定理由，作为后续编码和功能验收的基石：
+        </p>
+
+        <!-- 7 大决策卡片网格 -->
+        <div class="space-y-4">
+          <!-- 决策 1 -->
+          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/60">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-xs font-bold text-sky-800 font-mono">【决策 1】Bare 裸仓库在 ~/Works/ 下的存放组织规范</span>
+              <span class="text-2xs bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-bold font-mono">锁定：选项 A</span>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs mt-2">
+              <div class="bg-white p-3 rounded border border-emerald-300 shadow-2xs">
+                <div class="font-bold text-emerald-800 text-2xs mb-1">✅ 选项 A (采纳)：集中隐藏</div>
+                <div class="font-mono text-2xs text-slate-800 mb-1">~/Works/.bare/&lt;rel_path&gt;.git</div>
+                <p class="text-slate-600 text-2xs">保持根目录整洁，平时 ls 不受干扰；镜像保持与工作区一致的相对层级。</p>
+              </div>
+              <div class="bg-slate-100/70 p-3 rounded border border-slate-200 opacity-60">
+                <div class="font-semibold text-slate-600 text-2xs mb-1">选项 B (舍弃)：同级平铺后缀</div>
+                <div class="font-mono text-2xs text-slate-600 mb-1">~/Works/&lt;path&gt;.bare.git</div>
+                <p class="text-slate-500 text-2xs">工作区同级会多出很多同名 .bare.git 文件夹，视觉冗余。</p>
+              </div>
+              <div class="bg-slate-100/70 p-3 rounded border border-slate-200 opacity-60">
+                <div class="font-semibold text-slate-600 text-2xs mb-1">选项 C (舍弃)：嵌入 .git 内部</div>
+                <div class="font-mono text-2xs text-slate-600 mb-1">~/Works/&lt;path&gt;/.git/mirror.git</div>
+                <p class="text-slate-500 text-2xs">操作嵌套 Git 目录存在 hook 与并发文件锁隐患。</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- 决策 2 -->
+          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/60">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-xs font-bold text-amber-800 font-mono">【决策 2】远端工作区存在未提交修改 (Dirty Tree) 时的保护策略</span>
+              <span class="text-2xs bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-bold font-mono">锁定：选项 A</span>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs mt-2">
+              <div class="bg-white p-3 rounded border border-emerald-300 shadow-2xs">
+                <div class="font-bold text-emerald-800 text-2xs mb-1">✅ 选项 A (采纳)：最安全保守告警</div>
+                <p class="text-slate-600 text-2xs">Push 数据安全保留在 Bare 库不丢失；远端工作区检测到未提交修改立即停止 merge 并输出警报，严禁覆盖工作现场。</p>
+              </div>
+              <div class="bg-slate-100/70 p-3 rounded border border-slate-200 opacity-60">
+                <div class="font-semibold text-slate-600 text-2xs mb-1">选项 B (舍弃)：自动 Stash</div>
+                <p class="text-slate-500 text-2xs">远端自动 stash pop 产生冲突时处理极其被动，容易造成代码丢失。</p>
+              </div>
+              <div class="bg-slate-100/70 p-3 rounded border border-slate-200 opacity-60">
+                <div class="font-semibold text-slate-600 text-2xs mb-1">选项 C (舍弃)：检出隔离分支</div>
+                <p class="text-slate-500 text-2xs">在远端建立大量临时分支增加分支维护负担。</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- 决策 3 -->
+          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/60">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-xs font-bold text-indigo-800 font-mono">【决策 3】非 Git 追踪 (未提交且非 Ignore) 文件的传输联动方式</span>
+              <span class="text-2xs bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-bold font-mono">锁定：选项 A</span>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs mt-2">
+              <div class="bg-white p-3 rounded border border-emerald-300 shadow-2xs">
+                <div class="font-bold text-emerald-800 text-2xs mb-1">✅ 选项 A (采纳)：独立专用子命令</div>
+                <div class="font-mono text-2xs text-slate-800 mb-1">am untracked &lt;push|pull&gt; &lt;node&gt;</div>
+                <p class="text-slate-600 text-2xs">与 Git 版本历史同步完全解耦，职责单一，杜绝日常 push/pull 误传未整理临时文件。</p>
+              </div>
+              <div class="bg-slate-100/70 p-3 rounded border border-slate-200 opacity-60">
+                <div class="font-semibold text-slate-600 text-2xs mb-1">选项 B (舍弃)：复合 Flag 联动 (--with-untracked)</div>
+                <p class="text-slate-500 text-2xs">混合两套完全不同的传输管道与确认逻辑，容易降低版本管控的严谨度。</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- 决策 4 -->
+          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/60">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-xs font-bold text-rose-800 font-mono">【决策 4】路径搜索与参数设计（从歧义报错演进为取消 path 参数）</span>
+              <span class="text-2xs bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-bold font-mono">锁定：取消 path + Git 根自动检测</span>
+            </div>
+            <div class="bg-white p-3 rounded border border-emerald-300 text-xs">
+              <div class="font-bold text-emerald-800 text-2xs mb-1">✅ 最终演进成果：彻底取消末段模糊搜索与 [path] 参数</div>
+              <p class="text-slate-600 text-2xs leading-relaxed">
+                原选项 B 为歧义报错。最新讨论确认：全局扫描耗时大且歧义排除成本高。<strong>彻底取消输入 path 参数</strong>，命令强制基于当前执行位置自动识别 Git 根目录（<code class="font-mono text-slate-800">git rev-parse --show-toplevel</code>），既免输入又杜绝任何歧义。
+              </p>
+            </div>
+          </div>
+
+          <!-- 决策 5 -->
+          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/60">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-xs font-bold text-sky-800 font-mono">【决策 5】首次向全新项目推送时的冷启动自动化程度</span>
+              <span class="text-2xs bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-bold font-mono">锁定：选项 A</span>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs mt-2">
+              <div class="bg-white p-3 rounded border border-emerald-300 shadow-2xs">
+                <div class="font-bold text-emerald-800 text-2xs mb-1">✅ 选项 A (采纳)：全自动两步初始化</div>
+                <p class="text-slate-600 text-2xs">若远端无此项目，系统自动在远端建 Bare 库、推入提交、并在远端自动 clone 工作区，实现真正的一键自动化拉起。</p>
+              </div>
+              <div class="bg-slate-100/70 p-3 rounded border border-slate-200 opacity-60">
+                <div class="font-semibold text-slate-600 text-2xs mb-1">选项 B (舍弃)：每次交互确认 [y/N]</div>
+                <p class="text-slate-500 text-2xs">打断自动化运维心流，降低多机分发体验。</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- 决策 6 -->
+          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/60">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-xs font-bold text-indigo-800 font-mono">【决策 6】推送与拉取时的分支同步范围</span>
+              <span class="text-2xs bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-bold font-mono">锁定：选项 A</span>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs mt-2">
+              <div class="bg-white p-3 rounded border border-emerald-300 shadow-2xs">
+                <div class="font-bold text-emerald-800 text-2xs mb-1">✅ 选项 A (采纳)：当前活跃工作分支 HEAD 优先</div>
+                <p class="text-slate-600 text-2xs">默认只同步当前签出分支，流量最省、逻辑最清晰；可通过 <code class="font-mono text-slate-800">-b &lt;name&gt;</code> 显式指定。</p>
+              </div>
+              <div class="bg-slate-100/70 p-3 rounded border border-slate-200 opacity-60">
+                <div class="font-semibold text-slate-600 text-2xs mb-1">选项 B (舍弃)：全部分支与 Tags 全量镜像</div>
+                <p class="text-slate-500 text-2xs">不必要的历史与分支增加带宽开销，违背轻量增量原则。</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- 决策 7 -->
+          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50/60">
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-xs font-bold text-amber-800 font-mono">【决策 7】未追踪文件跨机传输底层协议</span>
+              <span class="text-2xs bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-bold font-mono">锁定：A + B 双协议全部实现</span>
+            </div>
+            <div class="bg-white p-3 rounded border border-emerald-300 text-xs">
+              <div class="font-bold text-emerald-800 text-2xs mb-1">✅ 决议：默认采用 rsync over SSH，支持 --proto tar 参数切换</div>
+              <p class="text-slate-600 text-2xs leading-relaxed">
+                同时实现两套底层传输引擎：默认使用 <strong>rsync</strong>（高效分块增量传输与权限继承）；对远端无 rsync 的极简主机，用户可加上 <code class="font-mono text-slate-800">--proto tar</code> 无缝降级为基于 SSH 管道的 <strong>tar 流式传输</strong>。
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 1: 跨操作系统 ~/Works/ 目录基准与根识别 -->
+    <section v-if="currentTab === 'path-spec'" class="space-y-6">
+      <div class="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
+        <h2 class="text-lg font-bold text-slate-900 mb-3 flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-sky-500"></span>
+          1. 跨操作系统 ~/Works/ 统一目录规范与当前 Git 根目录自动识别
+        </h2>
+        <p class="text-sm text-slate-600 leading-relaxed mb-4">
+          所有纳管的主机无论操作系统为 macOS、Linux 或 Windows，统一以当前用户家目录下的 <code class="bg-slate-100 px-1.5 py-0.5 rounded text-slate-800 text-xs font-semibold">Works</code> 目录作为顶层根基准。各机之间共享完全一致的相对路径拓扑结构。
+        </p>
+
+        <!-- 路径映射表格 -->
+        <div class="overflow-x-auto border border-slate-200 rounded-lg mb-6">
+          <table class="w-full text-left text-sm">
+            <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 text-xs uppercase font-semibold">
+              <tr>
+                <th class="px-4 py-3">操作系统</th>
+                <th class="px-4 py-3">用户主目录环境变量</th>
+                <th class="px-4 py-3">绝对基准路径</th>
+                <th class="px-4 py-3">项目相对路径示例</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-200 text-slate-700 text-xs font-mono">
+              <tr class="hover:bg-slate-50">
+                <td class="px-4 py-3 font-semibold text-slate-900 font-sans">macOS (控制端/主机)</td>
+                <td class="px-4 py-3 text-sky-700">$HOME (/Users/&lt;user&gt;)</td>
+                <td class="px-4 py-3">/Users/&lt;user&gt;/Works/</td>
+                <td class="px-4 py-3 text-slate-500">2-scripts/ops/agents_management</td>
+              </tr>
+              <tr class="hover:bg-slate-50">
+                <td class="px-4 py-3 font-semibold text-slate-900 font-sans">Linux (远端 Agent 节点)</td>
+                <td class="px-4 py-3 text-sky-700">$HOME (/home/&lt;user&gt;)</td>
+                <td class="px-4 py-3">/home/&lt;user&gt;/Works/</td>
+                <td class="px-4 py-3 text-slate-500">2-scripts/ops/agents_management</td>
+              </tr>
+              <tr class="hover:bg-slate-50">
+                <td class="px-4 py-3 font-semibold text-slate-900 font-sans">Windows (远端工作站/Worker)</td>
+                <td class="px-4 py-3 text-sky-700">%USERPROFILE% (C:\Users\&lt;user&gt;)</td>
+                <td class="px-4 py-3">C:\Users\&lt;user&gt;\Works\</td>
+                <td class="px-4 py-3 text-slate-500">2-scripts\ops\agents_management</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <!-- 关键设计落地：Git 根目录自动检测机制 -->
+        <div class="border border-sky-200 bg-sky-50/50 rounded-lg p-5">
+          <div class="flex items-center gap-2 mb-2">
+            <span class="text-xs font-bold text-sky-900 uppercase tracking-wider">Git 根目录自动检测机制（无需输入 path）</span>
+            <span class="text-xs px-2 py-0.5 bg-sky-200 text-sky-800 rounded font-semibold">极简设计</span>
+          </div>
+          <p class="text-xs text-slate-600 leading-relaxed mb-3">
+            彻底取消手动输入 <code class="font-mono text-slate-800">[path]</code> 参数，完全依靠当前执行上下文自动识别：
+          </p>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div class="bg-white p-3.5 rounded border border-sky-100 shadow-2xs">
+              <div class="font-bold text-slate-800 mb-1">1. Git 根目录探测算法</div>
+              <p class="text-slate-600 text-2xs mb-2">无论用户身处仓库的哪个深层子目录，CLI 启动时自动运行：</p>
+              <div class="bg-slate-900 text-slate-200 p-2 rounded font-mono text-2xs">
+                git rev-parse --show-toplevel
+              </div>
+              <p class="text-slate-500 text-2xs mt-2">
+                保证即使用户处于 <code class="text-slate-800">src/components/</code> 等子目录，依然准确识别到仓库根目录。
+              </p>
+            </div>
+            <div class="bg-white p-3.5 rounded border border-sky-100 shadow-2xs">
+              <div class="font-bold text-slate-800 mb-1">2. 相对 Works 目录对齐</div>
+              <p class="text-slate-600 text-2xs mb-2">校验 Git 根目录是否位于 <code class="text-slate-800">~/Works/</code> 之下：</p>
+              <div class="bg-slate-900 text-slate-200 p-2 rounded font-mono text-2xs">
+                rel_path = repo_root.relative_to(HOME / "Works")
+              </div>
+              <p class="text-slate-500 text-2xs mt-2">
+                若不在 Works 目录下，明确报错拒绝；若在 Works 下，直接以该相对路径作为全网同步标准。
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 2: 原生 SSH + Bare 中转架构体系 -->
+    <section v-if="currentTab === 'bare-arch'" class="space-y-6">
+      <div class="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
+        <h2 class="text-lg font-bold text-slate-900 mb-3 flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+          2. Git 原生 SSH Packfile 传输与 Bare 集中中转架构
+        </h2>
+        <p class="text-sm text-slate-600 leading-relaxed mb-6">
+          针对服务器间带宽敏感特性，彻底淘汰全量 bundle 包方案，全面采用 <strong>Git 原生 SSH 增量协商机制</strong>。同时引入 <strong>集中式 Bare 裸仓库作为中转站</strong>，彻底攻克 Git 原生拒绝推送至非 Bare 工作区的缺陷。
+        </p>
+
+        <!-- 架构全景拓扑图 -->
+        <div class="border border-slate-200 rounded-lg p-5 bg-slate-50 mb-6">
+          <div class="text-xs font-bold text-slate-700 uppercase tracking-wider mb-4">双向流转核心链路（控制端 Push 与 Pull 对等设计）</div>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+            <!-- 步骤 1 -->
+            <div class="bg-white p-4 rounded border border-slate-200 shadow-2xs">
+              <div class="flex items-center justify-between mb-2">
+                <span class="font-bold text-sky-700">阶段 1：增量推入 Bare 库</span>
+                <span class="text-2xs bg-sky-50 text-sky-700 px-1.5 py-0.5 rounded font-mono">SSH Git Push</span>
+              </div>
+              <p class="text-slate-600 text-2xs mb-2 leading-relaxed">
+                本机通过系统 SSH 将当前分支的 Packfile 增量直接推入远端 Bare 仓库：
+              </p>
+              <div class="bg-slate-900 text-slate-200 p-2 rounded font-mono text-2xs">
+                git push ssh://&lt;node&gt;/~/Works/.bare/&lt;rel&gt;.git HEAD:&lt;branch&gt;
+              </div>
+              <div class="mt-2 text-2xs text-slate-500 space-y-1">
+                <div>• Bare 仓库没有工作区，绝不拒绝 Push</div>
+                <div>• 只传输几 KB ~ 几十 KB 增量，极度节省流量</div>
+              </div>
+            </div>
+
+            <!-- 步骤 2 -->
+            <div class="bg-white p-4 rounded border border-slate-200 shadow-2xs">
+              <div class="flex items-center justify-between mb-2">
+                <span class="font-bold text-indigo-700">阶段 2：远端内网 Fast-Forward</span>
+                <span class="text-2xs bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded font-mono">SSH Trigger</span>
+              </div>
+              <p class="text-slate-600 text-2xs mb-2 leading-relaxed">
+                通过 SSH 管道触发远端工作区在本地拉取 Bare 仓库的最新提交：
+              </p>
+              <div class="bg-slate-900 text-slate-200 p-2 rounded font-mono text-2xs">
+                ssh &lt;node&gt; "cd ~/Works/&lt;rel&gt; && git pull ~/Works/.bare/&lt;rel&gt;.git &lt;branch&gt;"
+              </div>
+              <div class="mt-2 text-2xs text-slate-500 space-y-1">
+                <div>• 数据已就地存在对端机器磁盘上</div>
+                <div>• <strong>拉取过程完全不消耗任何远程外网权限</strong></div>
+              </div>
+            </div>
+
+            <!-- 步骤 3 -->
+            <div class="bg-white p-4 rounded border border-slate-200 shadow-2xs">
+              <div class="flex items-center justify-between mb-2">
+                <span class="font-bold text-amber-700">阶段 3：Dirty 冲突防护</span>
+                <span class="text-2xs bg-amber-50 text-amber-700 px-1.5 py-0.5 rounded font-mono">Safety Gate</span>
+              </div>
+              <p class="text-slate-600 text-2xs mb-2 leading-relaxed">
+                远端工作区合并前进行 Dirty 状态前置嗅探：
+              </p>
+              <div class="mt-2 text-2xs text-slate-600 space-y-1.5">
+                <div class="p-1.5 bg-emerald-50 rounded text-emerald-800">
+                  <strong>无未提交修改：</strong>自动 Fast-Forward 快速合并对齐。
+                </div>
+                <div class="p-1.5 bg-amber-50 rounded text-amber-800">
+                  <strong>存在未提交修改：</strong>Bare 数据保留不丢失，工作区停止合并，告警提示人工介入。
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 目录组织决议 -->
+        <div class="bg-slate-50 border border-slate-200 rounded-lg p-4 text-xs">
+          <div class="font-bold text-slate-800 mb-1">Bare 仓库集中存放规范 (已锁定：选项 A)</div>
+          <p class="text-slate-600 mb-2">
+            所有中转 Bare 仓库集中存放在用户目录下的 <code class="font-mono bg-white px-1.5 py-0.5 rounded border border-slate-300">~/Works/.bare/</code>，完全保持相对路径结构：
+          </p>
+          <div class="bg-white p-3 rounded border border-slate-200 font-mono text-2xs text-slate-700 space-y-1">
+            <div>实际工作区路径：~/Works/2-scripts/ops/agents_management</div>
+            <div class="text-sky-700 font-semibold">Bare 镜像仓库：~/Works/.bare/2-scripts/ops/agents_management.git</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 3: 未追踪文件传输与双协议支持 (rsync / tar) + 大文件门禁 -->
+    <section v-if="currentTab === 'untracked-spec'" class="space-y-6">
+      <div class="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
+        <h2 class="text-lg font-bold text-slate-900 mb-3 flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-amber-500"></span>
+          3. 未追踪文件传输体系：双协议 (rsync / tar) 与大文件过滤门禁
+        </h2>
+        <p class="text-sm text-slate-600 leading-relaxed mb-4">
+          针对未提交且未被 <code class="bg-slate-100 px-1 py-0.5 rounded text-xs font-mono text-slate-800">.gitignore</code> 排除的临时文件、资产与数据集，使用专用子命令 <code class="font-mono text-xs text-sky-700">am untracked</code> 进行同步。
+        </p>
+
+        <!-- 双协议实现对比卡片 -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+          <!-- 协议 A -->
+          <div class="border border-sky-200 rounded-lg p-4 bg-sky-50/40">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-bold text-sky-900 uppercase">协议 A：rsync over SSH</span>
+              <span class="text-xs px-2 py-0.5 bg-sky-100 text-sky-800 rounded font-bold font-mono">默认首选</span>
+            </div>
+            <p class="text-xs text-slate-600 mb-3 leading-relaxed">
+              将经安全门禁筛选出的文件清单传给 <code class="font-mono text-slate-800">rsync --files-from</code>，利用 rsync 的增量滚动哈希比对只传差异块，自带压缩、断点续传与权限继承。
+            </p>
+            <div class="bg-slate-900 text-slate-100 p-2.5 rounded text-2xs font-mono">
+              rsync -avz --files-from=files.txt ./ node:~/Works/&lt;rel&gt;/
+            </div>
+          </div>
+
+          <!-- 协议 B -->
+          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-bold text-slate-800 uppercase">协议 B：Tar 管道流式传输</span>
+              <span class="text-xs px-2 py-0.5 bg-slate-200 text-slate-700 rounded font-mono">--proto tar</span>
+            </div>
+            <p class="text-xs text-slate-600 mb-3 leading-relaxed">
+              针对远端未安装或无法使用 rsync 的环境，通过标准 tar 字节流经由 SSH 管道直接推送解压，零外部依赖。
+            </p>
+            <div class="bg-slate-900 text-slate-100 p-2.5 rounded text-2xs font-mono">
+              tar -cf - -T files.txt | ssh node "tar -xf - -C ~/Works/&lt;rel&gt;/"
+            </div>
+          </div>
+        </div>
+
+        <!-- 大文件门禁演示与配置 -->
+        <div class="border border-slate-200 rounded-lg p-4 bg-white">
+          <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-4">
+            <div>
+              <h3 class="text-sm font-bold text-slate-900">大文件安全门禁（Pre-flight File Size Gate）</h3>
+              <p class="text-xs text-slate-500">传输前预扫描文件清单，超出阈值立即拦截报警，杜绝大文件耗尽带宽</p>
+            </div>
+            <div class="flex items-center gap-2">
+              <label class="text-xs text-slate-600 font-medium">门禁阈值：</label>
+              <select 
+                v-model.number="maxFileSizeMB" 
+                class="bg-slate-50 border border-slate-300 rounded px-2.5 py-1 text-xs font-bold text-slate-800 focus:outline-none focus:border-sky-500"
+              >
+                <option :value="10">10 MB (严格)</option>
+                <option :value="25">25 MB (默认推荐)</option>
+                <option :value="50">50 MB (宽松)</option>
+                <option :value="100">100 MB (极宽)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto border border-slate-200 rounded-lg">
+            <table class="w-full text-left text-xs">
+              <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase font-semibold">
+                <tr>
+                  <th class="px-3 py-2">文件路径</th>
+                  <th class="px-3 py-2">体积</th>
+                  <th class="px-3 py-2">.gitignore 校验</th>
+                  <th class="px-3 py-2">门禁判定</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100 font-mono text-2xs">
+                <tr v-for="file in mockFiles" :key="file.path" class="hover:bg-slate-50">
+                  <td class="px-3 py-2 text-slate-800">{{ file.path }}</td>
+                  <td class="px-3 py-2 text-slate-600">{{ file.sizeMB }} MB</td>
+                  <td class="px-3 py-2">
+                    <span v-if="file.isIgnored" class="text-slate-400 font-sans">规则已忽略</span>
+                    <span v-else class="text-emerald-600 font-sans font-semibold">未被忽略</span>
+                  </td>
+                  <td class="px-3 py-2 font-sans font-medium">
+                    <span v-if="file.isIgnored" class="px-2 py-0.5 bg-slate-100 text-slate-500 rounded text-2xs">跳过 (Ignored)</span>
+                    <span v-else-if="file.sizeMB > maxFileSizeMB" class="px-2 py-0.5 bg-rose-50 text-rose-700 border border-rose-200 rounded text-2xs">
+                      ❌ 拦截 (超限: >{{ maxFileSizeMB }}MB)
+                    </span>
+                    <span v-else class="px-2 py-0.5 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded text-2xs">
+                      ✅ 放行同步
+                    </span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 4: 冷启动自动化与分支策略 -->
+    <section v-if="currentTab === 'cold-start'" class="space-y-6">
+      <div class="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
+        <h2 class="text-lg font-bold text-slate-900 mb-3 flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
+          4. 全自动冷启动初始化与分支策略 (AA 决议落实)
+        </h2>
+        <p class="text-sm text-slate-600 leading-relaxed mb-6">
+          经过决议确认，系统在冷启动与分支同步上遵循“<strong>全自动两步初始化</strong>”与“<strong>仅同步当前工作分支 HEAD</strong>”原则。
+        </p>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <!-- 冷启动自动化 -->
+          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-bold text-sky-800 uppercase">首次 Push 冷启动 (全自动化)</span>
+              <span class="text-2xs bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded font-mono">Zero-Config</span>
+            </div>
+            <p class="text-xs text-slate-600 mb-3 leading-relaxed">
+              当远端节点尚未建立该项目的 Bare 库和工作区时，执行 <code class="font-mono text-slate-800">am push &lt;node&gt;</code> 全自动完成：
+            </p>
+            <ol class="text-2xs text-slate-700 space-y-1.5 list-decimal list-inside bg-white p-3 rounded border border-slate-200 font-mono">
+              <li>远端执行 <code class="text-slate-900">mkdir -p ~/Works/.bare/&lt;rel&gt;.git && git init --bare</code></li>
+              <li>本地执行 <code class="text-slate-900">git push ssh://&lt;node&gt;/~/Works/.bare/&lt;rel&gt;.git HEAD</code></li>
+              <li>远端执行 <code class="text-slate-900">git clone ~/Works/.bare/&lt;rel&gt;.git ~/Works/&lt;rel&gt;</code></li>
+            </ol>
+            <p class="text-2xs text-emerald-700 mt-2 font-medium font-sans">
+              ✨ 真正实现：本地新建项目后，一条命令直接在远程目标机上完整拉起！
+            </p>
+          </div>
+
+          <!-- 分支同步策略 -->
+          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-bold text-indigo-800 uppercase">分支同步策略 (HEAD 优先)</span>
+              <span class="text-2xs bg-indigo-100 text-indigo-800 px-1.5 py-0.5 rounded font-mono">HEAD Only</span>
+            </div>
+            <p class="text-xs text-slate-600 mb-3 leading-relaxed">
+              避免全部分支和历史 tags 造成带宽浪费，传输默认收敛至当前签出的活跃工作分支：
+            </p>
+            <ul class="text-2xs text-slate-700 space-y-2 list-disc list-inside bg-white p-3 rounded border border-slate-200 font-sans">
+              <li>
+                <strong>默认行为：</strong>读取当前工作区分支（如 <code class="font-mono text-slate-800">git branch --show-current</code>），仅推送/拉取该分支至远端同名分支。
+              </li>
+              <li>
+                <strong>显式覆盖：</strong>提供 <code class="font-mono text-slate-800">-b/--branch &lt;name&gt;</code> 可选手动指定特定分支。
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 5: 标准 CLI --help 文档 (已完全剔除 path 参数) -->
+    <section v-if="currentTab === 'cli-help'" class="space-y-6">
+      <div class="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
+        <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-4">
+          <div>
+            <h2 class="text-lg font-bold text-slate-900 flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-sky-500"></span>
+              5. 标准 CLI --help 终端规范 (已剔除 path 参数)
+            </h2>
+            <p class="text-xs text-slate-500 mt-0.5">以当前 Git 根目录为唯一基准，命令形态极致精简</p>
+          </div>
+
+          <!-- 帮助视图切换 -->
+          <div class="inline-flex flex-wrap rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs">
+            <button 
+              v-for="cmd in helpCommands" 
+              :key="cmd.id"
+              @click="activeHelpCmd = cmd.id"
+              :class="[
+                'px-3 py-1.5 rounded-md font-mono transition-all',
+                activeHelpCmd === cmd.id ? 'bg-white text-slate-900 font-bold shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+              ]"
+            >
+              {{ cmd.label }}
+            </button>
+          </div>
+        </div>
+
+        <!-- 终端仿真容器 -->
+        <div class="bg-slate-900 rounded-xl p-5 border border-slate-800 shadow-md text-slate-200 text-xs font-mono overflow-x-auto leading-relaxed">
+          <div class="flex items-center gap-1.5 pb-3 border-b border-slate-800 mb-4 text-slate-500 text-2xs">
+            <span class="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block"></span>
+            <span class="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block"></span>
+            <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block"></span>
+            <span class="ml-2 font-mono text-slate-400">bash - am {{ activeHelpCmd === 'root' ? '--help' : activeHelpCmd + ' --help' }}</span>
+          </div>
+
+          <!-- 根帮助 -->
+          <pre v-if="activeHelpCmd === 'root'" class="text-slate-100 whitespace-pre">Usage: am &lt;command&gt; [arguments] [options]
+
+Agents Management (am) - Distributed workspace & file synchronization tool.
+
+Commands:
+  push         Push current Git repository committed history to remote node
+  pull         Pull committed Git history from remote node into current repository
+  untracked    Synchronize uncommitted & non-ignored files with large-file gatekeeper
+
+Global Options:
+  -h, --help      Show help for am or a specific command
+  -v, --version   Show am version
+  -q, --quiet     Suppress non-error output
+  --verbose       Show verbose execution logs (including underlying SSH & Git commands)
+
+Context & Directory Resolution:
+  am operates strictly on the Git repository of the current working directory.
+  - Automatically identifies the Git top-level root (even if run inside a subfolder).
+  - Validates that the repository resides under ~/Works/ (macOS, Linux, or Windows).
+  - Matches the identical relative path structure on the remote target host.
+
+Use 'am &lt;command&gt; --help' for detailed information about a specific command.</pre>
+
+          <!-- push 帮助 -->
+          <pre v-if="activeHelpCmd === 'push'" class="text-slate-100 whitespace-pre">Usage: am push &lt;node&gt; [options]
+
+Push committed Git history of the current repository to a remote node.
+
+The push target is the remote bare repository (~/Works/.bare/&lt;rel_path&gt;.git).
+On successful push, am commands the remote host via SSH to fast-forward its workspace.
+If the repository does not exist on the remote host, am automatically initializes it.
+
+Arguments:
+  &lt;node&gt;                 Remote node name configured in ~/.ssh/config
+
+Options:
+  -b, --branch &lt;name&gt;    Branch to push (defaults to current branch: HEAD)
+  --no-checkout          Only push to remote bare repo; do not trigger workspace update
+  -f, --force            Force push to remote bare repository (use with caution)
+  -h, --help             Show this help message
+
+Dirty Tree Protection:
+  If the remote workspace has uncommitted changes, am preserves the commits
+  in the remote bare repo, halts the workspace merge, and outputs a warning.
+
+Examples:
+  am push gpu-01                           # Push current repo to gpu-01
+  am push gpu-01 -b dev                    # Push 'dev' branch to gpu-01</pre>
+
+          <!-- pull 帮助 -->
+          <pre v-if="activeHelpCmd === 'pull'" class="text-slate-100 whitespace-pre">Usage: am pull &lt;node&gt; [options]
+
+Pull committed Git history of the current repository from a remote node.
+
+Arguments:
+  &lt;node&gt;                 Remote node name configured in ~/.ssh/config
+
+Options:
+  -b, --branch &lt;name&gt;    Branch to pull (defaults to current branch: HEAD)
+  --rebase               Use rebase instead of fast-forward merge
+  -h, --help             Show this help message
+
+Conflict Handling:
+  If incoming commits conflict with local uncommitted changes or divergent history,
+  am outputs a detailed list of conflicted files and pauses for manual resolution.
+
+Examples:
+  am pull gpu-01                           # Pull current project from gpu-01</pre>
+
+          <!-- untracked 帮助 -->
+          <pre v-if="activeHelpCmd === 'untracked'" class="text-slate-100 whitespace-pre">Usage: am untracked &lt;direction&gt; &lt;node&gt; [options]
+
+Synchronize uncommitted and non-ignored files of the current repository.
+
+Files tracked by Git or matched by .gitignore are excluded automatically.
+All candidate files must pass the large-file pre-flight gate before transfer.
+
+Arguments:
+  &lt;direction&gt;            Transfer direction: 'push' (local -&gt; remote) or 'pull' (remote -&gt; local)
+  &lt;node&gt;                 Remote node name configured in ~/.ssh/config
+
+Options:
+  --proto &lt;rsync|tar&gt;    Underlying transfer protocol [default: rsync]
+  --max-size &lt;size&gt;      Maximum allowed single file size (e.g. 10M, 25M, 50M) [default: 25M]
+  --dry-run              Scan and list candidate files without actually transferring
+  --delete               Delete destination files that do not exist on the source
+  -h, --help             Show this help message
+
+Large File Gatekeeper:
+  Files exceeding --max-size are blocked and reported immediately.
+
+Examples:
+  am untracked push gpu-01                 # Push untracked files via rsync
+  am untracked push gpu-01 --proto tar     # Push untracked files via tar stream pipe
+  am untracked pull gpu-01 --dry-run       # Preview untracked files from remote
+  am untracked push gpu-01 --max-size 50M  # Set file limit to 50MB</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- 页脚 -->
+    <footer class="mt-8 text-center text-xs text-slate-400">
+      am (Agents Management) · File Transfer & Workspace Sync Specification (Final) · 亮色主题
+    </footer>
+  </div>
+
+  <script>
+    const { createApp, ref } = Vue;
+
+    createApp({
+      setup() {
+        // 默认直接展示决策矩阵，确保决议永远一览无遗
+        const currentTab = ref('decisions-matrix');
+        const activeHelpCmd = ref('root');
+        const maxFileSizeMB = ref(25);
+
+        const tabs = [
+          { id: 'decisions-matrix', name: '0. 架构全量决议矩阵 (Locked)' },
+          { id: 'path-spec', name: '1. 跨 OS Works 规范与 Git 根识别' },
+          { id: 'bare-arch', name: '2. 原生 SSH + Bare 中转架构' },
+          { id: 'untracked-spec', name: '3. 未追踪文件双协议与大文件门禁' },
+          { id: 'cold-start', name: '4. 冷启动初始化与分支策略' },
+          { id: 'cli-help', name: '5. 标准 CLI --help 规范' },
+        ];
+
+        const helpCommands = [
+          { id: 'root', label: 'am --help' },
+          { id: 'push', label: 'am push --help' },
+          { id: 'pull', label: 'am pull --help' },
+          { id: 'untracked', label: 'am untracked --help' },
+        ];
+
+        // 模拟未追踪文件
+        const mockFiles = ref([
+          { path: 'src/main.py', sizeMB: 0.05, isIgnored: false },
+          { path: 'config/runtime.json', sizeMB: 0.2, isIgnored: false },
+          { path: '.env.local', sizeMB: 0.01, isIgnored: true },
+          { path: 'dataset/eval_sample.parquet', sizeMB: 18.5, isIgnored: false },
+          { path: 'weights/model_epoch_10.bin', sizeMB: 86.4, isIgnored: false },
+          { path: 'build/output.tar.gz', sizeMB: 120.0, isIgnored: true },
+        ]);
+
+        return {
+          currentTab,
+          tabs,
+          activeHelpCmd,
+          helpCommands,
+          maxFileSizeMB,
+          mockFiles
+        };
+      }
+    }).mount('#app');
+  </script>
+</body>
+</html>

@@ -1,0 +1,848 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>am (Agents Management) 跨机互信授权与受控节点管理完整设计规范</title>
+  <!-- 外部 CDN 资源：Tailwind CSS (亮色主题) 与 Vue 3 Prod -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.prod.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            brand: {
+              50: '#f0f7ff',
+              100: '#e0effe',
+              500: '#0284c7',
+              600: '#0369a1',
+              700: '#075985',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+    pre, code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+  <div id="app" class="max-w-6xl mx-auto px-4 py-8">
+    
+    <!-- 顶部状态栏 -->
+    <header class="bg-white border border-slate-200 rounded-xl p-6 mb-6 shadow-sm">
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-4">
+        <div>
+          <div class="inline-flex items-center gap-2 px-3 py-1 bg-emerald-50 border border-emerald-200 rounded-full text-xs font-semibold text-emerald-800 mb-2">
+            <span>权限管理全量设计定稿 (Full Specification)</span>
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+            <span>本地账本记录 · 远程受控轮询与漂移对照</span>
+          </div>
+          <h1 class="text-2xl font-bold text-slate-900 tracking-tight">
+            <span class="text-sky-600 font-mono">am</span> 跨机互信授权与动态权限生命周期完整规范
+          </h1>
+          <p class="text-sm text-slate-500 mt-1">
+            受控清单隔离 · 本地预期账本持久化 · 远程 authorized_keys 审计对照 · 跨 Linux/macOS/Windows 多端适配
+          </p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2 self-start md:self-auto">
+          <span class="text-xs px-2.5 py-1 bg-sky-50 text-sky-700 border border-sky-200 rounded-md font-mono font-bold">Config: ~/.config/agents-management</span>
+          <span class="text-xs px-2.5 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-md font-medium">亮色主题</span>
+          <span class="text-xs px-2.5 py-1 bg-slate-100 text-slate-600 border border-slate-200 rounded-md">Vue 3 Prod</span>
+        </div>
+      </div>
+
+      <!-- 导航按钮组：自适应自然换行 (无横向拖动条) -->
+      <div class="pt-4 border-t border-slate-100">
+        <div class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2.5">设计章节导航 (点击直达)：</div>
+        <nav class="flex flex-wrap gap-2">
+          <button 
+            v-for="tab in tabs" 
+            :key="tab.id"
+            @click="currentTab = tab.id"
+            :class="[
+              'px-3.5 py-2 text-xs font-medium rounded-lg border transition-all text-left flex items-center gap-1.5',
+              currentTab === tab.id 
+                ? 'bg-sky-50 border-sky-500 text-sky-800 font-bold shadow-xs' 
+                : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50 hover:border-slate-300'
+            ]"
+          >
+            <span :class="['w-1.5 h-1.5 rounded-full', currentTab === tab.id ? 'bg-sky-600' : 'bg-slate-300']"></span>
+            {{ tab.name }}
+          </button>
+        </nav>
+      </div>
+    </header>
+
+    <!-- Tab 0: 核心架构决议矩阵 -->
+    <section v-if="currentTab === 'decisions-locked'" class="space-y-6">
+      <div class="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-lg font-bold text-slate-900 flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+            架构全量设计决议矩阵 (Locked Decisions Matrix)
+          </h2>
+          <span class="text-xs px-2.5 py-1 bg-emerald-100 text-emerald-800 rounded font-bold font-mono">全部锁定生效</span>
+        </div>
+        <p class="text-sm text-slate-600 leading-relaxed mb-6">
+          下表完整沉淀了权限控制模块的全部核心决议，作为开发实现与功能验证的基准：
+        </p>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <!-- 决议 1 -->
+          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-bold text-sky-800 uppercase font-mono">【决议 1】公钥静默自动生成 (AA 决议-A)</span>
+              <span class="text-2xs bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-bold font-mono">LOCKED</span>
+            </div>
+            <p class="text-xs text-slate-600 leading-relaxed">
+              若源机器未曾生成过 SSH 密钥对，控制端自动在其上静默执行 <code class="font-mono text-slate-800 bg-white px-1 py-0.5 rounded border border-slate-200">ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519</code>，无密码保护，零人工干预完成授权。
+            </p>
+          </div>
+
+          <!-- 决议 2 -->
+          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-bold text-indigo-800 uppercase font-mono">【决议 2】默认自动直连探活 (AA 决议-A)</span>
+              <span class="text-2xs bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-bold font-mono">LOCKED</span>
+            </div>
+            <p class="text-xs text-slate-600 leading-relaxed">
+              公钥注入目标机后，默认由源端发起一次直连测试（<code class="font-mono text-slate-800 bg-white px-1 py-0.5 rounded border border-slate-200">ssh -o BatchMode=yes &lt;to-node&gt; "echo ok"</code>），确保真实可用；支持 <code class="font-mono text-slate-800">--no-verify</code> 跳过。
+            </p>
+          </div>
+
+          <!-- 决议 3 -->
+          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-bold text-emerald-800 uppercase font-mono">【决议 3】严禁扫描 ~/.ssh/config 全局主机</span>
+              <span class="text-2xs bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-bold font-mono">LOCKED</span>
+            </div>
+            <p class="text-xs text-slate-600 leading-relaxed">
+              用户 SSH 配置常有大量无关甚至敏感主机，绝对不全量扫描。引入标准配置目录 <code class="font-mono text-slate-800 bg-white px-1 py-0.5 rounded border border-slate-200">~/.config/agents-management/</code> 严格管理受控节点池。
+            </p>
+          </div>
+
+          <!-- 决议 4 -->
+          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-bold text-amber-800 uppercase font-mono">【决议 4】本地账本持久化与远端状态对照哲学</span>
+              <span class="text-2xs bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-bold font-mono">LOCKED</span>
+            </div>
+            <p class="text-xs text-slate-600 leading-relaxed">
+              本地记录权威授权记录（期望状态）。`listauth` 区分本地瞬间查看与远程轮询对照；对照仅提示偏差（Drift），不强制脚本自动修复，由用户使用标准的 `grant/revoke` 重复修正。
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 1: 受控节点清单与配置规范 -->
+    <section v-if="currentTab === 'inventory'" class="space-y-6">
+      <div class="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
+        <h2 class="text-lg font-bold text-slate-900 mb-3 flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-sky-500"></span>
+          1. 受控节点清单规范 (~/.config/agents-management)
+        </h2>
+        <p class="text-sm text-slate-600 leading-relaxed mb-6">
+          所有纳管的 Agents 节点通过标准配置文件进行隔离管理，绝不遍历个人与生产的全局 SSH 配置。
+        </p>
+
+        <!-- 配置文件物理规范 -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50">
+            <div class="text-xs font-bold text-sky-800 uppercase mb-2">标准目录与文件路径</div>
+            <div class="space-y-2 text-xs font-mono">
+              <div class="p-2 bg-white rounded border border-slate-200">
+                <span class="text-slate-400 block text-2xs mb-0.5">macOS / Linux:</span>
+                <span class="text-slate-800 font-bold">~/.config/agents-management/nodes.json</span>
+              </div>
+              <div class="p-2 bg-white rounded border border-slate-200">
+                <span class="text-slate-400 block text-2xs mb-0.5">Windows:</span>
+                <span class="text-slate-800 font-bold">%USERPROFILE%\.config\agents-management\nodes.json</span>
+              </div>
+            </div>
+            <p class="text-slate-500 text-2xs mt-2 leading-relaxed">
+              遵循 XDG 标准配置规范，实现多平台一致的目录定位。
+            </p>
+          </div>
+
+          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50">
+            <div class="text-xs font-bold text-indigo-800 uppercase mb-2">nodes.json 数据格式</div>
+            <div class="bg-slate-900 text-slate-100 p-3 rounded text-2xs font-mono leading-relaxed overflow-x-auto">
+<pre>{
+  "nodes": [
+    { "name": "18835", "added_at": "2026-11-09T22:30:00Z" },
+    { "name": "linux-worker-01", "added_at": "2026-11-09T23:00:00Z" }
+  ]
+}</pre>
+            </div>
+          </div>
+        </div>
+
+        <!-- 节点操作命令 -->
+        <div class="border border-slate-200 rounded-lg p-4 bg-white">
+          <div class="text-xs font-bold text-slate-800 uppercase mb-3">纳管节点操作子命令 (am node)</div>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+            <div class="p-3 bg-slate-50 rounded border border-slate-200">
+              <div class="font-bold text-sky-700 font-mono text-2xs mb-1">am node add &lt;node&gt;</div>
+              <p class="text-slate-600 text-2xs">将指定机器加入纳管池（写入 nodes.json）。</p>
+            </div>
+            <div class="p-3 bg-slate-50 rounded border border-slate-200">
+              <div class="font-bold text-rose-700 font-mono text-2xs mb-1">am node rm &lt;node&gt;</div>
+              <p class="text-slate-600 text-2xs">从纳管池移除机器（不再参与全局轮询）。</p>
+            </div>
+            <div class="p-3 bg-slate-50 rounded border border-slate-200">
+              <div class="font-bold text-indigo-700 font-mono text-2xs mb-1">am node list</div>
+              <p class="text-slate-600 text-2xs">直接读取本地配置，0.01 秒瞬间列出当前受控节点。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 2: 本地权限账本与预期记录 -->
+    <section v-if="currentTab === 'ledger'" class="space-y-6">
+      <div class="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
+        <h2 class="text-lg font-bold text-slate-900 mb-3 flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+          2. 本地权限账本记录 (Local Authority Ledger)
+        </h2>
+        <p class="text-sm text-slate-600 leading-relaxed mb-4">
+          当执行 <code class="font-mono text-xs bg-slate-100 px-1 py-0.5 rounded text-slate-800">am grant</code> 或 <code class="font-mono text-xs bg-slate-100 px-1 py-0.5 rounded text-slate-800">am revoke</code> 时，控制端在本地同步维护一份<strong>权威权限账本</strong>：
+        </p>
+
+        <!-- 账本文件结构 -->
+        <div class="bg-slate-50 border border-slate-200 rounded-lg p-5 mb-6">
+          <div class="flex items-center justify-between mb-2">
+            <div class="text-xs font-bold text-slate-800 uppercase font-mono">~/.config/agents-management/auth_ledger.json</div>
+            <span class="text-2xs bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded font-mono">期望状态库 (Desired State)</span>
+          </div>
+          <p class="text-xs text-slate-600 mb-3 leading-relaxed">
+            记录控制端所期望并颁发的全部信任映射。格式如下：
+          </p>
+          <div class="bg-slate-900 text-slate-100 p-3.5 rounded text-2xs font-mono leading-relaxed overflow-x-auto">
+<pre>{
+  "version": 1,
+  "updated_at": "2026-11-09T23:25:00Z",
+  "grants": [
+    {
+      "from": "18835",
+      "to": "linux-worker-01",
+      "key_type": "ssh-ed25519",
+      "fingerprint": "SHA256:4x8J...Q9k",
+      "granted_at": "2026-11-09T23:05:00Z"
+    }
+  ]
+}</pre>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+          <div class="border border-slate-200 rounded-lg p-4 bg-white">
+            <div class="font-bold text-slate-800 mb-1 flex items-center gap-1.5">
+              <span class="w-1.5 h-1.5 rounded-full bg-sky-500"></span>
+              执行 grant 时：追加记录
+            </div>
+            <p class="text-slate-600 text-2xs leading-relaxed">
+              公钥写入目标机并探活成功后，在本地账本追加一条记录（含源、目标、公钥指纹、授予时间）。
+            </p>
+          </div>
+          <div class="border border-slate-200 rounded-lg p-4 bg-white">
+            <div class="font-bold text-slate-800 mb-1 flex items-center gap-1.5">
+              <span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+              执行 revoke 时：精准移除记录
+            </div>
+            <p class="text-slate-600 text-2xs leading-relaxed">
+              从目标机剔除公钥后，同步从本地账本中注销对应条目，保持本地记录与最新指令严格一致。
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 3: listauth 双模式与漂移对照 -->
+    <section v-if="currentTab === 'listauth-diff'" class="space-y-6">
+      <div class="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
+        <h2 class="text-lg font-bold text-slate-900 mb-3 flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
+          3. listauth 双模式执行与远程漂移对照机制 (Drift Detection)
+        </h2>
+        <p class="text-sm text-slate-600 leading-relaxed mb-4">
+          基于本地账本，<code class="font-mono text-xs bg-slate-100 px-1 py-0.5 rounded text-slate-800">am listauth</code> 天然支持两种工作模式：
+        </p>
+
+        <!-- 两种模式对比 -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+          <div class="border border-sky-200 rounded-lg p-4 bg-sky-50/40">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-bold text-sky-900 uppercase font-mono">模式 A：本地快速版 (默认)</span>
+              <span class="text-2xs bg-sky-100 text-sky-800 px-1.5 py-0.5 rounded font-mono font-bold">am listauth</span>
+            </div>
+            <p class="text-xs text-slate-600 mb-3 leading-relaxed">
+              <strong>零网络请求，瞬间输出</strong>：直接读取本地 <code class="text-slate-800 font-mono">auth_ledger.json</code>，打印我们期望赋予的权限拓扑，开发运维查阅毫无卡顿。
+            </p>
+            <div class="bg-slate-900 text-slate-100 p-2.5 rounded text-2xs font-mono">
+              $ am listauth<br>
+              <span class="text-slate-400"># 读取本地账本，0.01 秒瞬间打印预期授权表</span>
+            </div>
+          </div>
+
+          <div class="border border-indigo-200 rounded-lg p-4 bg-indigo-50/40">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-xs font-bold text-indigo-900 uppercase font-mono">模式 B：远程轮询对照版 (Check/Live)</span>
+              <span class="text-2xs bg-indigo-100 text-indigo-800 px-1.5 py-0.5 rounded font-mono font-bold">am listauth --check</span>
+            </div>
+            <p class="text-xs text-slate-600 mb-3 leading-relaxed">
+              <strong>并发轮询受控池，执行权限对照</strong>：仅并发轮询 <code class="text-slate-800 font-mono">nodes.json</code> 里的机器，抓取实际的 authorized_keys，并与本地期望账本进行 <strong>Diff 对照</strong>！
+            </p>
+            <div class="bg-slate-900 text-slate-100 p-2.5 rounded text-2xs font-mono">
+              $ am listauth --check<br>
+              <span class="text-slate-400"># 并发抓取各节点实际状态，输出一致性对照表</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 对照输出示例与哲学 -->
+        <div class="border border-slate-200 rounded-lg p-4 bg-white">
+          <div class="text-xs font-bold text-slate-800 uppercase mb-2">权限对照输出样例 (期望 vs 实际)</div>
+          <div class="bg-slate-900 text-slate-100 p-3.5 rounded text-2xs font-mono leading-relaxed overflow-x-auto mb-3">
+<pre>NODE             FROM             STATUS               DETAIL
+linux-worker-01  18835            ✅ in_sync           Matched tag & key fingerprint
+node-storage     gpu-01           ⚠️  missing_remote   In local ledger, but missing in authorized_keys
+18835            old-runner       ⚠️  unexpected       Found in authorized_keys, but not in local ledger</pre>
+          </div>
+
+          <div class="p-3 bg-amber-50 border border-amber-200 rounded text-xs text-amber-900 leading-relaxed">
+            <strong>核心哲学：仅做对照，绝不擅自自动篡改</strong><br>
+            当检测到 <code class="font-mono text-slate-800">missing_remote</code> 或 <code class="font-mono text-slate-800">unexpected</code> 时，系统<strong>仅清晰汇报差异</strong>。运维人员无需额外学习专有脚本，只需使用标准命令重新执行一次：
+            <code class="font-mono text-slate-800 bg-white px-1 py-0.5 rounded">am grant A B</code> 补全授权，或 <code class="font-mono text-slate-800 bg-white px-1 py-0.5 rounded">am revoke A B</code> 清理多余权限！
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 4: 授权与吊销核心流转 -->
+    <section v-if="currentTab === 'flow'" class="space-y-6">
+      <div class="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
+        <h2 class="text-lg font-bold text-slate-900 mb-3 flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-sky-500"></span>
+          4. 授权 (grant) 与精准吊销 (revoke) 核心流转
+        </h2>
+        <p class="text-sm text-slate-600 leading-relaxed mb-6">
+          当前本机作为唯一的全权控制中心。通过顶级指令 <code class="font-mono text-xs font-bold text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded">am grant</code> 与 <code class="font-mono text-xs font-bold text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded">am revoke</code>，在远端两台主机之间建立与解除互信：
+        </p>
+
+        <!-- 三阶段卡片 -->
+        <div class="bg-slate-50 border border-slate-200 rounded-lg p-5 mb-6">
+          <div class="text-xs font-bold text-slate-700 uppercase tracking-wider mb-4">授权流转 (am grant &lt;from&gt; &lt;to&gt;)</div>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+            <div class="bg-white p-4 rounded border border-slate-200 shadow-2xs">
+              <div class="flex items-center justify-between mb-2">
+                <span class="font-bold text-sky-700">步骤 1：嗅探/静默生成公钥</span>
+                <span class="text-2xs bg-sky-50 text-sky-700 px-1.5 py-0.5 rounded font-mono">From Node</span>
+              </div>
+              <p class="text-slate-600 text-2xs mb-2 leading-relaxed">
+                读取源机已存在的 <code class="text-slate-800">id_ed25519.pub</code>；若无则自动在源端执行 <code class="text-slate-800">ssh-keygen -t ed25519 -N "" -f ...</code> 静默生成，提取公钥回控制端。
+              </p>
+            </div>
+
+            <div class="bg-white p-4 rounded border border-slate-200 shadow-2xs">
+              <div class="flex items-center justify-between mb-2">
+                <span class="font-bold text-indigo-700">步骤 2：打标写入 authorized_keys</span>
+                <span class="text-2xs bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded font-mono">To Node</span>
+              </div>
+              <p class="text-slate-600 text-2xs mb-2 leading-relaxed">
+                连入目标机：附带标签注释 <code class="text-slate-800"># am-managed: from=&lt;from-node&gt;</code> 追加注入，校准权限为 600（Windows 端自适应）。
+              </p>
+            </div>
+
+            <div class="bg-white p-4 rounded border border-slate-200 shadow-2xs">
+              <div class="flex items-center justify-between mb-2">
+                <span class="font-bold text-emerald-700">步骤 3：直连闭环探活</span>
+                <span class="text-2xs bg-emerald-50 text-emerald-700 px-1.5 py-0.5 rounded font-mono">Verify</span>
+              </div>
+              <p class="text-slate-600 text-2xs mb-2 leading-relaxed">
+                命令源机执行直连：<code class="text-slate-800">ssh -o BatchMode=yes &lt;to-node&gt; "echo ok"</code>，验证免密通道真正打通（支持 <code class="text-slate-800">--no-verify</code> 跳过）。
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <!-- 吊销机制 -->
+        <div class="border border-rose-200 bg-rose-50/40 rounded-lg p-4 text-xs">
+          <div class="font-bold text-rose-900 mb-1 flex items-center gap-1.5">
+            <span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+            精准吊销机制 (am revoke &lt;from&gt; &lt;to&gt;)
+          </div>
+          <p class="text-slate-600 leading-relaxed">
+            连入目标机，匹配标签 <code class="font-mono bg-white px-1 rounded text-slate-800"># am-managed: from=&lt;from-node&gt;</code>，<strong>精准剔除属于源节点的单行公钥与注释</strong>，原子更新目标机文件并同步清理本地账本，绝不影响其他合法公钥。
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 5: 结构化标签与 authorized_keys 维护 -->
+    <section v-if="currentTab === 'tag-spec'" class="space-y-6">
+      <div class="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
+        <h2 class="text-lg font-bold text-slate-900 mb-3 flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+          5. 结构化标签追踪与 authorized_keys 幂等维护规范
+        </h2>
+        <p class="text-sm text-slate-600 leading-relaxed mb-4">
+          写入目标机 authorized_keys 的每一条公钥严格打标，确保后续审计与吊销百分之百准确：
+        </p>
+
+        <!-- 样例展示 -->
+        <div class="bg-slate-900 text-slate-200 p-4 rounded-lg font-mono text-xs space-y-2 mb-6">
+          <div class="text-slate-400"># 注入 authorized_keys 的结构样例：</div>
+          <div class="text-emerald-400"># am-managed: from=18835 granted_at=2026-11-09T23:05:00Z by=control-host</div>
+          <div class="text-slate-100 break-all">ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG... am-auth@18835</div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50">
+            <div class="font-bold text-slate-800 mb-1">1. 严格幂等防重</div>
+            <p class="text-slate-500 text-2xs leading-relaxed">
+              追加前比对公钥 Base64 核心段，若已存在相同公钥，自动更新时间戳标签而不重复堆叠。
+            </p>
+          </div>
+          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50">
+            <div class="font-bold text-slate-800 mb-1">2. 原子覆盖与备份</div>
+            <p class="text-slate-500 text-2xs leading-relaxed">
+              改动前自动生成 <code class="text-slate-800">.bak</code> 快照，采用原子写入防止文件损坏。
+            </p>
+          </div>
+          <div class="border border-slate-200 rounded-lg p-4 bg-slate-50">
+            <div class="font-bold text-slate-800 mb-1">3. 权限合规校准</div>
+            <p class="text-slate-500 text-2xs leading-relaxed">
+              Linux/macOS 下写入后强制校验修正 <code class="text-slate-800">chmod 700 ~/.ssh</code> 与 <code class="text-slate-800">chmod 600 authorized_keys</code>。
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 6: 跨操作系统差异处理 -->
+    <section v-if="currentTab === 'os-adapt'" class="space-y-6">
+      <div class="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
+        <h2 class="text-lg font-bold text-slate-900 mb-3 flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-amber-500"></span>
+          6. 跨操作系统 (Linux / macOS / Windows) 差异适配
+        </h2>
+        <p class="text-sm text-slate-600 leading-relaxed mb-4">
+          针对 Windows 平台与 POSIX 系统的不同，公钥提取与 authorized_keys 存放路径采取动态自适应策略：
+        </p>
+
+        <!-- 跨 OS 对比表格 -->
+        <div class="overflow-x-auto border border-slate-200 rounded-lg mb-6">
+          <table class="w-full text-left text-sm">
+            <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 text-xs uppercase font-semibold">
+              <tr>
+                <th class="px-4 py-3">操作系统类型</th>
+                <th class="px-4 py-3">SSH 密钥对存放路径</th>
+                <th class="px-4 py-3">authorized_keys 物理位置</th>
+                <th class="px-4 py-3">安全权限与特殊要求</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-200 text-slate-700 text-xs font-mono">
+              <tr class="hover:bg-slate-50">
+                <td class="px-4 py-3 font-semibold text-slate-900 font-sans">Linux / macOS</td>
+                <td class="px-4 py-3">~/.ssh/id_ed25519.pub</td>
+                <td class="px-4 py-3">~/.ssh/authorized_keys</td>
+                <td class="px-4 py-3 font-sans text-slate-500">强制校验 chmod 700 / 600</td>
+              </tr>
+              <tr class="hover:bg-slate-50">
+                <td class="px-4 py-3 font-semibold text-slate-900 font-sans">Windows (普通用户)</td>
+                <td class="px-4 py-3">%USERPROFILE%\.ssh\id_ed25519.pub</td>
+                <td class="px-4 py-3">%USERPROFILE%\.ssh\authorized_keys</td>
+                <td class="px-4 py-3 font-sans text-slate-500">PowerShell 原生读写 UTF-8 (无BOM)</td>
+              </tr>
+              <tr class="hover:bg-slate-50">
+                <td class="px-4 py-3 font-semibold text-slate-900 font-sans">Windows (管理员账户)</td>
+                <td class="px-4 py-3">%USERPROFILE%\.ssh\id_ed25519.pub</td>
+                <td class="px-4 py-3">C:\ProgramData\ssh\administrators_authorized_keys</td>
+                <td class="px-4 py-3 font-sans text-slate-500">仅限管理员组访问 (ACL 继承保护)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 7: 标准 CLI --help 文档 -->
+    <section v-if="currentTab === 'cli-spec'" class="space-y-6">
+      <div class="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
+        <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-4">
+          <div>
+            <h2 class="text-lg font-bold text-slate-900 flex items-center gap-2">
+              <span class="w-2 h-2 rounded-full bg-sky-500"></span>
+              7. 标准 CLI --help 规范 (含 node、grant、revoke、listauth)
+            </h2>
+            <p class="text-xs text-slate-500 mt-0.5">严格遵循 POSIX 标准命令格式</p>
+          </div>
+
+          <!-- 帮助切换按钮 -->
+          <div class="inline-flex flex-wrap rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs">
+            <button 
+              v-for="cmd in helpCommands" 
+              :key="cmd.id"
+              @click="activeHelpCmd = cmd.id"
+              :class="[
+                'px-3 py-1.5 rounded-md font-mono transition-all',
+                activeHelpCmd === cmd.id ? 'bg-white text-slate-900 font-bold shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+              ]"
+            >
+              {{ cmd.label }}
+            </button>
+          </div>
+        </div>
+
+        <!-- 终端仿真容器 -->
+        <div class="bg-slate-900 rounded-xl p-5 border border-slate-800 shadow-md text-slate-200 text-xs font-mono overflow-x-auto leading-relaxed">
+          <div class="flex items-center gap-1.5 pb-3 border-b border-slate-800 mb-4 text-slate-500 text-2xs">
+            <span class="w-2.5 h-2.5 rounded-full bg-rose-500 inline-block"></span>
+            <span class="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block"></span>
+            <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block"></span>
+            <span class="ml-2 font-mono text-slate-400">bash - am {{ activeHelpCmd === 'root' ? '--help' : activeHelpCmd + ' --help' }}</span>
+          </div>
+
+          <!-- 全局根帮助: am --help -->
+          <pre v-if="activeHelpCmd === 'root'" class="text-slate-100 whitespace-pre">Usage: am &lt;command&gt; [arguments] [options]
+
+Agents Management (am) - Distributed workspace synchronization & trust management tool.
+
+File & Workspace Commands:
+  push         Push current Git repository committed history to remote node
+  pull         Pull committed Git history from remote node into current repository
+  untracked    Synchronize uncommitted & non-ignored files with large-file gatekeeper
+
+Access & Node Management Commands:
+  node         Manage registered target nodes (~/.config/agents-management)
+  grant        Grant node A permission to access node B via SSH key exchange
+  revoke       Revoke node A's permission to access node B
+  listauth     List active inter-node authorization relationships in managed pool
+
+Global Options:
+  -h, --help      Show help for am or a specific command
+  -v, --version   Show am version
+  -q, --quiet     Suppress non-error output
+  --verbose       Show verbose execution logs (including underlying SSH & Git commands)
+
+Use 'am &lt;command&gt; --help' for detailed information about a specific command.</pre>
+
+          <!-- node 帮助 -->
+          <pre v-if="activeHelpCmd === 'node'" class="text-slate-100 whitespace-pre">Usage: am node &lt;subcommand&gt; [arguments] [options]
+
+Manage managed nodes in ~/.config/agents-management/nodes.json.
+
+Subcommands:
+  add &lt;node&gt;       Register a node into the managed pool
+  rm &lt;node&gt;        Remove a node from the managed pool
+  list             List all registered nodes currently managed by am
+
+Examples:
+  am node add 18835                      # Register node 18835
+  am node rm old-server                  # Unregister node old-server
+  am node list                           # Display all managed nodes</pre>
+
+          <!-- grant 帮助 -->
+          <pre v-if="activeHelpCmd === 'grant'" class="text-slate-100 whitespace-pre">Usage: am grant &lt;from-node&gt; &lt;to-node&gt; [options]
+
+Grant &lt;from-node&gt; direct SSH access to &lt;to-node&gt;.
+
+The controller retrieves or generates &lt;from-node&gt;'s public key,
+and injects it into &lt;to-node&gt;'s authorized_keys with metadata tagging.
+Both nodes are automatically registered into the managed pool if absent.
+Updates local authorization ledger (~/.config/agents-management/auth_ledger.json).
+
+Arguments:
+  &lt;from-node&gt;    Source node name in ~/.ssh/config (requesting access)
+  &lt;to-node&gt;      Destination node name in ~/.ssh/config (granting access)
+
+Options:
+  --no-verify    Skip direct connectivity test after granting access
+  -h, --help     Show this help message
+
+Examples:
+  am grant 18835 linux-worker-01          # Authorize Windows 18835 to access Linux
+  am grant gpu-01 storage-srv --no-verify # Authorize without running probe</pre>
+
+          <!-- revoke 帮助 -->
+          <pre v-if="activeHelpCmd === 'revoke'" class="text-slate-100 whitespace-pre">Usage: am revoke &lt;from-node&gt; &lt;to-node&gt; [options]
+
+Revoke &lt;from-node&gt;'s SSH access to &lt;to-node&gt;.
+
+Safely removes &lt;from-node&gt;'s tagged public key from &lt;to-node&gt;'s authorized_keys
+and removes the record from the local authorization ledger.
+
+Arguments:
+  &lt;from-node&gt;    Source node name in ~/.ssh/config (to be revoked)
+  &lt;to-node&gt;      Destination node name in ~/.ssh/config
+
+Options:
+  -h, --help     Show this help message
+
+Examples:
+  am revoke 18835 linux-worker-01        # Revoke 18835's access to linux-worker-01</pre>
+
+          <!-- listauth 帮助 -->
+          <pre v-if="activeHelpCmd === 'listauth'" class="text-slate-100 whitespace-pre">Usage: am listauth [node] [options]
+
+List active inter-node SSH authorization status in the managed pool.
+
+Default behavior: directly reads local ledger (~/.config/agents-management/auth_ledger.json).
+With --check: concurrently probes remote nodes in managed pool and shows diff vs local ledger.
+
+Arguments:
+  [node]             Target node name to inspect (optional, directly probes that single node)
+
+Options:
+  --check            Poll remote nodes in managed pool and compare against local ledger (Diff)
+  --timeout &lt;sec&gt;    Per-node probe timeout in seconds [default: 3s]
+  --json             Output result in JSON format
+  -h, --help         Show this help message
+
+Examples:
+  am listauth                            # Fast view from local authority ledger (0.01s)
+  am listauth --check                    # Concurrently probe remote nodes and show drift table
+  am listauth 18835                      # Directly inspect node 18835's actual authorized_keys</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- Tab 8: 交互式演练模拟器 -->
+    <section v-if="currentTab === 'interactive'" class="space-y-6">
+      <div class="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
+        <h2 class="text-lg font-bold text-slate-900 mb-2 flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-sky-500"></span>
+          8. 交互式纳管池、本地账本与远程对照演练
+        </h2>
+        <p class="text-sm text-slate-600 mb-6">
+          动态增删节点、执行授权/吊销并体验本地查看与远程漂移（Diff）对照：
+        </p>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <!-- 操作区 -->
+          <div class="space-y-4">
+            <!-- 纳管节点管理 -->
+            <div class="border border-slate-200 rounded-lg p-4 bg-slate-50">
+              <div class="text-xs font-bold text-slate-800 uppercase mb-2">纳管节点清单 (am node add / rm)</div>
+              <div class="flex gap-2 mb-3">
+                <input 
+                  v-model="newNodeName" 
+                  type="text" 
+                  class="flex-1 bg-white border border-slate-300 rounded px-2.5 py-1 text-xs font-mono"
+                  placeholder="输入机器别名，如: worker-02"
+                >
+                <button 
+                  @click="addNode" 
+                  class="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold px-3 py-1 rounded text-xs"
+                >
+                  添加
+                </button>
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                <span 
+                  v-for="node in managedNodes" 
+                  :key="node"
+                  class="inline-flex items-center gap-1.5 px-2 py-0.5 bg-white border border-slate-200 rounded text-xs font-mono"
+                >
+                  {{ node }}
+                  <button @click="removeNode(node)" class="text-slate-400 hover:text-rose-600">×</button>
+                </span>
+              </div>
+            </div>
+
+            <!-- 授权操作 -->
+            <div class="border border-slate-200 rounded-lg p-4 bg-slate-50">
+              <div class="text-xs font-bold text-slate-800 uppercase mb-3">授权控制 (am grant / revoke)</div>
+              <div class="grid grid-cols-2 gap-3 text-xs mb-3">
+                <div>
+                  <label class="block text-slate-500 text-2xs mb-1">源节点 (From):</label>
+                  <select v-model="simFromNode" class="w-full bg-white border border-slate-300 rounded px-2 py-1 font-mono text-xs">
+                    <option v-for="node in managedNodes" :key="node" :value="node">{{ node }}</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-slate-500 text-2xs mb-1">目标节点 (To):</label>
+                  <select v-model="simToNode" class="w-full bg-white border border-slate-300 rounded px-2 py-1 font-mono text-xs">
+                    <option v-for="node in managedNodes" :key="node" :value="node">{{ node }}</option>
+                  </select>
+                </div>
+              </div>
+              <div class="flex gap-2">
+                <button @click="simGrant" class="flex-1 bg-sky-600 hover:bg-sky-700 text-white font-semibold py-1.5 rounded text-xs" :disabled="simFromNode === simToNode">
+                  am grant
+                </button>
+                <button @click="simRevoke" class="flex-1 bg-rose-600 hover:bg-rose-700 text-white font-semibold py-1.5 rounded text-xs" :disabled="simFromNode === simToNode">
+                  am revoke
+                </button>
+              </div>
+              <div v-if="simLog" class="mt-3 p-2 bg-slate-900 text-slate-100 rounded text-2xs font-mono whitespace-pre-line">
+                {{ simLog }}
+              </div>
+            </div>
+          </div>
+
+          <!-- 授权关系状态矩阵 (am listauth 与 --check) -->
+          <div class="border border-slate-200 rounded-lg p-4 bg-white">
+            <div class="flex items-center justify-between mb-3">
+              <div class="text-xs font-bold text-slate-800 uppercase">
+                {{ isCheckingRemote ? '远程轮询对照 (am listauth --check)' : '本地账本视图 (am listauth)' }}
+              </div>
+              <button 
+                @click="toggleCheck" 
+                class="text-2xs px-2 py-1 rounded border font-mono transition-colors"
+                :class="isCheckingRemote ? 'bg-indigo-50 border-indigo-300 text-indigo-700 font-bold' : 'bg-slate-100 border-slate-200 text-slate-600'"
+              >
+                {{ isCheckingRemote ? '切换回本地账本' : '执行 --check 对照' }}
+              </button>
+            </div>
+            
+            <div v-if="activeGrants.length === 0" class="text-xs text-slate-400 py-8 text-center">
+              纳管池中暂无已建立的授权信任条目。
+            </div>
+            <div v-else class="space-y-2 text-xs font-mono">
+              <div 
+                v-for="(grant, idx) in activeGrants" 
+                :key="idx"
+                class="p-2.5 bg-slate-50 border border-slate-200 rounded flex items-center justify-between"
+              >
+                <div>
+                  <span class="text-sky-700 font-bold">{{ grant.from }}</span>
+                  <span class="text-slate-400 mx-2">➜ [SSH] ➜</span>
+                  <span class="text-indigo-700 font-bold">{{ grant.to }}</span>
+                  <div class="text-slate-400 text-2xs mt-0.5">Tag: # am-managed: {{ grant.date }}</div>
+                </div>
+                <div class="text-right">
+                  <span v-if="isCheckingRemote" class="text-2xs px-1.5 py-0.5 bg-emerald-100 text-emerald-800 rounded font-semibold block mb-1">
+                    ✅ in_sync
+                  </span>
+                  <button @click="activeGrants.splice(idx, 1)" class="text-rose-600 hover:underline text-2xs">Revoke</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 页脚 -->
+    <footer class="mt-8 text-center text-xs text-slate-400">
+      am (Agents Management) · Stage 2 Access, Inventory & Drift Detection Specification · 亮色主题
+    </footer>
+  </div>
+
+  <script>
+    const { createApp, ref } = Vue;
+
+    createApp({
+      setup() {
+        const currentTab = ref('decisions-locked');
+        const activeHelpCmd = ref('root');
+
+        const tabs = [
+          { id: 'decisions-locked', name: '0. 核心决议矩阵 (AA)' },
+          { id: 'inventory', name: '1. 受控节点池规范 (~/.config/...)' },
+          { id: 'ledger', name: '2. 本地权限账本规范 (auth_ledger)' },
+          { id: 'listauth-diff', name: '3. listauth 本地 vs 远程对照' },
+          { id: 'flow', name: '4. 授权与吊销核心流转 (grant/revoke)' },
+          { id: 'tag-spec', name: '5. 结构化标签与 authorized_keys' },
+          { id: 'os-adapt', name: '6. 跨系统差异与文件适配' },
+          { id: 'cli-spec', name: '7. 标准 CLI --help 规范' },
+          { id: 'interactive', name: '8. 交互式演练模拟器' },
+        ];
+
+        const helpCommands = [
+          { id: 'root', label: 'am --help (全局根命令)' },
+          { id: 'node', label: 'am node --help' },
+          { id: 'grant', label: 'am grant --help' },
+          { id: 'revoke', label: 'am revoke --help' },
+          { id: 'listauth', label: 'am listauth --help' },
+        ];
+
+        // 纳管节点数据
+        const managedNodes = ref(['18835', 'gpu-node-01', 'linux-worker-01']);
+        const newNodeName = ref('');
+        const simFromNode = ref('18835');
+        const simToNode = ref('linux-worker-01');
+        const simLog = ref('');
+        const isCheckingRemote = ref(false);
+        const activeGrants = ref([
+          { from: '18835', to: 'linux-worker-01', date: '2026-11-09T23:00:00Z' }
+        ]);
+
+        const addNode = () => {
+          const n = newNodeName.value.trim();
+          if (n && !managedNodes.value.includes(n)) {
+            managedNodes.value.push(n);
+            newNodeName.value = '';
+          }
+        };
+
+        const removeNode = (n) => {
+          managedNodes.value = managedNodes.value.filter(item => item !== n);
+          activeGrants.value = activeGrants.value.filter(g => g.from !== n && g.to !== n);
+        };
+
+        const toggleCheck = () => {
+          isCheckingRemote.value = !isCheckingRemote.value;
+        };
+
+        const simGrant = () => {
+          simLog.value = `[1/3] 🔑 Fetching/generating public key from ${simFromNode.value}...\n` +
+            `[2/3] 📝 Injecting authorized key with tag into ${simToNode.value}:authorized_keys...\n` +
+            `[3/3] 🔍 Verifying direct connectivity (${simFromNode.value} -> ${simToNode.value})...\n` +
+            `💾 Synced to local authority ledger (~/.config/agents-management/auth_ledger.json)\n` +
+            `✅ Successfully granted access from ${simFromNode.value} to ${simToNode.value}.`;
+          
+          if (!activeGrants.value.some(g => g.from === simFromNode.value && g.to === simToNode.value)) {
+            activeGrants.value.push({
+              from: simFromNode.value,
+              to: simToNode.value,
+              date: new Date().toISOString()
+            });
+          }
+        };
+
+        const simRevoke = () => {
+          simLog.value = `[1/2] 🔍 Locating key tag on ${simToNode.value} for ${simFromNode.value}...\n` +
+            `[2/2] 🗑️ Removing tagged key entry from ${simToNode.value}:authorized_keys...\n` +
+            `💾 Removed from local authority ledger.\n` +
+            `✅ Successfully revoked access from ${simFromNode.value} to ${simToNode.value}.`;
+
+          activeGrants.value = activeGrants.value.filter(
+            g => !(g.from === simFromNode.value && g.to === simToNode.value)
+          );
+        };
+
+        return {
+          currentTab,
+          tabs,
+          activeHelpCmd,
+          helpCommands,
+          managedNodes,
+          newNodeName,
+          simFromNode,
+          simToNode,
+          simLog,
+          isCheckingRemote,
+          activeGrants,
+          addNode,
+          removeNode,
+          toggleCheck,
+          simGrant,
+          simRevoke
+        };
+      }
+    }).mount('#app');
+  </script>
+</body>
+</html>

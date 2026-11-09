@@ -19,6 +19,10 @@ build/
 .DS_Store
 Thumbs.db
 
+# Binaries
+/am
+*.exe
+
 # Task runtime data
 runtime_data/
 collected_data/

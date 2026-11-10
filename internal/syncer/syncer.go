@@ -247,6 +247,11 @@ func (s *Syncer) Pull(node string, opts PullOptions) error {
 		return fmt.Errorf("failed to detect remote node environment for %s: %w", node, err)
 	}
 
+	// 2. 将远端实际工作区中的最新提交同步到远端 Bare 仓库
+	if err := s.syncRemoteWorkspaceToBare(node, branch, env); err != nil {
+		return err
+	}
+
 	var fetchURL string
 	fetchArgs := []string{"fetch"}
 
@@ -263,12 +268,12 @@ func (s *Syncer) Pull(node string, opts PullOptions) error {
 		fmt.Printf("📥 Fetching latest commits from %s (branch: %s)...\n", node, branch)
 	}
 
-	// 2. 本地拉取 FETCH_HEAD
+	// 3. 本地拉取 FETCH_HEAD
 	if _, fetchErr := s.Runner.RunLocal(s.WS.RepoRoot, "git", fetchArgs...); fetchErr != nil {
 		return fmt.Errorf("git fetch from %s failed: %w", node, fetchErr)
 	}
 
-	// 3. 本地合并
+	// 4. 本地合并
 	var mergeArgs []string
 	if opts.Rebase {
 		mergeArgs = []string{"rebase", "FETCH_HEAD"}
@@ -286,6 +291,105 @@ func (s *Syncer) Pull(node string, opts PullOptions) error {
 
 	if !s.Runner.Quiet {
 		fmt.Printf("✅ Local workspace successfully updated from %s.\n", node)
+	}
+
+	return nil
+}
+
+// syncRemoteWorkspaceToBare 在从远端拉取前，将远端工作区中的最新提交同步推送至远端 Bare 仓库
+func (s *Syncer) syncRemoteWorkspaceToBare(node, branch string, env *runner.NodeEnv) error {
+	if env.IsWindows {
+		return s.syncRemoteWorkspaceToBareWindows(node, branch)
+	}
+	return s.syncRemoteWorkspaceToBarePOSIX(node, branch)
+}
+
+func (s *Syncer) syncRemoteWorkspaceToBarePOSIX(node, branch string) error {
+	remoteBare := fmt.Sprintf("~/Works/.bare/%s.git", s.WS.RelPath)
+	remoteWorkDir := fmt.Sprintf("~/Works/%s", s.WS.RelPath)
+
+	// 1. 检查远端工作区是否存在
+	checkWorkDirCmd := fmt.Sprintf("test -d %s", remoteWorkDir)
+	if _, err := s.Runner.RunSSH(node, checkWorkDirCmd); err == nil {
+		// 远端工作区存在：检测是否有未提交变更，给予友情提示
+		dirtyCheckCmd := fmt.Sprintf("cd %s && git status --porcelain", remoteWorkDir)
+		if statusRes, statusErr := s.Runner.RunSSH(node, dirtyCheckCmd); statusErr == nil && len(strings.TrimSpace(statusRes.Stdout)) > 0 {
+			if !s.Runner.Quiet {
+				fmt.Printf("ℹ️  Note: Remote workspace on %s has uncommitted changes (only committed changes will be pulled).\n", node)
+			}
+		}
+
+		if !s.Runner.Quiet {
+			fmt.Printf("📤 Syncing commits from remote workspace on %s to bare repository...\n", node)
+		}
+
+		// 确保 bare 目录存在并初始化（若缺失），然后将工作区当前分支提交推送到 bare 仓库
+		pushCmd := fmt.Sprintf("mkdir -p %s && [ ! -d %s/objects ] && git init --bare %s; cd %s && git push %s %s",
+			remoteBare, remoteBare, remoteBare, remoteWorkDir, remoteBare, branch)
+		if pushRes, pushErr := s.Runner.RunSSH(node, pushCmd); pushErr != nil {
+			errStr := strings.TrimSpace(pushRes.Stderr + " " + pushRes.Stdout)
+			if strings.Contains(errStr, "src refspec") || strings.Contains(errStr, "unknown revision") {
+				if !s.Runner.Quiet {
+					fmt.Printf("⚠️  Branch %q not found in remote workspace on %s; checking bare repository...\n", branch, node)
+				}
+				return nil
+			}
+			return fmt.Errorf("failed to sync remote workspace commits to bare repository on %s:\n%s\n%w", node, pushRes.Stderr, pushErr)
+		}
+		return nil
+	}
+
+	// 远端工作区不存在，检查 Bare 仓库是否存在
+	checkBareCmd := fmt.Sprintf("test -d %s", remoteBare)
+	if _, bareErr := s.Runner.RunSSH(node, checkBareCmd); bareErr != nil {
+		return fmt.Errorf("remote repository not found on %s (neither workspace at %s nor bare repo at %s exists)", node, remoteWorkDir, remoteBare)
+	}
+
+	return nil
+}
+
+func (s *Syncer) syncRemoteWorkspaceToBareWindows(node, branch string) error {
+	relPath := s.WS.RelPath
+	psBarePath := fmt.Sprintf("C:/Works/.bare/%s.git", relPath)
+	psWorkDir := fmt.Sprintf("C:/Works/%s", relPath)
+
+	// 1. 检查远端工作区是否存在
+	checkWorkDirCmd := fmt.Sprintf("powershell -NoProfile -Command \"Test-Path '%s'\"", psWorkDir)
+	resWorkDir, _ := s.Runner.RunSSH(node, checkWorkDirCmd)
+	if strings.EqualFold(strings.TrimSpace(resWorkDir.Stdout), "True") {
+		// 远端工作区存在：检测未提交变更
+		dirtyCheckCmd := fmt.Sprintf("powershell -NoProfile -Command \"cd '%s'; git status --porcelain\"", psWorkDir)
+		if statusRes, statusErr := s.Runner.RunSSH(node, dirtyCheckCmd); statusErr == nil && len(strings.TrimSpace(statusRes.Stdout)) > 0 {
+			if !s.Runner.Quiet {
+				fmt.Printf("ℹ️  Note: Remote workspace on %s has uncommitted changes (only committed changes will be pulled).\n", node)
+			}
+		}
+
+		if !s.Runner.Quiet {
+			fmt.Printf("📤 Syncing commits from remote workspace on %s to bare repository...\n", node)
+		}
+
+		// 确保 bare 目录存在并初始化（若缺失），然后将工作区当前分支提交推送到 bare 仓库
+		pushCmd := fmt.Sprintf("powershell -NoProfile -Command \"if (-not (Test-Path '%s')) { New-Item -ItemType Directory -Force -Path '%s' | Out-Null; git init --bare '%s' | Out-Null }; Set-Location '%s'; git push '%s' %s\"",
+			psBarePath, psBarePath, psBarePath, psWorkDir, psBarePath, branch)
+		if pushRes, pushErr := s.Runner.RunSSH(node, pushCmd); pushErr != nil {
+			errStr := strings.TrimSpace(pushRes.Stderr + " " + pushRes.Stdout)
+			if strings.Contains(errStr, "src refspec") || strings.Contains(errStr, "unknown revision") {
+				if !s.Runner.Quiet {
+					fmt.Printf("⚠️  Branch %q not found in remote workspace on %s; checking bare repository...\n", branch, node)
+				}
+				return nil
+			}
+			return fmt.Errorf("failed to sync remote workspace commits to bare repository on Windows node %s:\n%s\n%w", node, pushRes.Stderr, pushErr)
+		}
+		return nil
+	}
+
+	// 远端工作区不存在，检查 Bare 仓库是否存在
+	checkBareCmd := fmt.Sprintf("powershell -NoProfile -Command \"Test-Path '%s'\"", psBarePath)
+	resBare, _ := s.Runner.RunSSH(node, checkBareCmd)
+	if !strings.EqualFold(strings.TrimSpace(resBare.Stdout), "True") {
+		return fmt.Errorf("remote repository not found on Windows node %s (neither workspace at %s nor bare repo at %s exists)", node, psWorkDir, psBarePath)
 	}
 
 	return nil

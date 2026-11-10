@@ -32,9 +32,9 @@ Access & Node Management Commands:
 
 Global Options:
   -h, --help      Show help for am or a specific command
-  -v, --version   Show am version
+  --version       Show am version (or run 'am version')
   -q, --quiet     Suppress non-error output
-  --verbose       Show verbose execution logs (including underlying SSH & Git commands)
+  -v, --verbose   Show verbose execution logs (including underlying SSH & Git commands)
 
 Use 'am <command> --help' for detailed information about a specific command.`
 
@@ -211,7 +211,6 @@ Options:
   --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
   --max-size <size>      Maximum allowed single file size (e.g. 10M, 25M, 50M) [default: 25M]
   --dry-run              Scan and list candidate files without actually transferring
-  --delete               Delete destination files that do not exist on the source
   -h, --help             Show this help message
 
 Examples:
@@ -235,7 +234,6 @@ Options:
   --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
   --max-size <size>      Maximum allowed single file size (e.g. 10M, 25M, 50M) [default: 25M]
   --dry-run              Scan and list candidate files without actually transferring
-  --delete               Delete destination files that do not exist on the source
   -h, --help             Show this help message
 
 Examples:
@@ -330,18 +328,18 @@ func main() {
 		switch arg {
 		case "-h", "--help":
 			showHelp = true
-		case "-v", "--version":
+		case "--version":
 			showVersion = true
 		case "-q", "--quiet":
 			quiet = true
-		case "--verbose":
+		case "-v", "--verbose":
 			verbose = true
 		default:
 			remainingArgs = append(remainingArgs, arg)
 		}
 	}
 
-	if showVersion {
+	if showVersion || (len(remainingArgs) == 1 && remainingArgs[0] == "version") {
 		fmt.Printf("am version %s\n", version)
 		os.Exit(0)
 	}
@@ -353,6 +351,11 @@ func main() {
 
 	subCmd := remainingArgs[0]
 	subArgs := remainingArgs[1:]
+
+	if subCmd == "version" {
+		fmt.Printf("am version %s\n", version)
+		os.Exit(0)
+	}
 
 	// 支持 "am help <subcmd>..." 或全局/子级带 -h/--help 标志
 	if subCmd == "help" {
@@ -670,7 +673,6 @@ func handleUntracked(r *runner.Runner, args []string, globalHelp bool) {
 	proto := "rsync"
 	maxSize := "25M"
 	var dryRun bool
-	var deleteRemote bool
 	var hasHelp = globalHelp
 	var positional []string
 
@@ -680,8 +682,6 @@ func handleUntracked(r *runner.Runner, args []string, globalHelp bool) {
 			hasHelp = true
 		} else if arg == "--dry-run" {
 			dryRun = true
-		} else if arg == "--delete" {
-			deleteRemote = true
 		} else if arg == "--proto" {
 			if i+1 < len(args) {
 				proto = args[i+1]
@@ -739,7 +739,6 @@ func handleUntracked(r *runner.Runner, args []string, globalHelp bool) {
 		Proto:     proto,
 		MaxSize:   maxSize,
 		DryRun:    dryRun,
-		Delete:    deleteRemote,
 	}
 
 	if err := mgr.Sync(opts); err != nil {

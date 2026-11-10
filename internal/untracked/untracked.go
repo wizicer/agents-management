@@ -19,7 +19,6 @@ type SyncOptions struct {
 	Proto     string // "rsync" 或 "tar" (默认: "rsync")
 	MaxSize   string // 例如 "25M", "50MB" (默认: "25M")
 	DryRun    bool
-	Delete    bool
 }
 
 // FileInfo 记录待同步文件的路径与体积
@@ -157,9 +156,6 @@ func (m *UntrackedManager) syncPush(opts SyncOptions, proto string, maxBytes int
 			// rsync push
 			rsyncDest := fmt.Sprintf("%s:/cygdrive/c/Works/%s/", opts.Node, m.WS.RelPath)
 			rsyncArgs := []string{"-avz", "--files-from=" + tmpList.Name(), "./", rsyncDest}
-			if opts.Delete {
-				rsyncArgs = append(rsyncArgs, "--delete")
-			}
 			_, err := m.Runner.RunLocal(m.WS.RepoRoot, "rsync", rsyncArgs...)
 			if err != nil {
 				return fmt.Errorf("rsync push to Windows node failed (hint: consider using --proto tar if remote has no rsync): %w", err)
@@ -172,9 +168,6 @@ func (m *UntrackedManager) syncPush(opts SyncOptions, proto string, maxBytes int
 
 		if proto == "rsync" {
 			rsyncArgs := []string{"-avz", "--files-from=" + tmpList.Name(), "./", fmt.Sprintf("%s:%s/", opts.Node, remoteWorkDir)}
-			if opts.Delete {
-				rsyncArgs = append(rsyncArgs, "--delete")
-			}
 			_, err := m.Runner.RunLocal(m.WS.RepoRoot, "rsync", rsyncArgs...)
 			if err != nil {
 				return fmt.Errorf("rsync push failed: %w", err)

@@ -22,19 +22,24 @@ type GitStatusInfo struct {
 	HeadCommitHash  string   `json:"head_commit_hash"`
 	HeadCommitShort string   `json:"head_commit_short"`
 	HeadCommitMsg   string   `json:"head_commit_msg"`
+	HeadCommitDate  string   `json:"head_commit_date"`
+	HeadCommitTime  int64    `json:"head_commit_time"`
+	RecentHashes    []string `json:"recent_hashes,omitempty"`
 	ModifiedFiles   []string `json:"modified_files"`
 	IsClean         bool     `json:"is_clean"`
 }
 
 // GitComparison 保存本地与远端 Git 状态的比对结果
 type GitComparison struct {
-	Local        GitStatusInfo `json:"local"`
-	Remote       GitStatusInfo `json:"remote"`
-	BranchMatch  bool          `json:"branch_match"`
-	CommitStatus string        `json:"commit_status"` // "in_sync", "ahead", "behind", "diverged", "unknown"
-	AheadCount   int           `json:"ahead_count,omitempty"`
-	BehindCount  int           `json:"behind_count,omitempty"`
-	Summary      string        `json:"summary"`
+	Local          GitStatusInfo `json:"local"`
+	Remote         GitStatusInfo `json:"remote"`
+	BranchMatch    bool          `json:"branch_match"`
+	CommitStatus   string        `json:"commit_status"` // "in_sync", "ahead", "behind", "diverged"
+	NewerSide      string        `json:"newer_side"`    // "local", "remote", "same", "unknown"
+	CommonAncestor string        `json:"common_ancestor,omitempty"`
+	AheadCount     int           `json:"ahead_count,omitempty"`
+	BehindCount    int           `json:"behind_count,omitempty"`
+	Summary        string        `json:"summary"`
 }
 
 // UntrackedFileDiff 记录单个未追踪文件的比对状态
@@ -202,14 +207,29 @@ func (c *Comparator) getLocalGitStatus() (*GitStatusInfo, error) {
 		}
 	}
 
-	resLog, err := c.Runner.RunLocal(c.WS.RepoRoot, "git", "log", "-1", "--format=%H|||%h|||%s", "HEAD")
-	var fullHash, shortHash, msg string
+	resLog, err := c.Runner.RunLocal(c.WS.RepoRoot, "git", "log", "-1", "--format=%H|||%h|||%s|||%cI|||%ct", "HEAD")
+	var fullHash, shortHash, msg, date string
+	var commitTime int64
 	if err == nil {
 		parts := strings.Split(strings.TrimSpace(resLog.Stdout), "|||")
-		if len(parts) >= 3 {
+		if len(parts) >= 5 {
 			fullHash = parts[0]
 			shortHash = parts[1]
 			msg = parts[2]
+			date = parts[3]
+			commitTime, _ = strconv.ParseInt(parts[4], 10, 64)
+		}
+	}
+
+	var recentHashes []string
+	resRecent, err := c.Runner.RunLocal(c.WS.RepoRoot, "git", "log", "-50", "--format=%H", "HEAD")
+	if err == nil {
+		scanner := bufio.NewScanner(strings.NewReader(resRecent.Stdout))
+		for scanner.Scan() {
+			h := strings.TrimSpace(scanner.Text())
+			if h != "" {
+				recentHashes = append(recentHashes, h)
+			}
 		}
 	}
 
@@ -231,6 +251,9 @@ func (c *Comparator) getLocalGitStatus() (*GitStatusInfo, error) {
 		HeadCommitHash:  fullHash,
 		HeadCommitShort: shortHash,
 		HeadCommitMsg:   msg,
+		HeadCommitDate:  date,
+		HeadCommitTime:  commitTime,
+		RecentHashes:    recentHashes,
 		ModifiedFiles:   modified,
 		IsClean:         len(modified) == 0,
 	}, nil
@@ -270,9 +293,11 @@ if (-not (Test-Path $p)) {
 Set-Location $p
 $b = git branch --show-current
 if (-not $b) { $b = "HEAD" }
-$c = git log -1 --format="%%H|||%%h|||%%s" HEAD
+$c = git log -1 --format="%%H|||%%h|||%%s|||%%cI|||%%ct" HEAD
 Write-Output $b
 Write-Output $c
+Write-Output "---AM_RECENT_COMMITS---"
+git log -50 --format="%%H" HEAD
 Write-Output "---AM_MODIFIED---"
 git status --porcelain | Where-Object { $_ -notmatch '^\?\? ' }
 Write-Output "---AM_UNTRACKED---"
@@ -300,9 +325,11 @@ fi
 cd "%s" || exit 1
 b=$(git branch --show-current 2>/dev/null)
 [ -z "$b" ] && b="HEAD"
-c=$(git log -1 --format="%%H|||%%h|||%%s" HEAD 2>/dev/null)
+c=$(git log -1 --format="%%H|||%%h|||%%s|||%%cI|||%%ct" HEAD 2>/dev/null)
 echo "$b"
 echo "$c"
+echo "---AM_RECENT_COMMITS---"
+git log -50 --format="%%H" HEAD 2>/dev/null || true
 echo "---AM_MODIFIED---"
 git status --porcelain 2>/dev/null | grep -v "^\?\? " || true
 echo "---AM_UNTRACKED---"
@@ -324,13 +351,16 @@ func parseRemoteData(raw string) (*GitStatusInfo, map[string]int64) {
 	untrackedFiles := make(map[string]int64)
 
 	scanner := bufio.NewScanner(strings.NewReader(raw))
-	section := "header" // "header", "modified", "untracked"
+	section := "header" // "header", "recent", "modified", "untracked"
 	headerLineIdx := 0
 
 	for scanner.Scan() {
 		line := strings.TrimRight(scanner.Text(), "\r\n")
 
-		if line == "---AM_MODIFIED---" {
+		if line == "---AM_RECENT_COMMITS---" {
+			section = "recent"
+			continue
+		} else if line == "---AM_MODIFIED---" {
 			section = "modified"
 			continue
 		} else if line == "---AM_UNTRACKED---" {
@@ -354,7 +384,16 @@ func parseRemoteData(raw string) (*GitStatusInfo, map[string]int64) {
 					gitInfo.HeadCommitShort = parts[1]
 					gitInfo.HeadCommitMsg = parts[2]
 				}
+				if len(parts) >= 5 {
+					gitInfo.HeadCommitDate = parts[3]
+					gitInfo.HeadCommitTime, _ = strconv.ParseInt(parts[4], 10, 64)
+				}
 				headerLineIdx++
+			}
+		case "recent":
+			trimmed := strings.TrimSpace(line)
+			if trimmed != "" {
+				gitInfo.RecentHashes = append(gitInfo.RecentHashes, trimmed)
 			}
 		case "modified":
 			trimmed := strings.TrimSpace(line)
@@ -386,10 +425,12 @@ func (c *Comparator) compareGit(local, remote *GitStatusInfo) *GitComparison {
 		Local:       *local,
 		Remote:      *remote,
 		BranchMatch: local.Branch == remote.Branch,
+		NewerSide:   "unknown",
 	}
 
 	if local.HeadCommitHash == remote.HeadCommitHash {
 		cmp.CommitStatus = "in_sync"
+		cmp.NewerSide = "same"
 		if local.HeadCommitShort != "" {
 			cmp.Summary = fmt.Sprintf("Both at %s (%s)", local.HeadCommitShort, local.HeadCommitMsg)
 		} else {
@@ -398,7 +439,79 @@ func (c *Comparator) compareGit(local, remote *GitStatusInfo) *GitComparison {
 		return cmp
 	}
 
-	// 尝试通过本地 Git 测算 ahead/behind
+	// 比较两端创建时间
+	if local.HeadCommitTime > remote.HeadCommitTime {
+		cmp.NewerSide = "local"
+	} else if remote.HeadCommitTime > local.HeadCommitTime {
+		cmp.NewerSide = "remote"
+	} else if local.HeadCommitTime != 0 && local.HeadCommitTime == remote.HeadCommitTime {
+		cmp.NewerSide = "same"
+	}
+
+	// 1. 检查 remote.HeadCommitHash 是否在 local 的最近提交链中 (Local 领先 Remote)
+	for i, h := range local.RecentHashes {
+		if i > 0 && h == remote.HeadCommitHash {
+			cmp.CommitStatus = "ahead"
+			cmp.AheadCount = i
+			cmp.BehindCount = 0
+			cmp.NewerSide = "local"
+			cmp.Summary = fmt.Sprintf("Local is ahead by %d commit(s) (fast-forwardable, Local is newer)", i)
+			return cmp
+		}
+	}
+
+	// 2. 检查 local.HeadCommitHash 是否在 remote 的最近提交链中 (Local 落后 Remote)
+	for j, h := range remote.RecentHashes {
+		if j > 0 && h == local.HeadCommitHash {
+			cmp.CommitStatus = "behind"
+			cmp.AheadCount = 0
+			cmp.BehindCount = j
+			cmp.NewerSide = "remote"
+			cmp.Summary = fmt.Sprintf("Local is behind by %d commit(s) (fast-forwardable, Remote is newer)", j)
+			return cmp
+		}
+	}
+
+	// 3. 寻找最近共同祖先 (Diverged 分叉)
+	remoteMap := make(map[string]int)
+	for j, h := range remote.RecentHashes {
+		remoteMap[h] = j
+	}
+
+	var commonAncestor string
+	var aheadIdx, behindIdx int
+	for i, h := range local.RecentHashes {
+		if j, ok := remoteMap[h]; ok {
+			commonAncestor = h
+			aheadIdx = i
+			behindIdx = j
+			break
+		}
+	}
+
+	if commonAncestor != "" {
+		cmp.CommitStatus = "diverged"
+		cmp.CommonAncestor = commonAncestor
+		cmp.AheadCount = aheadIdx
+		cmp.BehindCount = behindIdx
+		ancestorShort := commonAncestor
+		if len(ancestorShort) > 7 {
+			ancestorShort = ancestorShort[:7]
+		}
+
+		newerDesc := ""
+		if cmp.NewerSide == "local" {
+			newerDesc = "; Local is newer"
+		} else if cmp.NewerSide == "remote" {
+			newerDesc = "; Remote is newer"
+		}
+
+		cmp.Summary = fmt.Sprintf("Branches have diverged from common ancestor %s (Local has +%d commit(s), Remote has +%d commit(s)%s)",
+			ancestorShort, aheadIdx, behindIdx, newerDesc)
+		return cmp
+	}
+
+	// 4. 若最近列表内无共同祖先，退回尝试 git cat-file 深度计算
 	if local.HeadCommitHash != "" && remote.HeadCommitHash != "" {
 		ahead, behind, ok := c.calculateAheadBehind(remote.HeadCommitHash, local.HeadCommitHash)
 		if ok {
@@ -406,23 +519,35 @@ func (c *Comparator) compareGit(local, remote *GitStatusInfo) *GitComparison {
 			cmp.BehindCount = behind
 			if ahead > 0 && behind == 0 {
 				cmp.CommitStatus = "ahead"
-				cmp.Summary = fmt.Sprintf("Local is ahead by %d commit(s) (Local: %s, Remote: %s)", ahead, local.HeadCommitShort, remote.HeadCommitShort)
+				cmp.NewerSide = "local"
+				cmp.Summary = fmt.Sprintf("Local is ahead by %d commit(s) (Local is newer)", ahead)
 			} else if ahead == 0 && behind > 0 {
 				cmp.CommitStatus = "behind"
-				cmp.Summary = fmt.Sprintf("Local is behind by %d commit(s) (Local: %s, Remote: %s)", behind, local.HeadCommitShort, remote.HeadCommitShort)
+				cmp.NewerSide = "remote"
+				cmp.Summary = fmt.Sprintf("Local is behind by %d commit(s) (Remote is newer)", behind)
 			} else if ahead > 0 && behind > 0 {
 				cmp.CommitStatus = "diverged"
-				cmp.Summary = fmt.Sprintf("Diverged: Local has %d commit(s) ahead, %d behind", ahead, behind)
-			} else {
-				cmp.CommitStatus = "in_sync"
-				cmp.Summary = "Commits in sync"
+				newerDesc := ""
+				if cmp.NewerSide == "local" {
+					newerDesc = " (Local is newer)"
+				} else if cmp.NewerSide == "remote" {
+					newerDesc = " (Remote is newer)"
+				}
+				cmp.Summary = fmt.Sprintf("Diverged: Local has %d commit(s) ahead, %d behind%s", ahead, behind, newerDesc)
 			}
 			return cmp
 		}
 	}
 
+	// 5. 完全分叉且无祖先交集
 	cmp.CommitStatus = "diverged"
-	cmp.Summary = fmt.Sprintf("Different revisions (Local: %s, Remote: %s)", local.HeadCommitShort, remote.HeadCommitShort)
+	newerDesc := "unknown"
+	if cmp.NewerSide == "local" {
+		newerDesc = "Local commit is newer"
+	} else if cmp.NewerSide == "remote" {
+		newerDesc = "Remote commit is newer"
+	}
+	cmp.Summary = fmt.Sprintf("Completely diverged without common recent ancestor (%s)", newerDesc)
 	return cmp
 }
 
@@ -558,6 +683,13 @@ func PrintResults(results []*NodeCompareResult, jsonOutput bool) error {
 			commitIcon = "⚠️ "
 		}
 		fmt.Printf("  Commit Status: %s %s\n", commitIcon, res.Git.Summary)
+		if res.Git.NewerSide != "" && res.Git.NewerSide != "same" && res.Git.NewerSide != "unknown" {
+			if res.Git.NewerSide == "local" {
+				fmt.Printf("                 🕒 Timestamp: Local is newer (%s vs Remote %s)\n", res.Git.Local.HeadCommitDate, res.Git.Remote.HeadCommitDate)
+			} else if res.Git.NewerSide == "remote" {
+				fmt.Printf("                 🕒 Timestamp: Remote is newer (%s vs Local %s)\n", res.Git.Remote.HeadCommitDate, res.Git.Local.HeadCommitDate)
+			}
+		}
 		if res.Git.Local.HeadCommitShort != "" {
 			fmt.Printf("                 - Local:  %s %q\n", res.Git.Local.HeadCommitShort, res.Git.Local.HeadCommitMsg)
 		}

@@ -117,6 +117,86 @@ func TestCompareGitIdentical(t *testing.T) {
 	if !res.BranchMatch {
 		t.Errorf("expected BranchMatch=true")
 	}
+	if res.NewerSide != "same" {
+		t.Errorf("expected NewerSide=same, got %s", res.NewerSide)
+	}
+}
+
+func TestCompareGitAheadBehind(t *testing.T) {
+	c := &Comparator{}
+	h1 := "1111111111111111111111111111111111111111"
+	h2 := "2222222222222222222222222222222222222222"
+	h3 := "3333333333333333333333333333333333333333"
+
+	// Local ahead: Local has [h3, h2, h1], Remote has [h1]
+	localAhead := &GitStatusInfo{
+		Branch:          "main",
+		HeadCommitHash:  h3,
+		HeadCommitShort: "3333333",
+		HeadCommitMsg:   "c3",
+		HeadCommitTime:  3000,
+		RecentHashes:    []string{h3, h2, h1},
+	}
+	remoteBehind := &GitStatusInfo{
+		Branch:          "main",
+		HeadCommitHash:  h1,
+		HeadCommitShort: "1111111",
+		HeadCommitMsg:   "c1",
+		HeadCommitTime:  1000,
+		RecentHashes:    []string{h1},
+	}
+
+	res := c.compareGit(localAhead, remoteBehind)
+	if res.CommitStatus != "ahead" || res.AheadCount != 2 || res.NewerSide != "local" {
+		t.Errorf("expected ahead by 2 with newer_side=local, got status=%s, ahead=%d, newer=%s",
+			res.CommitStatus, res.AheadCount, res.NewerSide)
+	}
+
+	// Local behind: reverse
+	resBehind := c.compareGit(remoteBehind, localAhead)
+	if resBehind.CommitStatus != "behind" || resBehind.BehindCount != 2 || resBehind.NewerSide != "remote" {
+		t.Errorf("expected behind by 2 with newer_side=remote, got status=%s, behind=%d, newer=%s",
+			resBehind.CommitStatus, resBehind.BehindCount, resBehind.NewerSide)
+	}
+}
+
+func TestCompareGitDiverged(t *testing.T) {
+	c := &Comparator{}
+	root := "0000000000000000000000000000000000000000"
+	l1 := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	l2 := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	r1 := "cccccccccccccccccccccccccccccccccccccccc"
+
+	local := &GitStatusInfo{
+		Branch:          "main",
+		HeadCommitHash:  l2,
+		HeadCommitShort: "bbbbbbb",
+		HeadCommitMsg:   "local commit 2",
+		HeadCommitTime:  2000,
+		RecentHashes:    []string{l2, l1, root},
+	}
+	remote := &GitStatusInfo{
+		Branch:          "main",
+		HeadCommitHash:  r1,
+		HeadCommitShort: "ccccccc",
+		HeadCommitMsg:   "remote commit 1",
+		HeadCommitTime:  1500,
+		RecentHashes:    []string{r1, root},
+	}
+
+	res := c.compareGit(local, remote)
+	if res.CommitStatus != "diverged" {
+		t.Errorf("expected diverged, got %s", res.CommitStatus)
+	}
+	if res.AheadCount != 2 || res.BehindCount != 1 {
+		t.Errorf("expected ahead=2, behind=1, got ahead=%d, behind=%d", res.AheadCount, res.BehindCount)
+	}
+	if res.CommonAncestor != root {
+		t.Errorf("expected common ancestor %s, got %s", root, res.CommonAncestor)
+	}
+	if res.NewerSide != "local" {
+		t.Errorf("expected NewerSide=local, got %s", res.NewerSide)
+	}
 }
 
 func TestJSONOutputSerialization(t *testing.T) {

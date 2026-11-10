@@ -1,6 +1,8 @@
 package auth
 
 import (
+	"encoding/json"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -186,5 +188,187 @@ func TestPublicKeyGenerationStatus(t *testing.T) {
 	key2, err := ExtractAndValidatePublicKey(generatedOutput)
 	if err != nil || !strings.HasPrefix(key2, "ssh-ed25519") {
 		t.Errorf("failed to extract key from generated output: %v, got %q", err, key2)
+	}
+}
+
+func TestValidateNodeName(t *testing.T) {
+	valid := []string{"node1", "node-lab", "node-a", "node_b", "cluster.master", "a-b_c.1"}
+	for _, name := range valid {
+		if err := validateNodeName(name); err != nil {
+			t.Errorf("expected valid node name %q, got error: %v", name, err)
+		}
+	}
+
+	invalid := []string{"", "node a", "node;rm", "node$foo", "node\n", "node=foo", "node/slash", "node*star"}
+	for _, name := range invalid {
+		if err := validateNodeName(name); err == nil {
+			t.Errorf("expected invalid node name %q to fail, got nil", name)
+		}
+	}
+}
+
+func TestAwkSSHClientConfigRemoval(t *testing.T) {
+	awkPath, err := exec.LookPath("awk")
+	if err != nil {
+		t.Skip("awk not available in testing environment")
+	}
+
+	configInput := `Host static-host
+    HostName 10.0.0.1
+    User admin
+
+# am-managed: target=node-ab
+Host node-ab
+    HostName 10.0.0.2
+    User dev
+
+# am-managed: target=node-a
+Host node-a
+    HostName 10.0.0.3
+    User app
+    Port 2222
+
+Host static-tail
+    HostName 10.0.0.4
+`
+
+	awkScript := `
+BEGIN { in_target = 0 }
+$0 ~ "^[[:space:]]*# am-managed:[[:space:]]*target=" target "([[:space:]]|$)" {
+	in_target = 1
+	next
+}
+in_target {
+	if ($0 ~ "^[[:space:]]*Host[[:space:]]+" target "([[:space:]]|$)") {
+		next
+	}
+	if ($0 ~ "^[[:space:]]+[^[:space:]]") {
+		next
+	}
+	if ($0 ~ "^[[:space:]]*$") {
+		in_target = 0
+		next
+	}
+	in_target = 0
+}
+{ print }
+`
+
+	cmd := exec.Command(awkPath, "-v", "target=node-a", awkScript)
+	cmd.Stdin = strings.NewReader(configInput)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("failed to execute awk script: %v (output: %s)", err, string(out))
+	}
+
+	result := string(out)
+
+	// node-a 及属性必须全部被删除 (F3 & F5)
+	if strings.Contains(result, "Host node-a\n") || strings.Contains(result, "10.0.0.3") || strings.Contains(result, "target=node-a\n") {
+		t.Errorf("expected node-a block to be completely removed, got:\n%s", result)
+	}
+
+	// node-ab 必须完整保留 (F5 边界匹配保护)
+	if !strings.Contains(result, "Host node-ab\n") || !strings.Contains(result, "10.0.0.2") {
+		t.Errorf("expected node-ab to be preserved, got:\n%s", result)
+	}
+
+	// 其它静态配置必须完整保留
+	if !strings.Contains(result, "Host static-host\n") || !strings.Contains(result, "Host static-tail\n") {
+		t.Errorf("expected static hosts to be preserved, got:\n%s", result)
+	}
+}
+
+func TestAwkAuthorizedKeyRemoval(t *testing.T) {
+	awkPath, err := exec.LookPath("awk")
+	if err != nil {
+		t.Skip("awk not available in testing environment")
+	}
+
+	authKeysInput := `ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC... user@root
+
+# am-managed: from=node-ab granted_at=2026-11-10T12:00:00Z
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI_AB user@node-ab
+
+# am-managed: from=node-a granted_at=2026-11-11T12:00:00Z
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI_A user@node-a
+
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI_OTHER user@other
+`
+
+	awkScript := `
+BEGIN { in_target = 0 }
+$0 ~ "^[[:space:]]*# am-managed:[[:space:]]*from=" from "([[:space:]]|$)" {
+	in_target = 1
+	next
+}
+in_target {
+	if ($0 ~ "^[[:space:]]*$") {
+		next
+	}
+	if ($0 ~ "^[[:space:]]*(ssh-|ecdsa-|sk-)") {
+		in_target = 0
+		next
+	}
+	in_target = 0
+}
+{ print }
+`
+
+	cmd := exec.Command(awkPath, "-v", "from=node-a", awkScript)
+	cmd.Stdin = strings.NewReader(authKeysInput)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("failed to execute awk script: %v (output: %s)", err, string(out))
+	}
+
+	result := string(out)
+
+	// node-a 及其公钥必须被清除 (F5)
+	if strings.Contains(result, "from=node-a ") || strings.Contains(result, "AAAAC3NzaC1lZDI1NTE5AAAAI_A ") {
+		t.Errorf("expected node-a key to be removed, got:\n%s", result)
+	}
+
+	// node-ab 及其公钥必须保留 (F5 边界匹配保护)
+	if !strings.Contains(result, "from=node-ab ") || !strings.Contains(result, "AAAAC3NzaC1lZDI1NTE5AAAAI_AB ") {
+		t.Errorf("expected node-ab key to be preserved, got:\n%s", result)
+	}
+
+	// 其它公钥必须保留
+	if !strings.Contains(result, "user@root") || !strings.Contains(result, "user@other") {
+		t.Errorf("expected unrelated keys to be preserved, got:\n%s", result)
+	}
+}
+
+func TestListAuthJSONSerialization(t *testing.T) {
+	diffs := []DiffResult{
+		{
+			Node:        "node-lab",
+			FromNode:    "18835",
+			Status:      "in_sync",
+			Detail:      "Matched tag and key fingerprint",
+			Fingerprint: "SHA256:abc123",
+		},
+		{
+			Node:        "node-lab",
+			FromNode:    "other-node",
+			Status:      "key_mismatch",
+			Detail:      "Key fingerprint mismatch (local: SHA256:111, remote: SHA256:222)",
+			Fingerprint: "SHA256:111",
+		},
+	}
+
+	data, err := json.Marshal(diffs)
+	if err != nil {
+		t.Fatalf("failed to marshal DiffResults: %v", err)
+	}
+
+	var parsed []DiffResult
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("failed to unmarshal JSON: %v", err)
+	}
+
+	if len(parsed) != 2 || parsed[1].Status != "key_mismatch" {
+		t.Errorf("unexpected parsed diff results: %+v", parsed)
 	}
 }

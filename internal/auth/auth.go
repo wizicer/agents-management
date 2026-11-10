@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +14,18 @@ import (
 	"agents_management/internal/config"
 	"agents_management/internal/runner"
 )
+
+var validNodeNameRegexp = regexp.MustCompile(`^[a-zA-Z0-9_\-\.]+$`)
+
+func validateNodeName(name string) error {
+	if name == "" {
+		return fmt.Errorf("node name cannot be empty")
+	}
+	if !validNodeNameRegexp.MatchString(name) {
+		return fmt.Errorf("invalid node name %q: must contain only alphanumeric characters, underscores, dashes, or dots", name)
+	}
+	return nil
+}
 
 // AuthManager 提供跨机权限授权、吊销与对照盘点业务
 type AuthManager struct {
@@ -81,6 +95,12 @@ func ParseSSHConfigGOutput(raw string, defaultHost string) *HostConfig {
 
 // Grant 授予 fromNode 到 toNode 的 SSH 免密访问权限
 func (a *AuthManager) Grant(fromNode, toNode string, noVerify bool) error {
+	if err := validateNodeName(fromNode); err != nil {
+		return err
+	}
+	if err := validateNodeName(toNode); err != nil {
+		return err
+	}
 	if fromNode == toNode {
 		return fmt.Errorf("source node and destination node cannot be identical (%s)", fromNode)
 	}
@@ -149,7 +169,7 @@ func (a *AuthManager) Grant(fromNode, toNode string, noVerify bool) error {
 			fmt.Printf("    To adjust the connection rule on %s, you can update its SSH config:\n", fromNode)
 			fmt.Printf("        File: ~/.ssh/config (or %%USERPROFILE%%\\.ssh\\config on Windows)\n")
 			fmt.Printf("        Host: %s\n", toNode)
-			return nil
+			return fmt.Errorf("direct probe from %s to %s failed: %w (use --no-verify to skip direct connectivity check)", fromNode, toNode, err)
 		}
 		if !a.Runner.Quiet {
 			fmt.Printf("✅ Direct connection verified: %s can now access %s seamlessly!\n", fromNode, toNode)
@@ -168,6 +188,13 @@ func (a *AuthManager) Grant(fromNode, toNode string, noVerify bool) error {
 
 // Revoke 吊销 fromNode 到 toNode 的 SSH 访问权限
 func (a *AuthManager) Revoke(fromNode, toNode string) error {
+	if err := validateNodeName(fromNode); err != nil {
+		return err
+	}
+	if err := validateNodeName(toNode); err != nil {
+		return err
+	}
+
 	if !a.Runner.Quiet {
 		fmt.Printf("🗑️  [1/2] Removing authorized key of %s from %s...\n", fromNode, toNode)
 	}
@@ -199,9 +226,23 @@ func (a *AuthManager) Revoke(fromNode, toNode string) error {
 func (a *AuthManager) ListAuth(targetNode string, checkRemote, jsonOutput bool) error {
 	// 模式 1: 单机靶向直接查实际授权
 	if targetNode != "" {
+		if err := validateNodeName(targetNode); err != nil {
+			return err
+		}
 		entries, err := a.fetchRemoteManagedKeys(targetNode)
 		if err != nil {
 			return fmt.Errorf("failed to fetch authorized keys from %s: %w", targetNode, err)
+		}
+		if jsonOutput {
+			if entries == nil {
+				entries = []RemoteKeyEntry{}
+			}
+			data, err := json.MarshalIndent(entries, "", "  ")
+			if err != nil {
+				return fmt.Errorf("failed to marshal json: %w", err)
+			}
+			fmt.Println(string(data))
+			return nil
 		}
 		printTargetEntries(targetNode, entries)
 		return nil
@@ -213,21 +254,33 @@ func (a *AuthManager) ListAuth(targetNode string, checkRemote, jsonOutput bool) 
 		if err != nil {
 			return fmt.Errorf("failed to load local auth ledger: %w", err)
 		}
+		if jsonOutput {
+			data, err := json.MarshalIndent(ledger, "", "  ")
+			if err != nil {
+				return fmt.Errorf("failed to marshal json: %w", err)
+			}
+			fmt.Println(string(data))
+			return nil
+		}
 		printLocalLedger(ledger)
 		return nil
 	}
 
 	// 模式 3: 远程受控轮询并对照 (Check/Diff)
-	return a.checkRemoteDrift()
+	return a.checkRemoteDrift(jsonOutput)
 }
 
 // checkRemoteDrift 仅轮询 nodes.json 中的受控机器并与本地账本对照
-func (a *AuthManager) checkRemoteDrift() error {
+func (a *AuthManager) checkRemoteDrift(jsonOutput bool) error {
 	nodes, err := a.Cfg.LoadNodes()
 	if err != nil {
 		return fmt.Errorf("failed to load managed nodes: %w", err)
 	}
 	if len(nodes) == 0 {
+		if jsonOutput {
+			fmt.Println("[]")
+			return nil
+		}
 		fmt.Println("ℹ️  No managed nodes registered in ~/.config/agents-management/nodes.json.")
 		return nil
 	}
@@ -237,7 +290,7 @@ func (a *AuthManager) checkRemoteDrift() error {
 		return fmt.Errorf("failed to load local ledger: %w", err)
 	}
 
-	if !a.Runner.Quiet {
+	if !a.Runner.Quiet && !jsonOutput {
 		fmt.Printf("🔍 Concurrently probing %d managed node(s) for authorization status...\n", len(nodes))
 	}
 
@@ -265,7 +318,9 @@ func (a *AuthManager) checkRemoteDrift() error {
 	remoteMap := make(map[string][]RemoteKeyEntry)
 	for res := range resultsChan {
 		if res.err != nil {
-			fmt.Printf("⚠️  Failed to probe node %s: %v\n", res.node, res.err)
+			if !jsonOutput {
+				fmt.Printf("⚠️  Failed to probe node %s: %v\n", res.node, res.err)
+			}
 		} else {
 			remoteMap[res.node] = res.entries
 		}
@@ -279,36 +334,45 @@ func (a *AuthManager) checkRemoteDrift() error {
 		actualEntries, ok := remoteMap[g.To]
 		if !ok {
 			diffs = append(diffs, DiffResult{
-				Node:     g.To,
-				FromNode: g.From,
-				Status:   "unreachable",
-				Detail:   "Node could not be contacted",
+				Node:        g.To,
+				FromNode:    g.From,
+				Status:      "unreachable",
+				Detail:      "Node could not be contacted",
+				Fingerprint: g.Fingerprint,
 			})
 			continue
 		}
 
-		found := false
-		for _, act := range actualEntries {
-			if act.FromNode == g.From {
-				found = true
+		var matchedEntry *RemoteKeyEntry
+		for i := range actualEntries {
+			if actualEntries[i].FromNode == g.From {
+				matchedEntry = &actualEntries[i]
 				break
 			}
 		}
 
-		if found {
+		if matchedEntry == nil {
+			diffs = append(diffs, DiffResult{
+				Node:        g.To,
+				FromNode:    g.From,
+				Status:      "missing_remote",
+				Detail:      "Present in local ledger, missing in authorized_keys",
+				Fingerprint: g.Fingerprint,
+			})
+		} else if matchedEntry.Fingerprint == g.Fingerprint {
 			diffs = append(diffs, DiffResult{
 				Node:        g.To,
 				FromNode:    g.From,
 				Status:      "in_sync",
-				Detail:      "Matched local ledger and remote authorized_keys",
+				Detail:      "Matched tag and key fingerprint",
 				Fingerprint: g.Fingerprint,
 			})
 		} else {
 			diffs = append(diffs, DiffResult{
 				Node:        g.To,
 				FromNode:    g.From,
-				Status:      "missing_remote",
-				Detail:      "Present in local ledger, missing in authorized_keys",
+				Status:      "key_mismatch",
+				Detail:      fmt.Sprintf("Key fingerprint mismatch (local: %s, remote: %s)", g.Fingerprint, matchedEntry.Fingerprint),
 				Fingerprint: g.Fingerprint,
 			})
 		}
@@ -334,6 +398,18 @@ func (a *AuthManager) checkRemoteDrift() error {
 				})
 			}
 		}
+	}
+
+	if jsonOutput {
+		if diffs == nil {
+			diffs = []DiffResult{}
+		}
+		data, err := json.MarshalIndent(diffs, "", "  ")
+		if err != nil {
+			return fmt.Errorf("failed to marshal json: %w", err)
+		}
+		fmt.Println(string(data))
+		return nil
 	}
 
 	printDiffResults(diffs)
@@ -563,8 +639,8 @@ if (-not (Test-Path $cfgFile)) {
 	New-Item -ItemType File -Force $cfgFile | Out-Null
 }
 $content = Get-Content $cfgFile -Raw -ErrorAction SilentlyContinue
-$targetTag = '# am-managed: target=%s'
-if (-not $content -or $content -notmatch [regex]::Escape($targetTag)) {
+$targetPattern = '(?i)^#\s*am-managed:\s*target=' + [regex]::Escape('%s') + '(?:\s|$)'
+if (-not $content -or $content -notmatch $targetPattern) {
 	Add-Content -Path $cfgFile -Value @("", "%s") -Encoding utf8
 }
 `, toNode, strings.ReplaceAll(block, "\n", "`r`n"))
@@ -576,7 +652,7 @@ if (-not $content -or $content -notmatch [regex]::Escape($targetTag)) {
 	shScript := fmt.Sprintf(`sh -c '
 		mkdir -p ~/.ssh && chmod 700 ~/.ssh;
 		touch ~/.ssh/config && chmod 600 ~/.ssh/config;
-		if ! grep -q "# am-managed: target=%s" ~/.ssh/config; then
+		if ! grep -E -q "^[[:space:]]*# am-managed:[[:space:]]*target=%s([[:space:]]|$)" ~/.ssh/config; then
 			printf "\n%s\n" >> ~/.ssh/config && chmod 600 ~/.ssh/config;
 		fi
 	'`, toNode, block)
@@ -586,12 +662,13 @@ if (-not $content -or $content -notmatch [regex]::Escape($targetTag)) {
 
 // removeSSHClientConfig 从源节点的 ~/.ssh/config 中清理指定目标的受控规则块
 func (a *AuthManager) removeSSHClientConfig(fromNode, toNode string) error {
+	if err := validateNodeName(toNode); err != nil {
+		return err
+	}
 	env, err := a.Runner.DetectNodeEnv(fromNode)
 	if err != nil {
 		return err
 	}
-
-	targetTag := fmt.Sprintf("# am-managed: target=%s", toNode)
 
 	if env.IsWindows {
 		psScript := fmt.Sprintf(`
@@ -600,41 +677,58 @@ $cfgFile = Join-Path $userDir '.ssh\config'
 if (Test-Path $cfgFile) {
 	$lines = Get-Content $cfgFile
 	$out = @()
-	$skip = $false
+	$inTarget = $false
+	$tagPattern = '(?i)^#\s*am-managed:.*?\btarget=' + [regex]::Escape('%s') + '(?:\s|$)'
+	$hostPattern = '(?i)^\s*Host\s+' + [regex]::Escape('%s') + '(?:\s|$)'
 	foreach ($line in $lines) {
-		if ($line -like "*%s*") {
-			$skip = $true
+		if ($line -match $tagPattern) {
+			$inTarget = $true
 			continue
 		}
-		if ($skip) {
-			if ($line -match '^\s*Host\s+' -or [string]::IsNullOrWhiteSpace($line)) {
-				$skip = $false
-				if ([string]::IsNullOrWhiteSpace($line)) { continue }
-			} else {
+		if ($inTarget) {
+			if ($line -match $hostPattern) {
 				continue
 			}
+			if ($line -match '^\s+\S') {
+				continue
+			}
+			if ([string]::IsNullOrWhiteSpace($line)) {
+				$inTarget = $false
+				continue
+			}
+			$inTarget = $false
 		}
 		$out += $line
 	}
 	$out | Set-Content -Path $cfgFile -Encoding utf8
 }
-`, targetTag)
+`, toNode, toNode)
 		_, err := a.Runner.RunPowerShell(fromNode, psScript)
 		return err
 	}
 
-	// POSIX 平台：过滤 am-managed: target=toNode 块
-	shScript := fmt.Sprintf(`sh -c '
-		if [ -f ~/.ssh/config ]; then
-			awk "
-				/%s/ { skip=1; next }
-				skip && /^[[:space:]]*Host[[:space:]]+/ { skip=0 }
-				skip && /^[[:space:]]*$/ { skip=0; next }
-				skip { next }
-				{ print }
-			" ~/.ssh/config > ~/.ssh/config.tmp && mv ~/.ssh/config.tmp ~/.ssh/config && chmod 600 ~/.ssh/config
-		fi
-	'`, targetTag)
+	// POSIX 平台：完整过滤 am-managed: target=toNode 块及紧跟的 Host 规则和缩进属性
+	shScript := fmt.Sprintf(`if [ -f ~/.ssh/config ]; then awk -v target='%s' '
+		BEGIN { in_target = 0 }
+		$0 ~ "^[[:space:]]*# am-managed:[[:space:]]*target=" target "([[:space:]]|$)" {
+			in_target = 1
+			next
+		}
+		in_target {
+			if ($0 ~ "^[[:space:]]*Host[[:space:]]+" target "([[:space:]]|$)") {
+				next
+			}
+			if ($0 ~ "^[[:space:]]+[^[:space:]]") {
+				next
+			}
+			if ($0 ~ "^[[:space:]]*$") {
+				in_target = 0
+				next
+			}
+			in_target = 0
+		}
+		{ print }
+	' ~/.ssh/config > ~/.ssh/config.tmp && mv ~/.ssh/config.tmp ~/.ssh/config && chmod 600 ~/.ssh/config; fi`, toNode)
 	_, err = a.Runner.RunSSH(fromNode, shScript)
 	return err
 }
@@ -711,12 +805,13 @@ foreach ($file in $targets) {
 
 // removeAuthorizedKey 精准从目标机 authorized_keys 中剔除属于 fromNode 的条目
 func (a *AuthManager) removeAuthorizedKey(toNode, fromNode string) error {
+	if err := validateNodeName(fromNode); err != nil {
+		return err
+	}
 	env, err := a.Runner.DetectNodeEnv(toNode)
 	if err != nil {
 		return err
 	}
-
-	tagPrefix := fmt.Sprintf("# am-managed: from=%s", fromNode)
 
 	if env.IsWindows {
 		psScript := fmt.Sprintf(`
@@ -729,27 +824,32 @@ if ($userDir) {
 $adminAuth = Join-Path $env:ProgramData 'ssh\administrators_authorized_keys'
 if (Test-Path $adminAuth) { $targets += $adminAuth }
 
-$tagPrefix = '%s'
+$tagPattern = '(?i)^#\s*am-managed:.*?\bfrom=' + [regex]::Escape('%s') + '(?:\s|$)'
 
 foreach ($file in $targets) {
 	$lines = Get-Content $file
 	$out = @()
-	$skipNext = $false
+	$inTarget = $false
 	foreach ($line in $lines) {
-		if ($line -like "*$tagPrefix*") {
-			$skipNext = $true
+		if ($line -match $tagPattern) {
+			$inTarget = $true
 			continue
 		}
-		if ($skipNext -and -not [string]::IsNullOrWhiteSpace($line)) {
-			$skipNext = $false
-			continue
+		if ($inTarget) {
+			if ([string]::IsNullOrWhiteSpace($line)) {
+				continue
+			}
+			if ($line -match '^(ssh-|ecdsa-|sk-)') {
+				$inTarget = $false
+				continue
+			}
+			$inTarget = $false
 		}
-		$skipNext = $false
 		$out += $line
 	}
 	$out | Set-Content -Path $file -Encoding utf8
 }
-`, tagPrefix)
+`, fromNode)
 		res, err := a.Runner.RunPowerShell(toNode, psScript)
 		if err != nil {
 			return fmt.Errorf("failed to remove authorized key on Windows node %s: %w (stderr: %s)", toNode, err, res.Stderr)
@@ -757,16 +857,25 @@ foreach ($file in $targets) {
 		return nil
 	}
 
-	// POSIX: 逐行扫描过滤
-	shScript := fmt.Sprintf(`sh -c '
-		if [ -f ~/.ssh/authorized_keys ]; then
-			awk "
-				/%s/ { skip=1; next }
-				skip && NF { skip=0; next }
-				{ skip=0; print }
-			" ~/.ssh/authorized_keys > ~/.ssh/authorized_keys.tmp && mv ~/.ssh/authorized_keys.tmp ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys
-		fi
-	'`, tagPrefix)
+	// POSIX: 精准过滤 am-managed: from=fromNode 标签与随后的公钥行
+	shScript := fmt.Sprintf(`if [ -f ~/.ssh/authorized_keys ]; then awk -v from='%s' '
+		BEGIN { in_target = 0 }
+		$0 ~ "^[[:space:]]*# am-managed:[[:space:]]*from=" from "([[:space:]]|$)" {
+			in_target = 1
+			next
+		}
+		in_target {
+			if ($0 ~ "^[[:space:]]*$") {
+				next
+			}
+			if ($0 ~ "^[[:space:]]*(ssh-|ecdsa-|sk-)") {
+				in_target = 0
+				next
+			}
+			in_target = 0
+		}
+		{ print }
+	' ~/.ssh/authorized_keys > ~/.ssh/authorized_keys.tmp && mv ~/.ssh/authorized_keys.tmp ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys; fi`, fromNode)
 	res, err := a.Runner.RunSSH(toNode, shScript)
 	if err != nil {
 		return fmt.Errorf("failed to remove authorized key on node %s: %w (stderr: %s)", toNode, err, res.Stderr)
@@ -949,6 +1058,8 @@ func printDiffResults(diffs []DiffResult) {
 			statusText = "✅ in_sync"
 		case "missing_remote":
 			statusText = "⚠️  missing_remote"
+		case "key_mismatch":
+			statusText = "⚠️  key_mismatch"
 		case "unexpected":
 			statusText = "⚠️  unexpected"
 		default:

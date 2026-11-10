@@ -550,7 +550,60 @@ Subcommands:
 Examples:
   am node add 18835                      # Register node 18835
   am node rm old-server                  # Unregister node old-server
+  am node list                           # Display all managed nodes
+
+Use 'am node &lt;subcommand&gt; --help' for details on a specific subcommand.</pre>
+
+          <!-- node list 帮助 -->
+          <pre v-if="activeHelpCmd === 'node-list'" class="text-slate-100 whitespace-pre">Usage: am node list [options]
+
+List all registered nodes currently managed in ~/.config/agents-management/nodes.json.
+
+Managed nodes are the designated pool polled during 'am listauth --check'.
+
+Options:
+  -h, --help     Show this help message
+
+Aliases:
+  list, ls
+
+Examples:
   am node list                           # Display all managed nodes</pre>
+
+          <!-- node add 帮助 -->
+          <pre v-if="activeHelpCmd === 'node-add'" class="text-slate-100 whitespace-pre">Usage: am node add &lt;node&gt; [options]
+
+Register a target node into the managed inventory pool (~/.config/agents-management/nodes.json).
+
+Managed nodes are the designated pool polled during 'am listauth --check'.
+
+Arguments:
+  &lt;node&gt;         Target node name configured in ~/.ssh/config
+
+Options:
+  -h, --help     Show this help message
+
+Examples:
+  am node add 18835                      # Register node 18835 into managed pool</pre>
+
+          <!-- node rm 帮助 -->
+          <pre v-if="activeHelpCmd === 'node-rm'" class="text-slate-100 whitespace-pre">Usage: am node rm &lt;node&gt; [options]
+
+Remove a target node from the managed inventory pool (~/.config/agents-management/nodes.json).
+
+Removing a node stops am from polling it during 'am listauth --check'.
+
+Arguments:
+  &lt;node&gt;         Target node name configured in ~/.ssh/config to remove
+
+Options:
+  -h, --help     Show this help message
+
+Aliases:
+  rm, del, remove
+
+Examples:
+  am node rm 18835                       # Remove node 18835 from managed pool</pre>
 
           <!-- grant 帮助 -->
           <pre v-if="activeHelpCmd === 'grant'" class="text-slate-100 whitespace-pre">Usage: am grant &lt;from-node&gt; &lt;to-node&gt; [options]
@@ -763,6 +816,9 @@ Examples:
         const helpCommands = [
           { id: 'root', label: 'am --help (全局根命令)' },
           { id: 'node', label: 'am node --help' },
+          { id: 'node-list', label: 'am node list --help' },
+          { id: 'node-add', label: 'am node add --help' },
+          { id: 'node-rm', label: 'am node rm --help' },
           { id: 'grant', label: 'am grant --help' },
           { id: 'revoke', label: 'am revoke --help' },
           { id: 'listauth', label: 'am listauth --help' },

@@ -50,7 +50,57 @@ Subcommands:
 Examples:
   am node add 18835                      # Register node 18835
   am node rm old-server                  # Unregister node old-server
+  am node list                           # Display all managed nodes
+
+Use 'am node <subcommand> --help' for details on a specific subcommand.`
+
+const nodeListHelp = `Usage: am node list [options]
+
+List all registered nodes currently managed in ~/.config/agents-management/nodes.json.
+
+Managed nodes are the designated pool polled during 'am listauth --check'.
+
+Options:
+  -h, --help     Show this help message
+
+Aliases:
+  list, ls
+
+Examples:
   am node list                           # Display all managed nodes`
+
+const nodeAddHelp = `Usage: am node add <node> [options]
+
+Register a target node into the managed inventory pool (~/.config/agents-management/nodes.json).
+
+Managed nodes are the designated pool polled during 'am listauth --check'.
+
+Arguments:
+  <node>         Target node name configured in ~/.ssh/config
+
+Options:
+  -h, --help     Show this help message
+
+Examples:
+  am node add 18835                      # Register node 18835 into managed pool`
+
+const nodeRmHelp = `Usage: am node rm <node> [options]
+
+Remove a target node from the managed inventory pool (~/.config/agents-management/nodes.json).
+
+Removing a node stops am from polling it during 'am listauth --check'.
+
+Arguments:
+  <node>         Target node name configured in ~/.ssh/config to remove
+
+Options:
+  -h, --help     Show this help message
+
+Aliases:
+  rm, del, remove
+
+Examples:
+  am node rm 18835                       # Remove node 18835 from managed pool`
 
 const grantHelp = `Usage: am grant <from-node> <to-node> [options]
 
@@ -167,7 +217,104 @@ Options:
 Examples:
   am untracked push 18835                 # Push untracked files via rsync
   am untracked push 18835 --proto tar     # Push untracked files via tar stream pipe
-  am untracked pull 18835 --dry-run       # Preview untracked files from remote`
+  am untracked pull 18835 --dry-run       # Preview untracked files from remote
+
+Use 'am untracked <direction> --help' for details on a specific direction.`
+
+const untrackedPushHelp = `Usage: am untracked push <node> [options]
+
+Push uncommitted and non-ignored files of current repository to a remote node.
+
+Files tracked by Git or matched by .gitignore are excluded automatically.
+All candidate files must pass the large-file pre-flight gate before transfer.
+
+Arguments:
+  <node>                 Remote node name configured in ~/.ssh/config
+
+Options:
+  --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
+  --max-size <size>      Maximum allowed single file size (e.g. 10M, 25M, 50M) [default: 25M]
+  --dry-run              Scan and list candidate files without actually transferring
+  --delete               Delete destination files that do not exist on the source
+  -h, --help             Show this help message
+
+Examples:
+  am untracked push 18835                 # Push untracked files via rsync
+  am untracked push 18835 --proto tar     # Push untracked files via tar stream pipe
+  am untracked push 18835 --dry-run       # Preview untracked candidate files without transferring`
+
+const untrackedPullHelp = `Usage: am untracked pull <node> [options]
+
+Pull uncommitted and non-ignored files from a remote node into current repository.
+
+Files tracked by Git or matched by .gitignore are excluded automatically.
+All candidate files must pass the large-file pre-flight gate before transfer.
+
+Arguments:
+  <node>                 Remote node name configured in ~/.ssh/config
+
+Options:
+  --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
+  --max-size <size>      Maximum allowed single file size (e.g. 10M, 25M, 50M) [default: 25M]
+  --dry-run              Scan and list candidate files without actually transferring
+  -h, --help             Show this help message
+
+Examples:
+  am untracked pull 18835                 # Pull untracked files from remote
+  am untracked pull 18835 --dry-run       # Preview remote untracked files without transferring`
+
+// printHelp 根据提供的完整参数链路由打印最具体的帮助文档
+func printHelp(args []string) {
+	if len(args) == 0 {
+		fmt.Println(rootHelp)
+		return
+	}
+
+	cmd := args[0]
+	subArgs := args[1:]
+
+	switch cmd {
+	case "push":
+		fmt.Println(pushHelp)
+	case "pull":
+		fmt.Println(pullHelp)
+	case "grant":
+		fmt.Println(grantHelp)
+	case "revoke":
+		fmt.Println(revokeHelp)
+	case "listauth":
+		fmt.Println(listauthHelp)
+	case "node":
+		if len(subArgs) > 0 {
+			switch subArgs[0] {
+			case "list", "ls":
+				fmt.Println(nodeListHelp)
+				return
+			case "add":
+				fmt.Println(nodeAddHelp)
+				return
+			case "rm", "del", "remove":
+				fmt.Println(nodeRmHelp)
+				return
+			}
+		}
+		fmt.Println(nodeHelp)
+	case "untracked":
+		if len(subArgs) > 0 {
+			switch subArgs[0] {
+			case "push":
+				fmt.Println(untrackedPushHelp)
+				return
+			case "pull":
+				fmt.Println(untrackedPullHelp)
+				return
+			}
+		}
+		fmt.Println(untrackedHelp)
+	default:
+		fmt.Println(rootHelp)
+	}
+}
 
 func main() {
 	if len(os.Args) < 2 {
@@ -207,26 +354,14 @@ func main() {
 	subCmd := remainingArgs[0]
 	subArgs := remainingArgs[1:]
 
-	// 快速子命令帮助响应
+	// 支持 "am help <subcmd>..." 或全局/子级带 -h/--help 标志
+	if subCmd == "help" {
+		printHelp(subArgs)
+		os.Exit(0)
+	}
+
 	if showHelp || (len(subArgs) > 0 && (subArgs[0] == "-h" || subArgs[0] == "--help")) {
-		switch subCmd {
-		case "push":
-			fmt.Println(pushHelp)
-		case "pull":
-			fmt.Println(pullHelp)
-		case "untracked":
-			fmt.Println(untrackedHelp)
-		case "node":
-			fmt.Println(nodeHelp)
-		case "grant":
-			fmt.Println(grantHelp)
-		case "revoke":
-			fmt.Println(revokeHelp)
-		case "listauth":
-			fmt.Println(listauthHelp)
-		default:
-			fmt.Println(rootHelp)
-		}
+		printHelp(remainingArgs)
 		os.Exit(0)
 	}
 
@@ -259,36 +394,58 @@ func main() {
 }
 
 func handleNode(cfg *config.Manager, args []string, globalHelp bool) {
-	if len(args) == 0 || globalHelp || args[0] == "-h" || args[0] == "--help" {
+	if len(args) == 0 {
 		fmt.Println(nodeHelp)
 		os.Exit(0)
 	}
 
 	action := args[0]
+	actionArgs := args[1:]
+
+	hasHelp := globalHelp
+	for _, a := range actionArgs {
+		if a == "-h" || a == "--help" {
+			hasHelp = true
+			break
+		}
+	}
+
 	switch action {
 	case "add":
-		if len(args) < 2 {
-			fmt.Fprintln(os.Stderr, "Error: missing node name: am node add <node>")
+		if hasHelp {
+			fmt.Println(nodeAddHelp)
+			os.Exit(0)
+		}
+		if len(actionArgs) < 1 {
+			fmt.Fprintf(os.Stderr, "Error: missing required argument <node>\n\n%s\n", nodeAddHelp)
 			os.Exit(1)
 		}
-		nodeName := args[1]
+		nodeName := actionArgs[0]
 		if err := cfg.AddNode(nodeName); err != nil {
 			fmt.Fprintf(os.Stderr, "Error adding node: %v\n", err)
 			os.Exit(1)
 		}
 		fmt.Printf("✅ Registered node %s into managed inventory.\n", nodeName)
 	case "rm", "remove", "del":
-		if len(args) < 2 {
-			fmt.Fprintln(os.Stderr, "Error: missing node name: am node rm <node>")
+		if hasHelp {
+			fmt.Println(nodeRmHelp)
+			os.Exit(0)
+		}
+		if len(actionArgs) < 1 {
+			fmt.Fprintf(os.Stderr, "Error: missing required argument <node>\n\n%s\n", nodeRmHelp)
 			os.Exit(1)
 		}
-		nodeName := args[1]
+		nodeName := actionArgs[0]
 		if err := cfg.RemoveNode(nodeName); err != nil {
 			fmt.Fprintf(os.Stderr, "Error removing node: %v\n", err)
 			os.Exit(1)
 		}
 		fmt.Printf("✅ Removed node %s from managed inventory.\n", nodeName)
 	case "list", "ls":
+		if hasHelp {
+			fmt.Println(nodeListHelp)
+			os.Exit(0)
+		}
 		nodes, err := cfg.LoadNodes()
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "Error loading nodes: %v\n", err)
@@ -306,6 +463,10 @@ func handleNode(cfg *config.Manager, args []string, globalHelp bool) {
 		}
 		fmt.Printf("\nTotal %d node(s) in managed inventory.\n", len(nodes))
 	default:
+		if action == "-h" || action == "--help" || hasHelp {
+			fmt.Println(nodeHelp)
+			os.Exit(0)
+		}
 		fmt.Fprintf(os.Stderr, "Error: unknown node action %q\n\n%s\n", action, nodeHelp)
 		os.Exit(1)
 	}
@@ -510,13 +671,13 @@ func handleUntracked(r *runner.Runner, args []string, globalHelp bool) {
 	maxSize := "25M"
 	var dryRun bool
 	var deleteRemote bool
+	var hasHelp = globalHelp
 	var positional []string
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		if arg == "-h" || arg == "--help" || globalHelp {
-			fmt.Println(untrackedHelp)
-			os.Exit(0)
+		if arg == "-h" || arg == "--help" {
+			hasHelp = true
 		} else if arg == "--dry-run" {
 			dryRun = true
 		} else if arg == "--delete" {
@@ -540,6 +701,21 @@ func handleUntracked(r *runner.Runner, args []string, globalHelp bool) {
 		} else if !strings.HasPrefix(arg, "-") {
 			positional = append(positional, arg)
 		}
+	}
+
+	if hasHelp {
+		if len(positional) > 0 {
+			switch positional[0] {
+			case "push":
+				fmt.Println(untrackedPushHelp)
+				os.Exit(0)
+			case "pull":
+				fmt.Println(untrackedPullHelp)
+				os.Exit(0)
+			}
+		}
+		fmt.Println(untrackedHelp)
+		os.Exit(0)
 	}
 
 	if len(positional) < 2 {

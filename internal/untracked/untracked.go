@@ -187,103 +187,98 @@ func (m *UntrackedManager) syncPush(opts SyncOptions, proto string, maxBytes int
 	return nil
 }
 
+// parseRemoteFileList 解析包含 "大小 相对路径" 的远端扫描输出
+func parseRemoteFileList(stdout string) []FileInfo {
+	var files []FileInfo
+	scanner := bufio.NewScanner(strings.NewReader(stdout))
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, " ", 2)
+		if len(parts) == 2 {
+			var size int64
+			fmt.Sscanf(parts[0], "%d", &size)
+			rel := strings.Trim(parts[1], "\"")
+			files = append(files, FileInfo{
+				RelPath:   rel,
+				SizeBytes: size,
+			})
+		}
+	}
+	return files
+}
+
 // syncPull 从远端拉取未追踪文件
 func (m *UntrackedManager) syncPull(opts SyncOptions, proto string, maxBytes int64, env *runner.NodeEnv) error {
+	var candidateFiles []FileInfo
+	var remoteWorkDir string
+
 	if env.IsWindows {
-		psWorkDir := fmt.Sprintf("C:/Works/%s", m.WS.RelPath)
+		remoteWorkDir = fmt.Sprintf("C:/Works/%s", m.WS.RelPath)
 		if !m.Runner.Quiet {
-			fmt.Printf("🔍 Scanning remote untracked files on Windows node %s:%s...\n", opts.Node, psWorkDir)
+			fmt.Printf("🔍 Scanning remote untracked files on Windows node %s:%s...\n", opts.Node, remoteWorkDir)
 		}
-		scanCmd := fmt.Sprintf("powershell -NoProfile -Command \"cd %s; git status --porcelain -uall\"", psWorkDir)
+		scanCmd := fmt.Sprintf("powershell -NoProfile -Command \"cd %s; git status --porcelain -uall | Select-String '^\\?\\? ' | ForEach-Object { \\$p = \\$_.Line.Substring(3).Trim('\\\"'); if (Test-Path \\$p) { \\$len = (Get-Item \\$p).Length; \\\"\\$len \\$p\\\" } }\"", remoteWorkDir)
 		res, err := m.Runner.RunSSH(opts.Node, scanCmd)
 		if err != nil {
 			return fmt.Errorf("failed to scan remote untracked files on Windows node %s: %w", opts.Node, err)
 		}
-
-		var candidateFiles []string
-		scanner := bufio.NewScanner(strings.NewReader(res.Stdout))
-		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if strings.HasPrefix(line, "?? ") {
-				rel := strings.TrimPrefix(line, "?? ")
-				rel = strings.Trim(rel, "\"")
-				candidateFiles = append(candidateFiles, rel)
-			}
-		}
-
-		if len(candidateFiles) == 0 {
-			if !m.Runner.Quiet {
-				fmt.Println("ℹ️  No remote untracked files found.")
-			}
-			return nil
-		}
-
-		if opts.DryRun {
-			fmt.Printf("🔍 [DRY-RUN] %d remote untracked file(s) eligible for pull from %s:\n", len(candidateFiles), opts.Node)
-			for _, rel := range candidateFiles {
-				fmt.Printf("   + %s\n", rel)
-			}
-			return nil
-		}
-
-		// 使用 tar 流式拉回
-		tarPullCmd := fmt.Sprintf("ssh %s \"powershell -NoProfile -Command \\\"cd %s; git status --porcelain -uall | Select-String '^\\?\\? ' | ForEach-Object { \\$_.Line.Substring(3).Trim('\\\\\"') } | tar -cf - -T -\\\"\" | tar -xf - -C %s/", opts.Node, psWorkDir, m.WS.RepoRoot)
-		_, err = m.Runner.RunLocal(m.WS.RepoRoot, "bash", "-c", tarPullCmd)
-		if err != nil {
-			return fmt.Errorf("tar stream pull from Windows node failed: %w", err)
-		}
+		candidateFiles = parseRemoteFileList(res.Stdout)
 	} else {
-		// POSIX 目标节点
-		remoteWorkDir := fmt.Sprintf("~/Works/%s", m.WS.RelPath)
+		remoteWorkDir = fmt.Sprintf("~/Works/%s", m.WS.RelPath)
 		if !m.Runner.Quiet {
 			fmt.Printf("🔍 Scanning remote untracked files on %s:%s...\n", opts.Node, remoteWorkDir)
 		}
-
-		scanCmd := fmt.Sprintf("cd %s && git status --porcelain -uall", remoteWorkDir)
+		scanCmd := fmt.Sprintf("cd %s && git status --porcelain -uall | grep '^?? ' | cut -c4- | while IFS= read -r f; do [ -f \"$f\" ] && wc -c < \"$f\" | tr -d ' ' | tr '\\n' ' ' && echo \"$f\"; done", remoteWorkDir)
 		res, err := m.Runner.RunSSH(opts.Node, scanCmd)
 		if err != nil {
 			return fmt.Errorf("failed to scan remote untracked files on %s: %w", opts.Node, err)
 		}
+		candidateFiles = parseRemoteFileList(res.Stdout)
+	}
 
-		var candidateFiles []string
-		scanner := bufio.NewScanner(strings.NewReader(res.Stdout))
-		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if strings.HasPrefix(line, "?? ") {
-				rel := strings.TrimPrefix(line, "?? ")
-				rel = strings.Trim(rel, "\"")
-				candidateFiles = append(candidateFiles, rel)
-			}
+	if len(candidateFiles) == 0 {
+		if !m.Runner.Quiet {
+			fmt.Println("ℹ️  No remote untracked files found.")
 		}
+		return nil
+	}
 
-		if len(candidateFiles) == 0 {
-			if !m.Runner.Quiet {
-				fmt.Println("ℹ️  No remote untracked files found.")
-			}
-			return nil
+	// 大文件门禁检查 (F9)
+	var oversized []FileInfo
+	var totalSize int64
+	for _, fi := range candidateFiles {
+		totalSize += fi.SizeBytes
+		if fi.SizeBytes > maxBytes {
+			oversized = append(oversized, fi)
 		}
+	}
 
-		if opts.DryRun {
-			fmt.Printf("🔍 [DRY-RUN] %d remote untracked file(s) eligible for pull from %s:\n", len(candidateFiles), opts.Node)
-			for _, rel := range candidateFiles {
-				fmt.Printf("   + %s\n", rel)
-			}
-			return nil
+	if len(oversized) > 0 {
+		fmt.Fprintf(os.Stderr, "❌ Large-file pre-flight gatekeeper blocked pull from %s:\n", opts.Node)
+		for _, fi := range oversized {
+			fmt.Fprintf(os.Stderr, "   ⛔ %-40s %s (exceeds limit %s)\n", fi.RelPath, formatBytes(fi.SizeBytes), opts.MaxSize)
 		}
+		return fmt.Errorf("pre-flight check failed: %d file(s) exceed maximum allowed size (%s)", len(oversized), opts.MaxSize)
+	}
 
-		if proto == "rsync" {
-			remoteListCmd := fmt.Sprintf("cd %s && git status --porcelain -uall | grep '^?? ' | cut -c4- > /tmp/am-pull-list.txt", remoteWorkDir)
-			m.Runner.RunSSH(opts.Node, remoteListCmd)
-			defer m.Runner.RunSSH(opts.Node, "rm -f /tmp/am-pull-list.txt")
+	if opts.DryRun {
+		fmt.Printf("🔍 [DRY-RUN] %d remote untracked file(s) eligible for pull from %s (total: %s):\n", len(candidateFiles), opts.Node, formatBytes(totalSize))
+		for _, fi := range candidateFiles {
+			fmt.Printf("   + %-40s %s\n", fi.RelPath, formatBytes(fi.SizeBytes))
+		}
+		return nil
+	}
 
-			rsyncArgs := []string{
-				"-avz",
-				fmt.Sprintf("%s:%s/", opts.Node, remoteWorkDir),
-				"./",
-			}
-			_, err := m.Runner.RunLocal(m.WS.RepoRoot, "rsync", rsyncArgs...)
+	// 执行实际传输 (F1: 无论 rsync 还是 tar 均精准只传输未跟踪文件，绝不拉取 .git 或已跟踪文件)
+	if env.IsWindows || proto == "tar" {
+		if env.IsWindows {
+			tarPullCmd := fmt.Sprintf("ssh %s \"powershell -NoProfile -Command \\\"cd %s; git status --porcelain -uall | Select-String '^\\?\\? ' | ForEach-Object { \\$_.Line.Substring(3).Trim('\\\\\"') } | tar -cf - -T -\\\"\" | tar -xf - -C %s/", opts.Node, remoteWorkDir, m.WS.RepoRoot)
+			_, err := m.Runner.RunLocal(m.WS.RepoRoot, "bash", "-c", tarPullCmd)
 			if err != nil {
-				return fmt.Errorf("rsync pull failed: %w", err)
+				return fmt.Errorf("tar stream pull from Windows node failed: %w", err)
 			}
 		} else {
 			tarPullCmd := fmt.Sprintf("ssh %s \"cd %s && git status --porcelain -uall | grep '^?? ' | cut -c4- | tar -cf - -T -\" | tar -xf - -C %s/", opts.Node, remoteWorkDir, m.WS.RepoRoot)
@@ -292,10 +287,33 @@ func (m *UntrackedManager) syncPull(opts SyncOptions, proto string, maxBytes int
 				return fmt.Errorf("tar stream pull failed: %w", err)
 			}
 		}
+	} else {
+		// POSIX rsync 分支：使用本地临时文件作为 --files-from 清单
+		tmpList, err := os.CreateTemp("", "am-untracked-pull-*.txt")
+		if err != nil {
+			return fmt.Errorf("failed to create temporary file list for pull: %w", err)
+		}
+		defer os.Remove(tmpList.Name())
+
+		for _, fi := range candidateFiles {
+			tmpList.WriteString(fi.RelPath + "\n")
+		}
+		tmpList.Close()
+
+		rsyncArgs := []string{
+			"-avz",
+			"--files-from=" + tmpList.Name(),
+			fmt.Sprintf("%s:%s/", opts.Node, remoteWorkDir),
+			"./",
+		}
+		_, err = m.Runner.RunLocal(m.WS.RepoRoot, "rsync", rsyncArgs...)
+		if err != nil {
+			return fmt.Errorf("rsync pull failed: %w", err)
+		}
 	}
 
 	if !m.Runner.Quiet {
-		fmt.Printf("✅ Successfully pulled untracked files from %s.\n", opts.Node)
+		fmt.Printf("✅ Successfully pulled %d untracked file(s) (%s) from %s.\n", len(candidateFiles), formatBytes(totalSize), opts.Node)
 	}
 	return nil
 }

@@ -134,7 +134,7 @@ func (s *Syncer) pushWindows(node, branch string, opts PushOptions, env *runner.
 		fmt.Printf("🔄 Updating remote Windows workspace at %s...\n", psWorkDir)
 	}
 
-	pullRemoteCmd := fmt.Sprintf("powershell -NoProfile -Command \"cd %s; git checkout %s; git pull %s %s\"", psWorkDir, branch, psBarePath, branch)
+	pullRemoteCmd := fmt.Sprintf("powershell -NoProfile -Command \"cd %s; git checkout %s; git pull --ff-only %s %s\"", psWorkDir, branch, psBarePath, branch)
 	pullRes, pullErr := s.Runner.RunSSH(node, pullRemoteCmd)
 	if pullErr != nil {
 		return fmt.Errorf("failed to update remote workspace on Windows node:\n%s\n%w", pullRes.Stderr, pullErr)
@@ -222,7 +222,7 @@ func (s *Syncer) pushPOSIX(node, branch string, opts PushOptions) error {
 		fmt.Printf("🔄 Updating remote workspace at %s...\n", remoteWorkDir)
 	}
 
-	pullRemoteCmd := fmt.Sprintf("cd %s && git checkout %s && git pull %s %s", remoteWorkDir, branch, remoteBare, branch)
+	pullRemoteCmd := fmt.Sprintf("cd %s && git checkout %s && git pull --ff-only %s %s", remoteWorkDir, branch, remoteBare, branch)
 	pullRes, pullErr := s.Runner.RunSSH(node, pullRemoteCmd)
 	if pullErr != nil {
 		return fmt.Errorf("failed to update remote workspace (possible conflicts):\n%s\n%w", pullRes.Stderr, pullErr)

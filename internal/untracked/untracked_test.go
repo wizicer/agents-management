@@ -36,3 +36,24 @@ func TestFormatBytes(t *testing.T) {
 		t.Errorf("expected '10.0 MB', got %q", s)
 	}
 }
+
+func TestParseRemoteFileList(t *testing.T) {
+	raw := `
+1048576 file1.bin
+2048 notes.txt
+52428800 "nested/big_data.csv"
+`
+	files := parseRemoteFileList(raw)
+	if len(files) != 3 {
+		t.Fatalf("expected 3 files, got %d", len(files))
+	}
+	if files[0].RelPath != "file1.bin" || files[0].SizeBytes != 1048576 {
+		t.Errorf("unexpected file 0: %+v", files[0])
+	}
+	if files[1].RelPath != "notes.txt" || files[1].SizeBytes != 2048 {
+		t.Errorf("unexpected file 1: %+v", files[1])
+	}
+	if files[2].RelPath != "nested/big_data.csv" || files[2].SizeBytes != 52428800 {
+		t.Errorf("unexpected file 2: %+v", files[2])
+	}
+}

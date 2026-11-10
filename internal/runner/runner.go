@@ -13,8 +13,9 @@ import (
 
 // Runner 提供本地与远程命令调用的统一执行器
 type Runner struct {
-	Verbose bool // 是否在执行时打印底层调用的命令行
-	Quiet   bool // 是否静默非错误输出
+	Verbose        bool // 是否在执行时打印底层调用的命令行
+	Quiet          bool // 是否静默非错误输出
+	ConnectTimeout int  // SSH 连接超时秒数 (0 表示使用系统默认)
 }
 
 // Result 保存命令执行结果
@@ -78,7 +79,13 @@ func (r *Runner) RunSSH(node, remoteCmd string) (*Result, error) {
 		fmt.Fprintf(os.Stderr, "➜ [ssh -> %s] %s\n", node, remoteCmd)
 	}
 
-	cmd := exec.Command("ssh", node, remoteCmd)
+	var sshArgs []string
+	if r.ConnectTimeout > 0 {
+		sshArgs = append(sshArgs, "-o", fmt.Sprintf("ConnectTimeout=%d", r.ConnectTimeout), "-o", "BatchMode=yes")
+	}
+	sshArgs = append(sshArgs, node, remoteCmd)
+
+	cmd := exec.Command("ssh", sshArgs...)
 	var stdoutBuf, stderrBuf bytes.Buffer
 	cmd.Stdout = &stdoutBuf
 	cmd.Stderr = &stderrBuf
@@ -160,30 +167,28 @@ func (r *Runner) RunPowerShell(node, script string) (*Result, error) {
 
 // DetectNodeEnv 动态探测远端目标主机的操作系统类型与环境
 func (r *Runner) DetectNodeEnv(node string) (*NodeEnv, error) {
-	// 尝试运行 uname -s 探测 POSIX 系统 (Linux / macOS)
+	// 尝试运行 uname -s 探测 POSIX 系统 (Linux / macOS / FreeBSD / OpenBSD / SunOS 等)
 	res, err := r.RunSSH(node, "uname -s")
 	if err == nil {
 		out := strings.ToLower(res.Stdout)
-		if strings.Contains(out, "darwin") || strings.Contains(out, "linux") {
+		if out != "" && !strings.Contains(out, "windows") && !strings.Contains(out, "mingw") && !strings.Contains(out, "msys") && !strings.Contains(out, "cygwin") {
 			return &NodeEnv{IsWindows: false}, nil
 		}
 	}
 
-	// 若 uname 失败，测试 Windows 环境
-	// 在 Windows 上通过 PowerShell 动态探测 Git 的 sh.exe 路径
+	// 若 uname 失败或输出 Windows 子系统，测试 Windows PowerShell 环境并探测 Git sh.exe 路径
 	psProbeCmd := `$g = (Get-Command git -ErrorAction SilentlyContinue).Source; if ($g) { $s = Join-Path (Split-Path (Split-Path $g)) 'bin\sh.exe'; if (Test-Path $s) { Write-Output $s } }`
 	psRes, psErr := r.RunPowerShell(node, psProbeCmd)
-	if psErr == nil && len(strings.TrimSpace(psRes.Stdout)) > 0 {
+	if psErr == nil {
 		shPath := strings.TrimSpace(psRes.Stdout)
+		if shPath == "" {
+			shPath = `C:\Program Files\Git\bin\sh.exe`
+		}
 		return &NodeEnv{
 			IsWindows: true,
 			GitShPath: shPath,
 		}, nil
 	}
 
-	// 降级假定 Windows 默认路径
-	return &NodeEnv{
-		IsWindows: true,
-		GitShPath: `C:\Program Files\Git\bin\sh.exe`,
-	}, nil
+	return nil, fmt.Errorf("failed to detect OS environment on node %s (uname error: %v, powershell error: %v)", node, err, psErr)
 }

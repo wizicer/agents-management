@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"agents_management/internal/auth"
@@ -152,6 +153,7 @@ Arguments:
 
 Options:
   --check            Poll remote nodes in managed pool and compare against local ledger (Diff)
+  --timeout <sec>    SSH connection timeout in seconds [default: 3]
   --json             Output result in JSON format
   -h, --help         Show this help message
 
@@ -537,6 +539,7 @@ func handleRevoke(r *runner.Runner, cfg *config.Manager, args []string, globalHe
 func handleListAuth(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
 	var checkRemote bool
 	var jsonOutput bool
+	timeout := 3
 	var positional []string
 
 	for i := 0; i < len(args); i++ {
@@ -548,10 +551,24 @@ func handleListAuth(r *runner.Runner, cfg *config.Manager, args []string, global
 			checkRemote = true
 		} else if arg == "--json" {
 			jsonOutput = true
+		} else if arg == "--timeout" {
+			if i+1 < len(args) {
+				if t, err := strconv.Atoi(args[i+1]); err == nil && t > 0 {
+					timeout = t
+				}
+				i++
+			}
+		} else if strings.HasPrefix(arg, "--timeout=") {
+			parts := strings.SplitN(arg, "=", 2)
+			if t, err := strconv.Atoi(parts[1]); err == nil && t > 0 {
+				timeout = t
+			}
 		} else if !strings.HasPrefix(arg, "-") {
 			positional = append(positional, arg)
 		}
 	}
+
+	r.ConnectTimeout = timeout
 
 	var targetNode string
 	if len(positional) > 0 {

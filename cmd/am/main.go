@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"agents_management/internal/auth"
+	"agents_management/internal/compare"
 	"agents_management/internal/config"
 	"agents_management/internal/runner"
 	"agents_management/internal/syncer"
@@ -23,6 +24,7 @@ Agents Management (am) - Distributed workspace synchronization & trust managemen
 File & Workspace Commands:
   push         Push current Git repository committed history to remote node
   pull         Pull committed Git history from remote node into current repository
+  compare      Compare Git status and untracked files between current workspace and remote
   untracked    Synchronize uncommitted & non-ignored files with large-file gatekeeper
 
 Access & Node Management Commands:
@@ -38,6 +40,24 @@ Global Options:
   -v, --verbose   Show verbose execution logs (including underlying SSH & Git commands)
 
 Use 'am <command> --help' for detailed information about a specific command.`
+
+const compareHelp = `Usage: am compare [target] [options]
+
+Compare Git status and untracked files between current workspace and remote node.
+
+Arguments:
+  [target]           Remote node name configured in ~/.ssh/config (or node:path)
+                     If omitted, compares against all managed nodes in ~/.config/agents-management/nodes.json.
+
+Options:
+  --json             Output comparison results in JSON format
+  --timeout <sec>    SSH connection timeout in seconds [default: 5]
+  -h, --help         Show this help message
+
+Examples:
+  am compare 18835                       # Compare current repository with node 18835
+  am compare                             # Compare with all registered nodes in managed inventory
+  am compare 18835 --json                # Output comparison in machine-readable JSON format`
 
 const nodeHelp = `Usage: am node <subcommand> [arguments] [options]
 
@@ -278,6 +298,8 @@ func printHelp(args []string) {
 		fmt.Println(pushHelp)
 	case "pull":
 		fmt.Println(pullHelp)
+	case "compare":
+		fmt.Println(compareHelp)
 	case "grant":
 		fmt.Println(grantHelp)
 	case "revoke":
@@ -382,6 +404,8 @@ func main() {
 		handlePush(r, subArgs, showHelp)
 	case "pull":
 		handlePull(r, subArgs, showHelp)
+	case "compare":
+		handleCompare(r, cfgMgr, subArgs, showHelp)
 	case "untracked":
 		handleUntracked(r, subArgs, showHelp)
 	case "node":
@@ -577,6 +601,55 @@ func handleListAuth(r *runner.Runner, cfg *config.Manager, args []string, global
 
 	authMgr := auth.New(r, cfg)
 	if err := authMgr.ListAuth(targetNode, checkRemote, jsonOutput); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func handleCompare(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
+	var jsonOutput bool
+	timeout := 5
+	var positional []string
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "-h" || arg == "--help" || globalHelp {
+			fmt.Println(compareHelp)
+			os.Exit(0)
+		} else if arg == "--json" {
+			jsonOutput = true
+		} else if arg == "--timeout" {
+			if i+1 < len(args) {
+				if t, err := strconv.Atoi(args[i+1]); err == nil && t > 0 {
+					timeout = t
+				}
+				i++
+			}
+		} else if strings.HasPrefix(arg, "--timeout=") {
+			parts := strings.SplitN(arg, "=", 2)
+			if t, err := strconv.Atoi(parts[1]); err == nil && t > 0 {
+				timeout = t
+			}
+		} else if !strings.HasPrefix(arg, "-") {
+			positional = append(positional, arg)
+		}
+	}
+
+	r.ConnectTimeout = timeout
+
+	var target string
+	if len(positional) > 0 {
+		target = positional[0]
+	}
+
+	ws, err := workspace.DetectContext()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+
+	cmp := compare.New(r, ws, cfg)
+	if err := cmp.Compare(target, jsonOutput); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}

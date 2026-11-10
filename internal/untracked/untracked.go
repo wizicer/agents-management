@@ -367,8 +367,8 @@ func parseByteSize(s string) (int64, error) {
 	return val * multiplier, nil
 }
 
-// formatBytes 将字节数转换为人类可读字符串
-func formatBytes(b int64) string {
+// FormatBytes 将字节数转换为人类可读字符串
+func FormatBytes(b int64) string {
 	const unit = 1024
 	if b < unit {
 		return fmt.Sprintf("%d B", b)
@@ -380,3 +380,5 @@ func formatBytes(b int64) string {
 	}
 	return fmt.Sprintf("%.1f %cB", float64(b)/float64(div), "KMGTPE"[exp])
 }
+
+var formatBytes = FormatBytes

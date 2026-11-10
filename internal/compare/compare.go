@@ -1,0 +1,674 @@
+package compare
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+
+	"agents_management/internal/config"
+	"agents_management/internal/runner"
+	"agents_management/internal/untracked"
+	"agents_management/internal/workspace"
+)
+
+// GitStatusInfo 保存单侧 (本地或远端) 的 Git 状态
+type GitStatusInfo struct {
+	Branch          string   `json:"branch"`
+	HeadCommitHash  string   `json:"head_commit_hash"`
+	HeadCommitShort string   `json:"head_commit_short"`
+	HeadCommitMsg   string   `json:"head_commit_msg"`
+	ModifiedFiles   []string `json:"modified_files"`
+	IsClean         bool     `json:"is_clean"`
+}
+
+// GitComparison 保存本地与远端 Git 状态的比对结果
+type GitComparison struct {
+	Local        GitStatusInfo `json:"local"`
+	Remote       GitStatusInfo `json:"remote"`
+	BranchMatch  bool          `json:"branch_match"`
+	CommitStatus string        `json:"commit_status"` // "in_sync", "ahead", "behind", "diverged", "unknown"
+	AheadCount   int           `json:"ahead_count,omitempty"`
+	BehindCount  int           `json:"behind_count,omitempty"`
+	Summary      string        `json:"summary"`
+}
+
+// UntrackedFileDiff 记录单个未追踪文件的比对状态
+type UntrackedFileDiff struct {
+	RelPath    string `json:"rel_path"`
+	Status     string `json:"status"` // "local_only", "remote_only", "both_match", "both_size_mismatch"
+	LocalSize  int64  `json:"local_size,omitempty"`
+	RemoteSize int64  `json:"remote_size,omitempty"`
+}
+
+// UntrackedComparison 保存未追踪文件的整体比对结果
+type UntrackedComparison struct {
+	LocalOnlyCount  int                 `json:"local_only_count"`
+	RemoteOnlyCount int                 `json:"remote_only_count"`
+	BothCount       int                 `json:"both_count"`
+	MismatchCount   int                 `json:"mismatch_count"`
+	Files           []UntrackedFileDiff `json:"files"`
+}
+
+// NodeCompareResult 记录单一节点的完整对比结果
+type NodeCompareResult struct {
+	Node            string               `json:"node"`
+	RemotePath      string               `json:"remote_path"`
+	RemoteOS        string               `json:"remote_os"`
+	WorkspaceExists bool                 `json:"workspace_exists"`
+	ErrorMessage    string               `json:"error_message,omitempty"`
+	Git             *GitComparison       `json:"git,omitempty"`
+	Untracked       *UntrackedComparison `json:"untracked,omitempty"`
+}
+
+// Comparator 提供工作区对比业务
+type Comparator struct {
+	Runner *runner.Runner
+	WS     *workspace.Info
+	Cfg    *config.Manager
+}
+
+// New 创建 Comparator 实例
+func New(r *runner.Runner, ws *workspace.Info, cfg *config.Manager) *Comparator {
+	return &Comparator{
+		Runner: r,
+		WS:     ws,
+		Cfg:    cfg,
+	}
+}
+
+// Compare 对比指定 target 或受控清单中的全部节点
+func (c *Comparator) Compare(target string, jsonOutput bool) error {
+	var targets []string
+
+	if target != "" {
+		targets = append(targets, target)
+	} else {
+		nodes, err := c.Cfg.LoadNodes()
+		if err != nil {
+			return fmt.Errorf("failed to load managed nodes: %w", err)
+		}
+		if len(nodes) == 0 {
+			return fmt.Errorf("no target node specified and no managed nodes found in ~/.config/agents-management/nodes.json\n(specify 'am compare <node>' or register with 'am node add <node>')")
+		}
+		for _, n := range nodes {
+			targets = append(targets, n.Name)
+		}
+	}
+
+	if !c.Runner.Quiet && !jsonOutput {
+		if len(targets) == 1 {
+			fmt.Printf("🔍 Comparing current workspace with target: %s...\n", targets[0])
+		} else {
+			fmt.Printf("🔍 Comparing current workspace with %d managed node(s)...\n", len(targets))
+		}
+	}
+
+	var results []*NodeCompareResult
+	for _, t := range targets {
+		res := c.CompareNode(t)
+		results = append(results, res)
+	}
+
+	return PrintResults(results, jsonOutput)
+}
+
+// CompareNode 对单个远端节点或路径执行对比
+func (c *Comparator) CompareNode(target string) *NodeCompareResult {
+	node := target
+	customRemotePath := ""
+	if idx := strings.Index(target, ":"); idx != -1 {
+		node = target[:idx]
+		customRemotePath = target[idx+1:]
+	}
+
+	res := &NodeCompareResult{
+		Node: node,
+	}
+
+	env, err := c.Runner.DetectNodeEnv(node)
+	if err != nil {
+		res.ErrorMessage = fmt.Sprintf("failed to reach node %s: %v", node, err)
+		return res
+	}
+
+	if env.IsWindows {
+		res.RemoteOS = "Windows"
+	} else {
+		res.RemoteOS = "POSIX"
+	}
+
+	remoteWorkDir := customRemotePath
+	if remoteWorkDir == "" {
+		if env.IsWindows {
+			remoteWorkDir = fmt.Sprintf("C:/Works/%s", c.WS.RelPath)
+		} else {
+			remoteWorkDir = fmt.Sprintf("~/Works/%s", c.WS.RelPath)
+		}
+	}
+	res.RemotePath = remoteWorkDir
+
+	// 1. 获取本地 Git 状态与未追踪文件
+	localGit, err := c.getLocalGitStatus()
+	if err != nil {
+		res.ErrorMessage = fmt.Sprintf("failed to get local git status: %v", err)
+		return res
+	}
+
+	localUntracked, err := c.getLocalUntrackedFiles()
+	if err != nil {
+		res.ErrorMessage = fmt.Sprintf("failed to scan local untracked files: %v", err)
+		return res
+	}
+
+	// 2. 一次性获取远端 Git 状态与未追踪文件
+	remoteRaw, err := c.fetchRemoteData(node, remoteWorkDir, env.IsWindows)
+	if err != nil {
+		res.ErrorMessage = fmt.Sprintf("failed to inspect remote workspace: %v", err)
+		return res
+	}
+
+	if strings.Contains(remoteRaw, "---AM_NOT_FOUND---") {
+		res.WorkspaceExists = false
+		res.ErrorMessage = fmt.Sprintf("remote workspace does not exist at %s", remoteWorkDir)
+		return res
+	}
+	res.WorkspaceExists = true
+
+	// 3. 解析远端数据
+	remoteGit, remoteUntracked := parseRemoteData(remoteRaw)
+
+	// 4. 对比 Git 状态
+	gitCmp := c.compareGit(localGit, remoteGit)
+	res.Git = gitCmp
+
+	// 5. 对比未追踪文件
+	untrackedCmp := compareUntracked(localUntracked, remoteUntracked)
+	res.Untracked = untrackedCmp
+
+	return res
+}
+
+func (c *Comparator) getLocalGitStatus() (*GitStatusInfo, error) {
+	branch := c.WS.Branch
+	if branch == "" || branch == "HEAD" {
+		res, err := c.Runner.RunLocal(c.WS.RepoRoot, "git", "branch", "--show-current")
+		if err == nil && strings.TrimSpace(res.Stdout) != "" {
+			branch = strings.TrimSpace(res.Stdout)
+		}
+	}
+
+	resLog, err := c.Runner.RunLocal(c.WS.RepoRoot, "git", "log", "-1", "--format=%H|||%h|||%s", "HEAD")
+	var fullHash, shortHash, msg string
+	if err == nil {
+		parts := strings.Split(strings.TrimSpace(resLog.Stdout), "|||")
+		if len(parts) >= 3 {
+			fullHash = parts[0]
+			shortHash = parts[1]
+			msg = parts[2]
+		}
+	}
+
+	resStatus, err := c.Runner.RunLocal(c.WS.RepoRoot, "git", "status", "--porcelain")
+	var modified []string
+	if err == nil {
+		scanner := bufio.NewScanner(strings.NewReader(resStatus.Stdout))
+		for scanner.Scan() {
+			line := strings.TrimRight(scanner.Text(), "\r\n")
+			if line == "" || strings.HasPrefix(line, "?? ") {
+				continue
+			}
+			modified = append(modified, line)
+		}
+	}
+
+	return &GitStatusInfo{
+		Branch:          branch,
+		HeadCommitHash:  fullHash,
+		HeadCommitShort: shortHash,
+		HeadCommitMsg:   msg,
+		ModifiedFiles:   modified,
+		IsClean:         len(modified) == 0,
+	}, nil
+}
+
+func (c *Comparator) getLocalUntrackedFiles() (map[string]int64, error) {
+	res, err := c.Runner.RunLocal(c.WS.RepoRoot, "git", "status", "--porcelain", "-uall")
+	if err != nil {
+		return nil, err
+	}
+
+	files := make(map[string]int64)
+	scanner := bufio.NewScanner(strings.NewReader(res.Stdout))
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if strings.HasPrefix(line, "?? ") {
+			rel := strings.TrimPrefix(line, "?? ")
+			rel = strings.Trim(rel, "\"")
+			fullPath := filepath.Join(c.WS.RepoRoot, filepath.FromSlash(rel))
+			fi, err := os.Stat(fullPath)
+			if err == nil && !fi.IsDir() {
+				files[rel] = fi.Size()
+			}
+		}
+	}
+	return files, nil
+}
+
+func (c *Comparator) fetchRemoteData(node, remoteWorkDir string, isWindows bool) (string, error) {
+	if isWindows {
+		psScript := fmt.Sprintf(`
+$p = '%s'
+if (-not (Test-Path $p)) {
+	Write-Output "---AM_NOT_FOUND---"
+	exit 0
+}
+Set-Location $p
+$b = git branch --show-current
+if (-not $b) { $b = "HEAD" }
+$c = git log -1 --format="%%H|||%%h|||%%s" HEAD
+Write-Output $b
+Write-Output $c
+Write-Output "---AM_MODIFIED---"
+git status --porcelain | Where-Object { $_ -notmatch '^\?\? ' }
+Write-Output "---AM_UNTRACKED---"
+git status --porcelain -uall | Select-String '^\?\? ' | ForEach-Object {
+	$f = $_.Line.Substring(3).Trim('\"')
+	if (Test-Path $f) {
+		$len = (Get-Item $f).Length
+		"$len $f"
+	}
+}
+`, remoteWorkDir)
+		res, err := c.Runner.RunPowerShell(node, psScript)
+		if err != nil {
+			return "", err
+		}
+		return res.Stdout, nil
+	}
+
+	// POSIX
+	shScript := fmt.Sprintf(`sh -c '
+if [ ! -d "%s" ]; then
+	echo "---AM_NOT_FOUND---"
+	exit 0
+fi
+cd "%s" || exit 1
+b=$(git branch --show-current 2>/dev/null)
+[ -z "$b" ] && b="HEAD"
+c=$(git log -1 --format="%%H|||%%h|||%%s" HEAD 2>/dev/null)
+echo "$b"
+echo "$c"
+echo "---AM_MODIFIED---"
+git status --porcelain 2>/dev/null | grep -v "^\?\? " || true
+echo "---AM_UNTRACKED---"
+git status --porcelain -uall 2>/dev/null | grep "^\?\? " | cut -c4- | while IFS= read -r f; do [ -f "$f" ] && wc -c < "$f" | tr -d " " | tr "\n" " " && echo "$f"; done || true
+'`, remoteWorkDir, remoteWorkDir)
+
+	res, err := c.Runner.RunSSH(node, shScript)
+	if err != nil {
+		return "", err
+	}
+	return res.Stdout, nil
+}
+
+func parseRemoteData(raw string) (*GitStatusInfo, map[string]int64) {
+	gitInfo := &GitStatusInfo{
+		Branch:  "HEAD",
+		IsClean: true,
+	}
+	untrackedFiles := make(map[string]int64)
+
+	scanner := bufio.NewScanner(strings.NewReader(raw))
+	section := "header" // "header", "modified", "untracked"
+	headerLineIdx := 0
+
+	for scanner.Scan() {
+		line := strings.TrimRight(scanner.Text(), "\r\n")
+
+		if line == "---AM_MODIFIED---" {
+			section = "modified"
+			continue
+		} else if line == "---AM_UNTRACKED---" {
+			section = "untracked"
+			continue
+		}
+
+		switch section {
+		case "header":
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" {
+				continue
+			}
+			if headerLineIdx == 0 {
+				gitInfo.Branch = trimmed
+				headerLineIdx++
+			} else if headerLineIdx == 1 {
+				parts := strings.Split(trimmed, "|||")
+				if len(parts) >= 3 {
+					gitInfo.HeadCommitHash = parts[0]
+					gitInfo.HeadCommitShort = parts[1]
+					gitInfo.HeadCommitMsg = parts[2]
+				}
+				headerLineIdx++
+			}
+		case "modified":
+			trimmed := strings.TrimSpace(line)
+			if trimmed != "" {
+				gitInfo.ModifiedFiles = append(gitInfo.ModifiedFiles, line)
+				gitInfo.IsClean = false
+			}
+		case "untracked":
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" {
+				continue
+			}
+			parts := strings.SplitN(trimmed, " ", 2)
+			if len(parts) == 2 {
+				size, err := strconv.ParseInt(parts[0], 10, 64)
+				if err == nil {
+					rel := strings.Trim(parts[1], "\"")
+					untrackedFiles[rel] = size
+				}
+			}
+		}
+	}
+
+	return gitInfo, untrackedFiles
+}
+
+func (c *Comparator) compareGit(local, remote *GitStatusInfo) *GitComparison {
+	cmp := &GitComparison{
+		Local:       *local,
+		Remote:      *remote,
+		BranchMatch: local.Branch == remote.Branch,
+	}
+
+	if local.HeadCommitHash == remote.HeadCommitHash {
+		cmp.CommitStatus = "in_sync"
+		if local.HeadCommitShort != "" {
+			cmp.Summary = fmt.Sprintf("Both at %s (%s)", local.HeadCommitShort, local.HeadCommitMsg)
+		} else {
+			cmp.Summary = "Both repositories at identical revision"
+		}
+		return cmp
+	}
+
+	// 尝试通过本地 Git 测算 ahead/behind
+	if local.HeadCommitHash != "" && remote.HeadCommitHash != "" {
+		ahead, behind, ok := c.calculateAheadBehind(remote.HeadCommitHash, local.HeadCommitHash)
+		if ok {
+			cmp.AheadCount = ahead
+			cmp.BehindCount = behind
+			if ahead > 0 && behind == 0 {
+				cmp.CommitStatus = "ahead"
+				cmp.Summary = fmt.Sprintf("Local is ahead by %d commit(s) (Local: %s, Remote: %s)", ahead, local.HeadCommitShort, remote.HeadCommitShort)
+			} else if ahead == 0 && behind > 0 {
+				cmp.CommitStatus = "behind"
+				cmp.Summary = fmt.Sprintf("Local is behind by %d commit(s) (Local: %s, Remote: %s)", behind, local.HeadCommitShort, remote.HeadCommitShort)
+			} else if ahead > 0 && behind > 0 {
+				cmp.CommitStatus = "diverged"
+				cmp.Summary = fmt.Sprintf("Diverged: Local has %d commit(s) ahead, %d behind", ahead, behind)
+			} else {
+				cmp.CommitStatus = "in_sync"
+				cmp.Summary = "Commits in sync"
+			}
+			return cmp
+		}
+	}
+
+	cmp.CommitStatus = "diverged"
+	cmp.Summary = fmt.Sprintf("Different revisions (Local: %s, Remote: %s)", local.HeadCommitShort, remote.HeadCommitShort)
+	return cmp
+}
+
+func (c *Comparator) calculateAheadBehind(remoteHash, localHash string) (ahead int, behind int, ok bool) {
+	// 检查 remoteHash 是否在本地对象库中已知
+	resCat, err := c.Runner.RunLocal(c.WS.RepoRoot, "git", "cat-file", "-t", remoteHash)
+	if err != nil || strings.TrimSpace(resCat.Stdout) != "commit" {
+		return 0, 0, false
+	}
+
+	// local ahead of remote
+	resAhead, err := c.Runner.RunLocal(c.WS.RepoRoot, "git", "rev-list", "--count", fmt.Sprintf("%s..%s", remoteHash, localHash))
+	if err != nil {
+		return 0, 0, false
+	}
+	aheadVal, _ := strconv.Atoi(strings.TrimSpace(resAhead.Stdout))
+
+	// local behind remote
+	resBehind, err := c.Runner.RunLocal(c.WS.RepoRoot, "git", "rev-list", "--count", fmt.Sprintf("%s..%s", localHash, remoteHash))
+	if err != nil {
+		return 0, 0, false
+	}
+	behindVal, _ := strconv.Atoi(strings.TrimSpace(resBehind.Stdout))
+
+	return aheadVal, behindVal, true
+}
+
+func compareUntracked(local, remote map[string]int64) *UntrackedComparison {
+	allPathsMap := make(map[string]bool)
+	for p := range local {
+		allPathsMap[p] = true
+	}
+	for p := range remote {
+		allPathsMap[p] = true
+	}
+
+	var allPaths []string
+	for p := range allPathsMap {
+		allPaths = append(allPaths, p)
+	}
+	sort.Strings(allPaths)
+
+	cmp := &UntrackedComparison{}
+
+	for _, p := range allPaths {
+		localSize, inLocal := local[p]
+		remoteSize, inRemote := remote[p]
+
+		if inLocal && !inRemote {
+			cmp.LocalOnlyCount++
+			cmp.Files = append(cmp.Files, UntrackedFileDiff{
+				RelPath:   p,
+				Status:    "local_only",
+				LocalSize: localSize,
+			})
+		} else if !inLocal && inRemote {
+			cmp.RemoteOnlyCount++
+			cmp.Files = append(cmp.Files, UntrackedFileDiff{
+				RelPath:    p,
+				Status:     "remote_only",
+				RemoteSize: remoteSize,
+			})
+		} else {
+			cmp.BothCount++
+			if localSize == remoteSize {
+				cmp.Files = append(cmp.Files, UntrackedFileDiff{
+					RelPath:    p,
+					Status:     "both_match",
+					LocalSize:  localSize,
+					RemoteSize: remoteSize,
+				})
+			} else {
+				cmp.MismatchCount++
+				cmp.Files = append(cmp.Files, UntrackedFileDiff{
+					RelPath:    p,
+					Status:     "both_size_mismatch",
+					LocalSize:  localSize,
+					RemoteSize: remoteSize,
+				})
+			}
+		}
+	}
+
+	return cmp
+}
+
+// PrintResults 格式化输出比对报告 (人类可读表格或纯 JSON)
+func PrintResults(results []*NodeCompareResult, jsonOutput bool) error {
+	if jsonOutput {
+		data, err := json.MarshalIndent(results, "", "  ")
+		if err != nil {
+			return fmt.Errorf("failed to marshal JSON output: %w", err)
+		}
+		fmt.Println(string(data))
+		return nil
+	}
+
+	for _, res := range results {
+		fmt.Println(strings.Repeat("=", 80))
+		fmt.Printf("🔍 Workspace Comparison: %s\n", res.Node)
+		fmt.Println(strings.Repeat("=", 80))
+		fmt.Printf("  Target Node:     %s (%s)\n", res.Node, res.RemoteOS)
+		fmt.Printf("  Remote Path:     %s\n", res.RemotePath)
+
+		if !res.WorkspaceExists {
+			fmt.Printf("\n⚠️  Remote workspace not found: %s\n", res.ErrorMessage)
+			fmt.Printf("💡 Run 'am push %s' to initialize and synchronize this repository.\n\n", res.Node)
+			continue
+		}
+
+		if res.ErrorMessage != "" {
+			fmt.Printf("\n❌ Error inspecting remote node: %s\n\n", res.ErrorMessage)
+			continue
+		}
+
+		// 1. Git 状态对比
+		fmt.Println("\n📊 [1/2] Git Status Comparison:")
+		fmt.Println(strings.Repeat("-", 80))
+
+		// Branch
+		branchIcon := "✅"
+		branchNote := "Match"
+		if !res.Git.BranchMatch {
+			branchIcon = "⚠️ "
+			branchNote = "Branch Mismatch"
+		}
+		fmt.Printf("  Branch:        Local: %s | Remote: %s (%s %s)\n",
+			res.Git.Local.Branch, res.Git.Remote.Branch, branchIcon, branchNote)
+
+		// Commit
+		commitIcon := "✅"
+		if res.Git.CommitStatus != "in_sync" {
+			commitIcon = "⚠️ "
+		}
+		fmt.Printf("  Commit Status: %s %s\n", commitIcon, res.Git.Summary)
+		if res.Git.Local.HeadCommitShort != "" {
+			fmt.Printf("                 - Local:  %s %q\n", res.Git.Local.HeadCommitShort, res.Git.Local.HeadCommitMsg)
+		}
+		if res.Git.Remote.HeadCommitShort != "" {
+			fmt.Printf("                 - Remote: %s %q\n", res.Git.Remote.HeadCommitShort, res.Git.Remote.HeadCommitMsg)
+		}
+
+		// Working Tree
+		localCleanText := "Clean (0 uncommitted changes)"
+		if !res.Git.Local.IsClean {
+			localCleanText = fmt.Sprintf("⚠️  Dirty (%d uncommitted file(s))", len(res.Git.Local.ModifiedFiles))
+		}
+		remoteCleanText := "Clean (0 uncommitted changes)"
+		if !res.Git.Remote.IsClean {
+			remoteCleanText = fmt.Sprintf("⚠️  Dirty (%d uncommitted file(s))", len(res.Git.Remote.ModifiedFiles))
+		}
+		fmt.Printf("  Working Tree:  Local:  %s\n", localCleanText)
+		fmt.Printf("                 Remote: %s\n", remoteCleanText)
+
+		if len(res.Git.Local.ModifiedFiles) > 0 {
+			fmt.Println("                 Local modified:")
+			for _, f := range res.Git.Local.ModifiedFiles {
+				fmt.Printf("                   %s\n", f)
+			}
+		}
+		if len(res.Git.Remote.ModifiedFiles) > 0 {
+			fmt.Println("                 Remote modified:")
+			for _, f := range res.Git.Remote.ModifiedFiles {
+				fmt.Printf("                   %s\n", f)
+			}
+		}
+
+		// 2. Untracked 文件对比
+		fmt.Println("\n📦 [2/2] Untracked Files Comparison:")
+		fmt.Println(strings.Repeat("-", 80))
+
+		u := res.Untracked
+		if u.LocalOnlyCount == 0 && u.RemoteOnlyCount == 0 && u.MismatchCount == 0 {
+			if u.BothCount > 0 {
+				fmt.Printf("  ✅ All untracked files are synchronized (%d identical file(s))\n", u.BothCount)
+			} else {
+				fmt.Println("  ✅ No untracked files on either local or remote workspace.")
+			}
+		} else {
+			fmt.Printf("  Summary: %d local only, %d remote only, %d in both (%d size mismatch)\n\n",
+				u.LocalOnlyCount, u.RemoteOnlyCount, u.BothCount, u.MismatchCount)
+
+			// 分组展示
+			var localOnly, remoteOnly, sizeMismatch []UntrackedFileDiff
+			for _, f := range u.Files {
+				switch f.Status {
+				case "local_only":
+					localOnly = append(localOnly, f)
+				case "remote_only":
+					remoteOnly = append(remoteOnly, f)
+				case "both_size_mismatch":
+					sizeMismatch = append(sizeMismatch, f)
+				}
+			}
+
+			if len(localOnly) > 0 {
+				fmt.Printf("  + Local only (can push via 'am untracked push %s'):\n", res.Node)
+				for _, f := range localOnly {
+					fmt.Printf("    - %-40s (%s)\n", f.RelPath, untracked.FormatBytes(f.LocalSize))
+				}
+				fmt.Println()
+			}
+
+			if len(remoteOnly) > 0 {
+				fmt.Printf("  - Remote only (can pull via 'am untracked pull %s'):\n", res.Node)
+				for _, f := range remoteOnly {
+					fmt.Printf("    - %-40s (%s)\n", f.RelPath, untracked.FormatBytes(f.RemoteSize))
+				}
+				fmt.Println()
+			}
+
+			if len(sizeMismatch) > 0 {
+				fmt.Printf("  ⚠️  Size mismatch in both sides:\n")
+				for _, f := range sizeMismatch {
+					fmt.Printf("    - %-40s Local: %s, Remote: %s\n",
+						f.RelPath, untracked.FormatBytes(f.LocalSize), untracked.FormatBytes(f.RemoteSize))
+				}
+				fmt.Println()
+			}
+		}
+
+		// 综合操作建议
+		fmt.Println("\n💡 Next Steps & Suggestions:")
+		hasSuggestion := false
+		if res.Git.CommitStatus == "ahead" {
+			fmt.Printf("  👉 Run 'am push %s' to push %d committed revision(s) to remote.\n", res.Node, res.Git.AheadCount)
+			hasSuggestion = true
+		} else if res.Git.CommitStatus == "behind" {
+			fmt.Printf("  👉 Run 'am pull %s' to pull %d remote revision(s) into local repository.\n", res.Node, res.Git.BehindCount)
+			hasSuggestion = true
+		}
+
+		if u.LocalOnlyCount > 0 {
+			fmt.Printf("  👉 Run 'am untracked push %s' to send %d local uncommitted file(s).\n", res.Node, u.LocalOnlyCount)
+			hasSuggestion = true
+		}
+		if u.RemoteOnlyCount > 0 {
+			fmt.Printf("  👉 Run 'am untracked pull %s' to fetch %d remote uncommitted file(s).\n", res.Node, u.RemoteOnlyCount)
+			hasSuggestion = true
+		}
+
+		if !hasSuggestion && res.Git.Local.IsClean && res.Git.Remote.IsClean {
+			fmt.Println("  🎉 Workspaces are completely in sync! No action required.")
+		}
+		fmt.Println()
+	}
+
+	return nil
+}

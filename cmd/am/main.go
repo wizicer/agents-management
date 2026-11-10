@@ -10,6 +10,7 @@ import (
 	"agents_management/internal/compare"
 	"agents_management/internal/config"
 	"agents_management/internal/runner"
+	"agents_management/internal/session"
 	"agents_management/internal/syncer"
 	"agents_management/internal/untracked"
 	"agents_management/internal/workspace"
@@ -26,6 +27,9 @@ File & Workspace Commands:
   pull         Pull committed Git history from remote node into current repository
   compare      Compare Git status and untracked files between current workspace and remote
   untracked    Synchronize uncommitted & non-ignored files with large-file gatekeeper
+
+Agent Session Commands:
+  session      Inspect which local Agent sessions (Antigravity, Codex, Devin) operated on current project (aliases: sessions, session list)
 
 Access & Node Management Commands:
   node         Manage registered target nodes (~/.config/agents-management)
@@ -58,6 +62,31 @@ Examples:
   am compare 18835                       # Compare current repository with node 18835
   am compare                             # Compare with all registered nodes in managed inventory
   am compare 18835 --json                # Output comparison in machine-readable JSON format`
+
+const sessionHelp = `Usage: am session[s] [list] [directory] [options]
+
+Inspect which AI Agent sessions (Antigravity, Codex, Devin) have operated on the current project.
+
+Aliases:
+  am session, am sessions, am session list, am sessions list
+
+Arguments:
+  [directory]        Project directory to inspect (default: current workspace repository root)
+
+Options:
+  --all              List all discovered system-wide directories and their Agent sessions
+  --agent <name>     Filter by specific Agent product ("Antigravity", "Codex", "Devin")
+  -q, --query <kw>   Filter sessions matching keyword (title, directory, session ID, agent)
+  --json             Output results in machine-readable JSON format
+  -h, --help         Show this help message
+
+Examples:
+  am session                             # Show AI Agent sessions for current workspace
+  am sessions                            # Alias for 'am session'
+  am session list                        # Explicit list subcommand
+  am sessions --all                      # Show system-wide directory mapping
+  am session --agent Antigravity         # Filter to Antigravity sessions only
+  am session --json                      # Output in JSON format`
 
 const nodeHelp = `Usage: am node <subcommand> [arguments] [options]
 
@@ -300,6 +329,8 @@ func printHelp(args []string) {
 		fmt.Println(pullHelp)
 	case "compare":
 		fmt.Println(compareHelp)
+	case "session", "sessions":
+		fmt.Println(sessionHelp)
 	case "grant":
 		fmt.Println(grantHelp)
 	case "revoke":
@@ -406,6 +437,8 @@ func main() {
 		handlePull(r, subArgs, showHelp)
 	case "compare":
 		handleCompare(r, cfgMgr, subArgs, showHelp)
+	case "session", "sessions":
+		handleSession(r, subArgs, showHelp)
 	case "untracked":
 		handleUntracked(r, subArgs, showHelp)
 	case "node":
@@ -650,6 +683,80 @@ func handleCompare(r *runner.Runner, cfg *config.Manager, args []string, globalH
 
 	cmp := compare.New(r, ws, cfg)
 	if err := cmp.Compare(target, jsonOutput); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func handleSession(r *runner.Runner, args []string, globalHelp bool) {
+	var allDirs bool
+	var jsonOutput bool
+	var productFilter string
+	var queryKeyword string
+	var positional []string
+
+	// 如果第一个参数是 list 或 ls，忽略该子动词 (支持 am session list 和 am sessions list)
+	if len(args) > 0 && (args[0] == "list" || args[0] == "ls") {
+		args = args[1:]
+	}
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "-h" || arg == "--help" || globalHelp {
+			fmt.Println(sessionHelp)
+			os.Exit(0)
+		} else if arg == "--all" {
+			allDirs = true
+		} else if arg == "--json" {
+			jsonOutput = true
+		} else if arg == "--agent" || arg == "--product" {
+			if i+1 < len(args) {
+				productFilter = args[i+1]
+				i++
+			}
+		} else if strings.HasPrefix(arg, "--agent=") || strings.HasPrefix(arg, "--product=") {
+			parts := strings.SplitN(arg, "=", 2)
+			productFilter = parts[1]
+		} else if arg == "-q" || arg == "--query" {
+			if i+1 < len(args) {
+				queryKeyword = args[i+1]
+				i++
+			}
+		} else if strings.HasPrefix(arg, "--query=") {
+			parts := strings.SplitN(arg, "=", 2)
+			queryKeyword = parts[1]
+		} else if !strings.HasPrefix(arg, "-") {
+			positional = append(positional, arg)
+		}
+	}
+
+	var targetDir string
+	if len(positional) > 0 {
+		targetDir = positional[0]
+	}
+
+	var wsInfo *workspace.Info
+	if targetDir == "" && !allDirs {
+		ws, err := workspace.DetectContext()
+		if err == nil {
+			wsInfo = ws
+			targetDir = ws.RepoRoot
+		} else {
+			cwd, _ := os.Getwd()
+			targetDir = cwd
+		}
+	}
+
+	mgr := session.New(r, wsInfo)
+	opts := session.SessionOptions{
+		TargetDir: targetDir,
+		AllDirs:   allDirs,
+		Product:   productFilter,
+		Query:     queryKeyword,
+		JSON:      jsonOutput,
+	}
+
+	if err := mgr.List(opts); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}

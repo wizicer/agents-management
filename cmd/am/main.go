@@ -314,7 +314,7 @@ Examples:
   am untracked pull 18835                 # Pull untracked files from remote
   am untracked pull 18835 --dry-run       # Preview remote untracked files without transferring`
 
-const fileHelp = `Usage: am file <direction> [node] <path...> [options]
+const fileHelp = `Usage: am file <direction> <node> <path...> [options]
 
 Transfer arbitrary files or directories between local and remote workspace.
 Unlike 'am untracked', this command does NOT respect .gitignore, allowing
@@ -323,8 +323,7 @@ Shares the large-file pre-flight gatekeeper and dual-protocol transfer mechanism
 
 Arguments:
   <direction>            Transfer direction: 'push' (local -> remote) or 'pull' (remote -> local)
-  [node]                 Remote node name configured in ~/.ssh/config.
-                         Optional if only one managed node is registered in inventory.
+  <node>                 Remote node name configured in ~/.ssh/config
   <path...>              One or more file or directory paths to transfer (relative or absolute)
 
 Options:
@@ -334,7 +333,6 @@ Options:
   -h, --help             Show this help message
 
 Examples:
-  am file push target                     # Push 'target' folder to default managed node
   am file push 18835 target               # Push 'target' folder to node 18835
   am file push 18835 dist/ build/app.bin  # Push multiple directories and files
   am file push 18835 target --proto tar   # Push via tar pipe stream
@@ -344,14 +342,14 @@ Examples:
 
 Use 'am file <direction> --help' for details on a specific direction.`
 
-const filePushHelp = `Usage: am file push [node] <path...> [options]
+const filePushHelp = `Usage: am file push <node> <path...> [options]
 
 Push arbitrary files or directories from current repository to a remote node.
 Ignores .gitignore so build directories (like target/) can be fully transferred.
 Candidate files must pass the large-file pre-flight gate before transfer.
 
 Arguments:
-  [node]                 Remote node name in ~/.ssh/config (optional if 1 managed node)
+  <node>                 Remote node name in ~/.ssh/config
   <path...>              One or more file or directory paths to transfer
 
 Options:
@@ -361,19 +359,18 @@ Options:
   -h, --help             Show this help message
 
 Examples:
-  am file push target                     # Push 'target' directory to default managed node
   am file push 18835 target               # Push 'target' directory to node 18835
   am file push 18835 dist/ build/app.bin  # Push multiple directories and files
   am file push 18835 target --dry-run     # Preview candidate files without transferring`
 
-const filePullHelp = `Usage: am file pull [node] <path...> [options]
+const filePullHelp = `Usage: am file pull <node> <path...> [options]
 
 Pull arbitrary files or directories from a remote node into current repository.
 Ignores .gitignore so build directories (like target/) can be retrieved.
 Candidate files must pass the large-file pre-flight gate before transfer.
 
 Arguments:
-  [node]                 Remote node name in ~/.ssh/config (optional if 1 managed node)
+  <node>                 Remote node name in ~/.ssh/config
   <path...>              One or more file or directory paths to transfer
 
 Options:
@@ -383,7 +380,6 @@ Options:
   -h, --help             Show this help message
 
 Examples:
-  am file pull target                     # Pull 'target' directory from default managed node
   am file pull 18835 target               # Pull 'target' directory from node 18835
   am file pull 18835 target --dry-run     # Preview remote files without transferring`
 
@@ -529,7 +525,7 @@ func main() {
 	case "untracked":
 		handleUntracked(r, subArgs, showHelp)
 	case "file":
-		handleFile(r, cfgMgr, subArgs, showHelp)
+		handleFile(r, subArgs, showHelp)
 	case "node":
 		handleNode(cfgMgr, subArgs, showHelp)
 	case "grant":
@@ -1033,7 +1029,7 @@ func handleUntracked(r *runner.Runner, args []string, globalHelp bool) {
 	}
 }
 
-func handleFile(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
+func handleFile(r *runner.Runner, args []string, globalHelp bool) {
 	proto := "rsync"
 	maxSize := "25M"
 	var dryRun bool
@@ -1082,8 +1078,8 @@ func handleFile(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 		os.Exit(0)
 	}
 
-	if len(positional) < 2 {
-		fmt.Fprintf(os.Stderr, "Error: file requires <direction> ('push'|'pull') and at least one target <path>\n\n%s\n", fileHelp)
+	if len(positional) < 3 {
+		fmt.Fprintf(os.Stderr, "Error: missing required argument(s). Usage: am file <direction> <node> <path...>\n\n%s\n", fileHelp)
 		os.Exit(1)
 	}
 
@@ -1093,53 +1089,8 @@ func handleFile(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 		os.Exit(1)
 	}
 
-	rem := positional[1:]
-	nodes, _ := cfg.LoadNodes()
-	nodeSet := make(map[string]bool)
-	for _, n := range nodes {
-		nodeSet[n.Name] = true
-	}
-
-	var node string
-	var paths []string
-
-	if len(rem) >= 2 && nodeSet[rem[0]] {
-		node = rem[0]
-		paths = rem[1:]
-	} else if len(nodes) == 1 {
-		// managed pool 只有唯一节点：若 rem[0] 正好是该节点且有后续路径，取 rem[0]；否则自动使用该节点，rem 均作为 paths
-		if len(rem) >= 2 && rem[0] == nodes[0].Name {
-			node = rem[0]
-			paths = rem[1:]
-		} else {
-			node = nodes[0].Name
-			paths = rem
-			if !r.Quiet {
-				fmt.Printf("ℹ️  Using default managed node: %s\n", node)
-			}
-		}
-	} else if len(nodes) == 0 {
-		if len(rem) >= 2 {
-			node = rem[0]
-			paths = rem[1:]
-		} else {
-			fmt.Fprintf(os.Stderr, "Error: no managed node found in inventory and no <node> specified.\nUsage: am file %s <node> <path...>\n", direction)
-			os.Exit(1)
-		}
-	} else {
-		// 有多个 managed nodes
-		if len(rem) >= 2 && (nodeSet[rem[0]] || !localPathExists(rem[0])) {
-			node = rem[0]
-			paths = rem[1:]
-		} else {
-			var names []string
-			for _, n := range nodes {
-				names = append(names, n.Name)
-			}
-			fmt.Fprintf(os.Stderr, "Error: multiple managed nodes found (%s). Please specify target node explicitly:\nUsage: am file %s <node> <path...>\n", strings.Join(names, ", "), direction)
-			os.Exit(1)
-		}
-	}
+	node := positional[1]
+	paths := positional[2:]
 
 	ws, err := workspace.DetectContext()
 	if err != nil {
@@ -1161,12 +1112,4 @@ func handleFile(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
-}
-
-func localPathExists(p string) bool {
-	if p == "" {
-		return false
-	}
-	_, err := os.Stat(p)
-	return err == nil
 }

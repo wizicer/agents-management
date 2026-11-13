@@ -1,0 +1,451 @@
+package file
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"agents_management/internal/runner"
+	"agents_management/internal/untracked"
+	"agents_management/internal/workspace"
+)
+
+// SyncOptions 保存 file 同步的完整配置选项
+type SyncOptions struct {
+	Direction string   // "push" 或 "pull"
+	Node      string   // 目标节点
+	Paths     []string // 要传输的目标文件或目录路径列表
+	Proto     string   // "rsync" 或 "tar" (默认: "rsync")
+	MaxSize   string   // 默认: "25M"
+	DryRun    bool
+}
+
+// FileInfo 记录待同步文件的路径与体积
+type FileInfo struct {
+	RelPath   string // 相对于工作区根目录的 POSIX 相对路径
+	SizeBytes int64
+}
+
+// FileManager 提供任意文件/目录的安全门禁与双协议传输 (不受 .gitignore 限制)
+type FileManager struct {
+	Runner *runner.Runner
+	WS     *workspace.Info
+}
+
+// New 创建 FileManager 实例
+func New(r *runner.Runner, ws *workspace.Info) *FileManager {
+	return &FileManager{
+		Runner: r,
+		WS:     ws,
+	}
+}
+
+// Sync 执行任意文件/文件夹的安全门禁扫描与双协议传输
+func (m *FileManager) Sync(opts SyncOptions) error {
+	if len(opts.Paths) == 0 {
+		return fmt.Errorf("no files or directories specified to transfer")
+	}
+
+	proto := strings.ToLower(opts.Proto)
+	if proto == "" {
+		proto = "rsync"
+	}
+	if proto != "rsync" && proto != "tar" {
+		return fmt.Errorf("unsupported protocol %q: must be 'rsync' or 'tar'", opts.Proto)
+	}
+
+	maxBytes, err := untracked.ParseByteSize(opts.MaxSize)
+	if err != nil {
+		return fmt.Errorf("invalid --max-size format: %w", err)
+	}
+
+	env, err := m.Runner.DetectNodeEnv(opts.Node)
+	if err != nil {
+		return fmt.Errorf("failed to detect remote environment for %s: %w", opts.Node, err)
+	}
+
+	if opts.Direction == "push" {
+		return m.syncPush(opts, proto, maxBytes, env)
+	} else if opts.Direction == "pull" {
+		return m.syncPull(opts, proto, maxBytes, env)
+	}
+
+	return fmt.Errorf("invalid direction %q: must be 'push' or 'pull'", opts.Direction)
+}
+
+// syncPush 从本地将指定文件/文件夹推送至远端对应工作区
+func (m *FileManager) syncPush(opts SyncOptions, proto string, maxBytes int64, env *runner.NodeEnv) error {
+	candidateFiles, err := m.collectLocalFiles(opts.Paths)
+	if err != nil {
+		return err
+	}
+
+	if len(candidateFiles) == 0 {
+		if !m.Runner.Quiet {
+			fmt.Println("ℹ️  No files found matching the specified path(s). Nothing to synchronize.")
+		}
+		return nil
+	}
+
+	// 大文件门禁检查
+	var oversized []FileInfo
+	var totalSize int64
+	for _, fi := range candidateFiles {
+		totalSize += fi.SizeBytes
+		if fi.SizeBytes > maxBytes {
+			oversized = append(oversized, fi)
+		}
+	}
+
+	if len(oversized) > 0 {
+		fmt.Fprintf(os.Stderr, "\n❌ [LARGE FILE GATEKEEPER] %d file(s) exceed maximum threshold of %s:\n", len(oversized), opts.MaxSize)
+		for _, fi := range oversized {
+			fmt.Fprintf(os.Stderr, "   ⛔ %-40s %s (exceeds limit %s)\n", fi.RelPath, untracked.FormatBytes(fi.SizeBytes), opts.MaxSize)
+		}
+		return fmt.Errorf("transfer aborted: please adjust --max-size if you intend to transfer these large files")
+	}
+
+	if opts.DryRun {
+		fmt.Printf("🔍 [DRY-RUN] %d file(s) eligible for push to %s (total: %s):\n", len(candidateFiles), opts.Node, untracked.FormatBytes(totalSize))
+		for _, fi := range candidateFiles {
+			fmt.Printf("   + %-50s %s\n", fi.RelPath, untracked.FormatBytes(fi.SizeBytes))
+		}
+		return nil
+	}
+
+	if !m.Runner.Quiet {
+		fmt.Printf("📦 Synchronizing %d file(s) (%s) to %s via [%s]...\n", len(candidateFiles), untracked.FormatBytes(totalSize), opts.Node, proto)
+	}
+
+	tmpList, err := os.CreateTemp("", "am-file-push-*.txt")
+	if err != nil {
+		return fmt.Errorf("failed to create temporary file list: %w", err)
+	}
+	defer os.Remove(tmpList.Name())
+
+	writer := bufio.NewWriter(tmpList)
+	for _, fi := range candidateFiles {
+		writer.WriteString(fi.RelPath + "\n")
+	}
+	writer.Flush()
+	tmpList.Close()
+
+	if env.IsWindows {
+		// Windows 目标节点 (固定基准 C:/Works/<RelPath>)
+		psWorkDir := fmt.Sprintf("C:/Works/%s", m.WS.RelPath)
+		m.Runner.RunSSH(opts.Node, fmt.Sprintf("powershell -NoProfile -Command \"New-Item -ItemType Directory -Force -Path '%s'\"", psWorkDir))
+
+		if proto == "tar" {
+			tarPackCmd := fmt.Sprintf("tar -cf - -T %s | ssh %s \"powershell -NoProfile -Command \\\"tar -xf - -C '%s'\\\"\"", tmpList.Name(), opts.Node, psWorkDir)
+			_, err := m.Runner.RunLocal(m.WS.RepoRoot, "bash", "-c", tarPackCmd)
+			if err != nil {
+				return fmt.Errorf("tar stream push to Windows node failed: %w", err)
+			}
+		} else {
+			rsyncDest := fmt.Sprintf("%s:/cygdrive/c/Works/%s/", opts.Node, m.WS.RelPath)
+			rsyncArgs := []string{"-avz", "--files-from=" + tmpList.Name(), "./", rsyncDest}
+			_, err := m.Runner.RunLocal(m.WS.RepoRoot, "rsync", rsyncArgs...)
+			if err != nil {
+				return fmt.Errorf("rsync push to Windows node failed (hint: consider using --proto tar if remote has no rsync): %w", err)
+			}
+		}
+	} else {
+		// POSIX 目标节点 (~/Works/<RelPath>)
+		remoteWorkDir := fmt.Sprintf("~/Works/%s", m.WS.RelPath)
+		m.Runner.RunSSH(opts.Node, fmt.Sprintf("mkdir -p %s", remoteWorkDir))
+
+		if proto == "rsync" {
+			rsyncArgs := []string{"-avz", "--files-from=" + tmpList.Name(), "./", fmt.Sprintf("%s:%s/", opts.Node, remoteWorkDir)}
+			_, err := m.Runner.RunLocal(m.WS.RepoRoot, "rsync", rsyncArgs...)
+			if err != nil {
+				return fmt.Errorf("rsync push failed: %w", err)
+			}
+		} else {
+			tarPackCmd := fmt.Sprintf("tar -cf - -T %s | ssh %s \"tar -xf - -C %s/\"", tmpList.Name(), opts.Node, remoteWorkDir)
+			_, err := m.Runner.RunLocal(m.WS.RepoRoot, "bash", "-c", tarPackCmd)
+			if err != nil {
+				return fmt.Errorf("tar stream push failed: %w", err)
+			}
+		}
+	}
+
+	if !m.Runner.Quiet {
+		fmt.Printf("✅ Successfully synchronized %d file(s) (%s) to %s.\n", len(candidateFiles), untracked.FormatBytes(totalSize), opts.Node)
+	}
+	return nil
+}
+
+// syncPull 从远端拉取指定文件/文件夹至本地对应工作区
+func (m *FileManager) syncPull(opts SyncOptions, proto string, maxBytes int64, env *runner.NodeEnv) error {
+	relPaths, err := m.normalizeTargetPaths(opts.Paths)
+	if err != nil {
+		return err
+	}
+
+	var candidateFiles []FileInfo
+	var remoteWorkDir string
+
+	if env.IsWindows {
+		remoteWorkDir = fmt.Sprintf("C:/Works/%s", m.WS.RelPath)
+		if !m.Runner.Quiet {
+			fmt.Printf("🔍 Scanning remote file(s) on Windows node %s:%s...\n", opts.Node, remoteWorkDir)
+		}
+
+		var quoted []string
+		for _, p := range relPaths {
+			quoted = append(quoted, fmt.Sprintf("'%s'", p))
+		}
+		scanScript := fmt.Sprintf(`powershell -NoProfile -Command "Set-Location '%s'; $paths = @(%s); foreach ($p in $paths) { if (-not (Test-Path $p)) { Write-Error \"Remote path not found: $p\"; exit 2 }; if ((Get-Item $p) -is [System.IO.DirectoryInfo]) { Get-ChildItem -Path $p -Recurse -File | ForEach-Object { $rel = Resolve-Path -Relative $_.FullName; $rel = $rel.TrimStart('.\').Replace('\', '/'); \"$($_.Length) $rel\" } } else { $item = Get-Item $p; $rel = Resolve-Path -Relative $item.FullName; $rel = $rel.TrimStart('.\').Replace('\', '/'); \"$($item.Length) $rel\" } }"`, remoteWorkDir, strings.Join(quoted, ", "))
+		res, err := m.Runner.RunSSH(opts.Node, scanScript)
+		if err != nil {
+			return fmt.Errorf("failed to scan remote path on Windows node %s:\n%s\n%w", opts.Node, res.Stderr, err)
+		}
+		candidateFiles = parseRemoteFileList(res.Stdout)
+	} else {
+		remoteWorkDir = fmt.Sprintf("~/Works/%s", m.WS.RelPath)
+		if !m.Runner.Quiet {
+			fmt.Printf("🔍 Scanning remote file(s) on %s:%s...\n", opts.Node, remoteWorkDir)
+		}
+
+		var escapedPaths []string
+		for _, p := range relPaths {
+			escapedPaths = append(escapedPaths, fmt.Sprintf("%q", p))
+		}
+		scanScript := fmt.Sprintf(`cd %s && for p in %s; do if [ ! -e "$p" ]; then echo "Remote path not found: $p" >&2; exit 2; fi; if [ -d "$p" ]; then find "$p" -type f | while IFS= read -r f; do wc -c < "$f" | tr -d ' ' | tr '\n' ' ' && echo "$f"; done; else wc -c < "$p" | tr -d ' ' | tr '\n' ' ' && echo "$p"; fi; done`, remoteWorkDir, strings.Join(escapedPaths, " "))
+		res, err := m.Runner.RunSSH(opts.Node, scanScript)
+		if err != nil {
+			return fmt.Errorf("failed to scan remote path on %s:\n%s\n%w", opts.Node, res.Stderr, err)
+		}
+		candidateFiles = parseRemoteFileList(res.Stdout)
+	}
+
+	if len(candidateFiles) == 0 {
+		if !m.Runner.Quiet {
+			fmt.Println("ℹ️  No files found on remote for the specified path(s).")
+		}
+		return nil
+	}
+
+	// 大文件门禁检查
+	var oversized []FileInfo
+	var totalSize int64
+	for _, fi := range candidateFiles {
+		totalSize += fi.SizeBytes
+		if fi.SizeBytes > maxBytes {
+			oversized = append(oversized, fi)
+		}
+	}
+
+	if len(oversized) > 0 {
+		fmt.Fprintf(os.Stderr, "❌ Large-file pre-flight gatekeeper blocked pull from %s:\n", opts.Node)
+		for _, fi := range oversized {
+			fmt.Fprintf(os.Stderr, "   ⛔ %-40s %s (exceeds limit %s)\n", fi.RelPath, untracked.FormatBytes(fi.SizeBytes), opts.MaxSize)
+		}
+		return fmt.Errorf("pre-flight check failed: %d file(s) exceed maximum allowed size (%s)", len(oversized), opts.MaxSize)
+	}
+
+	if opts.DryRun {
+		fmt.Printf("🔍 [DRY-RUN] %d remote file(s) eligible for pull from %s (total: %s):\n", len(candidateFiles), opts.Node, untracked.FormatBytes(totalSize))
+		for _, fi := range candidateFiles {
+			fmt.Printf("   + %-50s %s\n", fi.RelPath, untracked.FormatBytes(fi.SizeBytes))
+		}
+		return nil
+	}
+
+	// 执行拉取传输
+	if env.IsWindows || proto == "tar" {
+		if env.IsWindows {
+			var tarArgs []string
+			for _, p := range relPaths {
+				tarArgs = append(tarArgs, fmt.Sprintf("'%s'", p))
+			}
+			tarPullCmd := fmt.Sprintf("ssh %s \"powershell -NoProfile -Command \\\"Set-Location '%s'; tar -cf - %s\\\"\" | tar -xf - -C %s/", opts.Node, remoteWorkDir, strings.Join(tarArgs, " "), m.WS.RepoRoot)
+			_, err := m.Runner.RunLocal(m.WS.RepoRoot, "bash", "-c", tarPullCmd)
+			if err != nil {
+				return fmt.Errorf("tar stream pull from Windows node failed: %w", err)
+			}
+		} else {
+			var tarArgs []string
+			for _, p := range relPaths {
+				tarArgs = append(tarArgs, fmt.Sprintf("%q", p))
+			}
+			tarPullCmd := fmt.Sprintf("ssh %s \"cd %s && tar -cf - %s\" | tar -xf - -C %s/", opts.Node, remoteWorkDir, strings.Join(tarArgs, " "), m.WS.RepoRoot)
+			_, err := m.Runner.RunLocal(m.WS.RepoRoot, "bash", "-c", tarPullCmd)
+			if err != nil {
+				return fmt.Errorf("tar stream pull failed: %w", err)
+			}
+		}
+	} else {
+		// POSIX rsync 分支：使用本地临时文件作为 --files-from 清单
+		tmpList, err := os.CreateTemp("", "am-file-pull-*.txt")
+		if err != nil {
+			return fmt.Errorf("failed to create temporary file list for pull: %w", err)
+		}
+		defer os.Remove(tmpList.Name())
+
+		for _, fi := range candidateFiles {
+			tmpList.WriteString(fi.RelPath + "\n")
+		}
+		tmpList.Close()
+
+		rsyncArgs := []string{
+			"-avz",
+			"--files-from=" + tmpList.Name(),
+			fmt.Sprintf("%s:%s/", opts.Node, remoteWorkDir),
+			"./",
+		}
+		_, err = m.Runner.RunLocal(m.WS.RepoRoot, "rsync", rsyncArgs...)
+		if err != nil {
+			return fmt.Errorf("rsync pull failed: %w", err)
+		}
+	}
+
+	if !m.Runner.Quiet {
+		fmt.Printf("✅ Successfully pulled %d file(s) (%s) from %s.\n", len(candidateFiles), untracked.FormatBytes(totalSize), opts.Node)
+	}
+	return nil
+}
+
+// collectLocalFiles 遍历本地指定的文件或目录并收集文件信息 (递归，不受 .gitignore 影响)
+func (m *FileManager) collectLocalFiles(paths []string) ([]FileInfo, error) {
+	seen := make(map[string]bool)
+	var files []FileInfo
+
+	for _, p := range paths {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+
+		absPath := p
+		if !filepath.IsAbs(absPath) {
+			cwd, _ := os.Getwd()
+			absPath = filepath.Clean(filepath.Join(cwd, p))
+		}
+
+		fi, err := os.Stat(absPath)
+		if err != nil {
+			return nil, fmt.Errorf("local path %q does not exist: %w", p, err)
+		}
+
+		relToRepo, err := filepath.Rel(m.WS.RepoRoot, absPath)
+		if err != nil || strings.HasPrefix(relToRepo, "..") {
+			return nil, fmt.Errorf("path %q is outside workspace root (%s)", p, m.WS.RepoRoot)
+		}
+
+		if fi.IsDir() {
+			err = filepath.Walk(absPath, func(subPath string, info os.FileInfo, walkErr error) error {
+				if walkErr != nil {
+					return walkErr
+				}
+				if info.IsDir() {
+					if info.Name() == ".git" {
+						return filepath.SkipDir
+					}
+					return nil
+				}
+				rel, rErr := filepath.Rel(m.WS.RepoRoot, subPath)
+				if rErr != nil {
+					return rErr
+				}
+				relSlash := filepath.ToSlash(rel)
+				if !seen[relSlash] {
+					seen[relSlash] = true
+					files = append(files, FileInfo{
+						RelPath:   relSlash,
+						SizeBytes: info.Size(),
+					})
+				}
+				return nil
+			})
+			if err != nil {
+				return nil, fmt.Errorf("failed to traverse directory %q: %w", p, err)
+			}
+		} else {
+			relSlash := filepath.ToSlash(relToRepo)
+			if !seen[relSlash] {
+				seen[relSlash] = true
+				files = append(files, FileInfo{
+					RelPath:   relSlash,
+					SizeBytes: fi.Size(),
+				})
+			}
+		}
+	}
+
+	sort.Slice(files, func(i, j int) bool {
+		return files[i].RelPath < files[j].RelPath
+	})
+
+	return files, nil
+}
+
+// normalizeTargetPaths 规范化用户传入的目标相对路径
+func (m *FileManager) normalizeTargetPaths(paths []string) ([]string, error) {
+	seen := make(map[string]bool)
+	var relPaths []string
+
+	for _, p := range paths {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+
+		absPath := p
+		if !filepath.IsAbs(absPath) {
+			cwd, _ := os.Getwd()
+			absPath = filepath.Clean(filepath.Join(cwd, p))
+		}
+
+		rel, err := filepath.Rel(m.WS.RepoRoot, absPath)
+		if err != nil || strings.HasPrefix(rel, "..") {
+			return nil, fmt.Errorf("path %q is outside workspace repository (%s)", p, m.WS.RepoRoot)
+		}
+
+		relSlash := filepath.ToSlash(rel)
+		if !seen[relSlash] {
+			seen[relSlash] = true
+			relPaths = append(relPaths, relSlash)
+		}
+	}
+
+	return relPaths, nil
+}
+
+// parseRemoteFileList 解析远端扫描输出为 FileInfo 列表
+func parseRemoteFileList(stdout string) []FileInfo {
+	var files []FileInfo
+	seen := make(map[string]bool)
+
+	scanner := bufio.NewScanner(strings.NewReader(stdout))
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, " ", 2)
+		if len(parts) == 2 {
+			var size int64
+			fmt.Sscanf(parts[0], "%d", &size)
+			rel := strings.Trim(parts[1], "\"")
+			rel = strings.TrimPrefix(rel, "./")
+			rel = filepath.ToSlash(rel)
+			if !seen[rel] {
+				seen[rel] = true
+				files = append(files, FileInfo{
+					RelPath:   rel,
+					SizeBytes: size,
+				})
+			}
+		}
+	}
+
+	sort.Slice(files, func(i, j int) bool {
+		return files[i].RelPath < files[j].RelPath
+	})
+
+	return files
+}

@@ -9,6 +9,7 @@ import (
 	"agents_management/internal/auth"
 	"agents_management/internal/compare"
 	"agents_management/internal/config"
+	"agents_management/internal/file"
 	"agents_management/internal/runner"
 	"agents_management/internal/session"
 	"agents_management/internal/syncer"
@@ -27,6 +28,7 @@ File & Workspace Commands:
   pull         Pull committed Git history from remote node into current repository
   compare      Compare Git status and untracked files between current workspace and remote
   untracked    Synchronize uncommitted & non-ignored files with large-file gatekeeper
+  file         Transfer arbitrary files or directories (ignoring .gitignore) with large-file gatekeeper
 
 Agent Session Commands:
   session      Inspect which local Agent sessions (Antigravity, Codex, Devin) operated on current project (aliases: sessions, session list)
@@ -312,6 +314,79 @@ Examples:
   am untracked pull 18835                 # Pull untracked files from remote
   am untracked pull 18835 --dry-run       # Preview remote untracked files without transferring`
 
+const fileHelp = `Usage: am file <direction> [node] <path...> [options]
+
+Transfer arbitrary files or directories between local and remote workspace.
+Unlike 'am untracked', this command does NOT respect .gitignore, allowing
+transfer of build artifacts (e.g. target/, dist/), caches, or private configs.
+Shares the large-file pre-flight gatekeeper and dual-protocol transfer mechanisms.
+
+Arguments:
+  <direction>            Transfer direction: 'push' (local -> remote) or 'pull' (remote -> local)
+  [node]                 Remote node name configured in ~/.ssh/config.
+                         Optional if only one managed node is registered in inventory.
+  <path...>              One or more file or directory paths to transfer (relative or absolute)
+
+Options:
+  --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
+  --max-size <size>      Maximum allowed single file size (e.g. 10M, 25M, 100M) [default: 25M]
+  --dry-run              Scan and list candidate files without actually transferring
+  -h, --help             Show this help message
+
+Examples:
+  am file push target                     # Push 'target' folder to default managed node
+  am file push 18835 target               # Push 'target' folder to node 18835
+  am file push 18835 dist/ build/app.bin  # Push multiple directories and files
+  am file push 18835 target --proto tar   # Push via tar pipe stream
+  am file push 18835 target --max-size 100M # Allow larger files up to 100MB
+  am file pull 18835 target               # Pull remote 'target' folder to local workspace
+  am file pull 18835 target --dry-run     # Preview remote files before pulling
+
+Use 'am file <direction> --help' for details on a specific direction.`
+
+const filePushHelp = `Usage: am file push [node] <path...> [options]
+
+Push arbitrary files or directories from current repository to a remote node.
+Ignores .gitignore so build directories (like target/) can be fully transferred.
+Candidate files must pass the large-file pre-flight gate before transfer.
+
+Arguments:
+  [node]                 Remote node name in ~/.ssh/config (optional if 1 managed node)
+  <path...>              One or more file or directory paths to transfer
+
+Options:
+  --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
+  --max-size <size>      Maximum allowed single file size [default: 25M]
+  --dry-run              Scan and list candidate files without transferring
+  -h, --help             Show this help message
+
+Examples:
+  am file push target                     # Push 'target' directory to default managed node
+  am file push 18835 target               # Push 'target' directory to node 18835
+  am file push 18835 dist/ build/app.bin  # Push multiple directories and files
+  am file push 18835 target --dry-run     # Preview candidate files without transferring`
+
+const filePullHelp = `Usage: am file pull [node] <path...> [options]
+
+Pull arbitrary files or directories from a remote node into current repository.
+Ignores .gitignore so build directories (like target/) can be retrieved.
+Candidate files must pass the large-file pre-flight gate before transfer.
+
+Arguments:
+  [node]                 Remote node name in ~/.ssh/config (optional if 1 managed node)
+  <path...>              One or more file or directory paths to transfer
+
+Options:
+  --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
+  --max-size <size>      Maximum allowed single file size [default: 25M]
+  --dry-run              Scan and list candidate files without transferring
+  -h, --help             Show this help message
+
+Examples:
+  am file pull target                     # Pull 'target' directory from default managed node
+  am file pull 18835 target               # Pull 'target' directory from node 18835
+  am file pull 18835 target --dry-run     # Preview remote files without transferring`
+
 // printHelp 根据提供的完整参数链路由打印最具体的帮助文档
 func printHelp(args []string) {
 	if len(args) == 0 {
@@ -364,6 +439,18 @@ func printHelp(args []string) {
 			}
 		}
 		fmt.Println(untrackedHelp)
+	case "file":
+		if len(subArgs) > 0 {
+			switch subArgs[0] {
+			case "push":
+				fmt.Println(filePushHelp)
+				return
+			case "pull":
+				fmt.Println(filePullHelp)
+				return
+			}
+		}
+		fmt.Println(fileHelp)
 	default:
 		fmt.Println(rootHelp)
 	}
@@ -441,6 +528,8 @@ func main() {
 		handleSession(r, subArgs, showHelp)
 	case "untracked":
 		handleUntracked(r, subArgs, showHelp)
+	case "file":
+		handleFile(r, cfgMgr, subArgs, showHelp)
 	case "node":
 		handleNode(cfgMgr, subArgs, showHelp)
 	case "grant":
@@ -942,4 +1031,142 @@ func handleUntracked(r *runner.Runner, args []string, globalHelp bool) {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+func handleFile(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
+	proto := "rsync"
+	maxSize := "25M"
+	var dryRun bool
+	var hasHelp = globalHelp
+	var positional []string
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "-h" || arg == "--help" {
+			hasHelp = true
+		} else if arg == "--dry-run" {
+			dryRun = true
+		} else if arg == "--proto" {
+			if i+1 < len(args) {
+				proto = args[i+1]
+				i++
+			}
+		} else if strings.HasPrefix(arg, "--proto=") {
+			parts := strings.SplitN(arg, "=", 2)
+			proto = parts[1]
+		} else if arg == "--max-size" {
+			if i+1 < len(args) {
+				maxSize = args[i+1]
+				i++
+			}
+		} else if strings.HasPrefix(arg, "--max-size=") {
+			parts := strings.SplitN(arg, "=", 2)
+			maxSize = parts[1]
+		} else if !strings.HasPrefix(arg, "-") {
+			positional = append(positional, arg)
+		}
+	}
+
+	if hasHelp {
+		if len(positional) > 0 {
+			switch positional[0] {
+			case "push":
+				fmt.Println(filePushHelp)
+				os.Exit(0)
+			case "pull":
+				fmt.Println(filePullHelp)
+				os.Exit(0)
+			}
+		}
+		fmt.Println(fileHelp)
+		os.Exit(0)
+	}
+
+	if len(positional) < 2 {
+		fmt.Fprintf(os.Stderr, "Error: file requires <direction> ('push'|'pull') and at least one target <path>\n\n%s\n", fileHelp)
+		os.Exit(1)
+	}
+
+	direction := positional[0]
+	if direction != "push" && direction != "pull" {
+		fmt.Fprintf(os.Stderr, "Error: invalid direction %q (must be 'push' or 'pull')\n\n%s\n", direction, fileHelp)
+		os.Exit(1)
+	}
+
+	rem := positional[1:]
+	nodes, _ := cfg.LoadNodes()
+	nodeSet := make(map[string]bool)
+	for _, n := range nodes {
+		nodeSet[n.Name] = true
+	}
+
+	var node string
+	var paths []string
+
+	if len(rem) >= 2 && nodeSet[rem[0]] {
+		node = rem[0]
+		paths = rem[1:]
+	} else if len(nodes) == 1 {
+		// managed pool 只有唯一节点：若 rem[0] 正好是该节点且有后续路径，取 rem[0]；否则自动使用该节点，rem 均作为 paths
+		if len(rem) >= 2 && rem[0] == nodes[0].Name {
+			node = rem[0]
+			paths = rem[1:]
+		} else {
+			node = nodes[0].Name
+			paths = rem
+			if !r.Quiet {
+				fmt.Printf("ℹ️  Using default managed node: %s\n", node)
+			}
+		}
+	} else if len(nodes) == 0 {
+		if len(rem) >= 2 {
+			node = rem[0]
+			paths = rem[1:]
+		} else {
+			fmt.Fprintf(os.Stderr, "Error: no managed node found in inventory and no <node> specified.\nUsage: am file %s <node> <path...>\n", direction)
+			os.Exit(1)
+		}
+	} else {
+		// 有多个 managed nodes
+		if len(rem) >= 2 && (nodeSet[rem[0]] || !localPathExists(rem[0])) {
+			node = rem[0]
+			paths = rem[1:]
+		} else {
+			var names []string
+			for _, n := range nodes {
+				names = append(names, n.Name)
+			}
+			fmt.Fprintf(os.Stderr, "Error: multiple managed nodes found (%s). Please specify target node explicitly:\nUsage: am file %s <node> <path...>\n", strings.Join(names, ", "), direction)
+			os.Exit(1)
+		}
+	}
+
+	ws, err := workspace.DetectContext()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+
+	mgr := file.New(r, ws)
+	opts := file.SyncOptions{
+		Direction: direction,
+		Node:      node,
+		Paths:     paths,
+		Proto:     proto,
+		MaxSize:   maxSize,
+		DryRun:    dryRun,
+	}
+
+	if err := mgr.Sync(opts); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func localPathExists(p string) bool {
+	if p == "" {
+		return false
+	}
+	_, err := os.Stat(p)
+	return err == nil
 }

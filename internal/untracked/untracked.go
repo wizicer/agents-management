@@ -339,8 +339,8 @@ func (m *UntrackedManager) getLocalUntrackedFiles() ([]string, error) {
 	return files, nil
 }
 
-// parseByteSize 解析 "25M", "50MB", "1024K" 为字节数
-func parseByteSize(s string) (int64, error) {
+// ParseByteSize 解析 "25M", "50MB", "1024K" 为字节数
+func ParseByteSize(s string) (int64, error) {
 	s = strings.TrimSpace(strings.ToUpper(s))
 	if s == "" {
 		return 25 * 1024 * 1024, nil
@@ -366,6 +366,8 @@ func parseByteSize(s string) (int64, error) {
 	}
 	return val * multiplier, nil
 }
+
+var parseByteSize = ParseByteSize
 
 // FormatBytes 将字节数转换为人类可读字符串
 func FormatBytes(b int64) string {

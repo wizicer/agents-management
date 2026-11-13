@@ -232,3 +232,39 @@ func TestJSONOutputSerialization(t *testing.T) {
 		t.Errorf("JSON output missing expected content: %s", string(data))
 	}
 }
+
+func TestCompareCollectDifferences(t *testing.T) {
+	// 1. 完全一致时: 无任何差异标记
+	resSync := &NodeCompareResult{
+		WorkspaceExists: true,
+		Git: &GitComparison{
+			Local:        GitStatusInfo{Branch: "main", IsClean: true},
+			Remote:       GitStatusInfo{Branch: "main", IsClean: true},
+			BranchMatch:  true,
+			CommitStatus: "in_sync",
+		},
+		Untracked: &UntrackedComparison{},
+	}
+	diffs := resSync.CollectDifferences()
+	if len(diffs) != 0 {
+		t.Errorf("expected 0 differences for synchronized result, got %d: %v", len(diffs), diffs)
+	}
+
+	// 2. 分支不一致、Ahead、Dirty
+	resDiff := &NodeCompareResult{
+		WorkspaceExists: true,
+		RemoteOS:        "windows",
+		Git: &GitComparison{
+			Local:        GitStatusInfo{Branch: "feat", IsClean: false, ModifiedFiles: []string{"a.txt"}},
+			Remote:       GitStatusInfo{Branch: "main", IsClean: true},
+			BranchMatch:  false,
+			CommitStatus: "ahead",
+			AheadCount:   1,
+		},
+		Untracked: &UntrackedComparison{LocalOnlyCount: 1},
+	}
+	diffs2 := resDiff.CollectDifferences()
+	if len(diffs2) < 3 {
+		t.Errorf("expected at least 3 differences, got %d: %v", len(diffs2), diffs2)
+	}
+}

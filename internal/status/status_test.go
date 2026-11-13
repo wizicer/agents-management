@@ -49,3 +49,36 @@ func TestStatusOptions(t *testing.T) {
 		t.Errorf("unexpected options: %+v", opts)
 	}
 }
+
+func TestCollectDifferences(t *testing.T) {
+	// 1. 完全一致时: 无任何差异标记
+	repIdentical := &NodeStatusReport{
+		Online:          true,
+		WorkspaceExists: true,
+		LocalBranch:     "main",
+		RemoteBranch:    "main",
+		UpstreamState:   "in_sync",
+		LocalDirty:      false,
+		RemoteDirty:     false,
+	}
+	diffs := repIdentical.CollectDifferences()
+	if len(diffs) != 0 {
+		t.Errorf("expected 0 differences when identical, got %d: %v", len(diffs), diffs)
+	}
+
+	// 2. 分支不同、提交落后、本地 Dirty、工作环境不同
+	repDiff := &NodeStatusReport{
+		Online:          true,
+		WorkspaceExists: true,
+		LocalBranch:     "feature-test",
+		RemoteBranch:    "main",
+		UpstreamState:   "ahead",
+		AheadCount:      2,
+		LocalDirty:      true,
+		RemoteOS:        "windows", // 假定与本机或不同环境
+	}
+	diffs2 := repDiff.CollectDifferences()
+	if len(diffs2) < 3 {
+		t.Errorf("expected at least 3 differences (Branch, Git, Working Tree), got %d: %v", len(diffs2), diffs2)
+	}
+}

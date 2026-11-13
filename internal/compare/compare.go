@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 
 	"agents_management/internal/config"
 	"agents_management/internal/runner"
+	"agents_management/internal/ui"
 	"agents_management/internal/untracked"
 	"agents_management/internal/workspace"
 )
@@ -634,6 +636,61 @@ func compareUntracked(local, remote map[string]int64) *UntrackedComparison {
 	return cmp
 }
 
+// CollectDifferences 汇总当前对比结果中发现的全部差异项 (若完全一致则返回空切片)
+func (res *NodeCompareResult) CollectDifferences() []string {
+	var diffs []string
+
+	if !res.WorkspaceExists {
+		diffs = append(diffs, ui.Badge("Workspace", "Remote Not Found", "yellow"))
+		return diffs
+	}
+
+	if res.ErrorMessage != "" {
+		diffs = append(diffs, ui.Badge("Host", "Error Inspecting Remote", "red"))
+		return diffs
+	}
+
+	// 1. 分支差异 (本地分支与远端分支不同)
+	if res.Git != nil && !res.Git.BranchMatch {
+		diffs = append(diffs, ui.Badge("Branch", fmt.Sprintf("local(%s) ≠ remote(%s)", res.Git.Local.Branch, res.Git.Remote.Branch), "magenta"))
+	}
+
+	// 2. Git 提交差异
+	if res.Git != nil {
+		switch res.Git.CommitStatus {
+		case "ahead":
+			diffs = append(diffs, ui.Badge("Git", fmt.Sprintf("Local Ahead +%d", res.Git.AheadCount), "green"))
+		case "behind":
+			diffs = append(diffs, ui.Badge("Git", fmt.Sprintf("Local Behind -%d", res.Git.BehindCount), "yellow"))
+		case "diverged":
+			diffs = append(diffs, ui.Badge("Git", fmt.Sprintf("Diverged (+%d, -%d)", res.Git.AheadCount, res.Git.BehindCount), "red"))
+		}
+	}
+
+	// 3. 工作区未提交变动
+	if res.Git != nil {
+		if !res.Git.Local.IsClean && !res.Git.Remote.IsClean {
+			diffs = append(diffs, ui.Badge("Working Tree", fmt.Sprintf("Both Dirty (local %d, remote %d)", len(res.Git.Local.ModifiedFiles), len(res.Git.Remote.ModifiedFiles)), "yellow"))
+		} else if !res.Git.Local.IsClean {
+			diffs = append(diffs, ui.Badge("Working Tree", fmt.Sprintf("Local Dirty (%d uncommitted)", len(res.Git.Local.ModifiedFiles)), "yellow"))
+		} else if !res.Git.Remote.IsClean {
+			diffs = append(diffs, ui.Badge("Working Tree", fmt.Sprintf("Remote Dirty (%d uncommitted)", len(res.Git.Remote.ModifiedFiles)), "yellow"))
+		}
+	}
+
+	// 4. Untracked 文件差异
+	if res.Untracked != nil && (res.Untracked.LocalOnlyCount > 0 || res.Untracked.RemoteOnlyCount > 0 || res.Untracked.MismatchCount > 0) {
+		diffs = append(diffs, ui.Badge("Untracked", fmt.Sprintf("Diffs: local +%d, remote +%d, mismatch %d", res.Untracked.LocalOnlyCount, res.Untracked.RemoteOnlyCount, res.Untracked.MismatchCount), "yellow"))
+	}
+
+	// 5. 工作环境 / 操作系统差异
+	if res.RemoteOS != "" && !strings.EqualFold(res.RemoteOS, runtime.GOOS) {
+		diffs = append(diffs, ui.Badge("Environment", fmt.Sprintf("OS: local(%s) ⟷ remote(%s)", runtime.GOOS, res.RemoteOS), "cyan"))
+	}
+
+	return diffs
+}
+
 // PrintResults 格式化输出比对报告 (人类可读表格或纯 JSON)
 func PrintResults(results []*NodeCompareResult, jsonOutput bool) error {
 	if jsonOutput {
@@ -647,19 +704,29 @@ func PrintResults(results []*NodeCompareResult, jsonOutput bool) error {
 
 	for _, res := range results {
 		fmt.Println(strings.Repeat("=", 80))
-		fmt.Printf("🔍 Workspace Comparison: %s\n", res.Node)
+		fmt.Printf("🔍 Workspace Comparison: %s\n", ui.Bold(res.Node))
 		fmt.Println(strings.Repeat("=", 80))
-		fmt.Printf("  Target Node:     %s (%s)\n", res.Node, res.RemoteOS)
+
+		osDesc := res.RemoteOS
+		if res.RemoteOS != "" && !strings.EqualFold(res.RemoteOS, runtime.GOOS) {
+			osDesc = ui.Cyan(fmt.Sprintf("%s (different from local %s)", res.RemoteOS, runtime.GOOS))
+		}
+		fmt.Printf("  Target Node:     %s (%s)\n", res.Node, osDesc)
 		fmt.Printf("  Remote Path:     %s\n", res.RemotePath)
 
+		diffs := res.CollectDifferences()
+		if len(diffs) > 0 {
+			fmt.Printf("\n  ⚡ %s %s\n", ui.BoldYellow("Differences Detected:"), strings.Join(diffs, " "))
+		}
+
 		if !res.WorkspaceExists {
-			fmt.Printf("\n⚠️  Remote workspace not found: %s\n", res.ErrorMessage)
-			fmt.Printf("💡 Run 'am push %s' to initialize and synchronize this repository.\n\n", res.Node)
+			fmt.Printf("\n  📂 %s: %s\n", ui.BoldYellow("Remote workspace not found"), res.ErrorMessage)
+			fmt.Printf("  💡 Run 'am push %s' to initialize and synchronize this repository.\n\n", res.Node)
 			continue
 		}
 
 		if res.ErrorMessage != "" {
-			fmt.Printf("\n❌ Error inspecting remote node: %s\n\n", res.ErrorMessage)
+			fmt.Printf("\n  ❌ %s: %s\n\n", ui.BoldRed("Error inspecting remote node"), res.ErrorMessage)
 			continue
 		}
 
@@ -667,22 +734,28 @@ func PrintResults(results []*NodeCompareResult, jsonOutput bool) error {
 		fmt.Println("\n📊 [1/2] Git Status Comparison:")
 		fmt.Println(strings.Repeat("-", 80))
 
-		// Branch
-		branchIcon := "✅"
-		branchNote := "Match"
+		// Branch: 若一致则平静展示，若不同则醒目标记
 		if !res.Git.BranchMatch {
-			branchIcon = "⚠️ "
-			branchNote = "Branch Mismatch"
+			fmt.Printf("  Branch:        Local: %s | Remote: %s (%s)\n",
+				ui.Bold(res.Git.Local.Branch), ui.Bold(res.Git.Remote.Branch), ui.BoldMagenta("⚠️  Branch Mismatch"))
+		} else {
+			fmt.Printf("  Branch:        %s\n", res.Git.Local.Branch)
 		}
-		fmt.Printf("  Branch:        Local: %s | Remote: %s (%s %s)\n",
-			res.Git.Local.Branch, res.Git.Remote.Branch, branchIcon, branchNote)
 
 		// Commit
-		commitIcon := "✅"
-		if res.Git.CommitStatus != "in_sync" {
-			commitIcon = "⚠️ "
+		switch res.Git.CommitStatus {
+		case "ahead":
+			fmt.Printf("  Commit Status: %s %s\n", ui.BoldGreen("⬆️ "), ui.BoldGreen(res.Git.Summary))
+		case "behind":
+			fmt.Printf("  Commit Status: %s %s\n", ui.BoldYellow("⬇️ "), ui.BoldYellow(res.Git.Summary))
+		case "diverged":
+			fmt.Printf("  Commit Status: %s %s\n", ui.BoldRed("🔀"), ui.BoldRed(res.Git.Summary))
+		case "in_sync":
+			fmt.Printf("  Commit Status: In sync (HEAD: %s)\n", res.Git.Local.HeadCommitShort)
+		default:
+			fmt.Printf("  Commit Status: %s\n", res.Git.Summary)
 		}
-		fmt.Printf("  Commit Status: %s %s\n", commitIcon, res.Git.Summary)
+
 		if res.Git.NewerSide != "" && res.Git.NewerSide != "same" && res.Git.NewerSide != "unknown" {
 			if res.Git.NewerSide == "local" {
 				fmt.Printf("                 🕒 Timestamp: Local is newer (%s vs Remote %s)\n", res.Git.Local.HeadCommitDate, res.Git.Remote.HeadCommitDate)
@@ -690,35 +763,41 @@ func PrintResults(results []*NodeCompareResult, jsonOutput bool) error {
 				fmt.Printf("                 🕒 Timestamp: Remote is newer (%s vs Local %s)\n", res.Git.Remote.HeadCommitDate, res.Git.Local.HeadCommitDate)
 			}
 		}
-		if res.Git.Local.HeadCommitShort != "" {
-			fmt.Printf("                 - Local:  %s %q\n", res.Git.Local.HeadCommitShort, res.Git.Local.HeadCommitMsg)
-		}
-		if res.Git.Remote.HeadCommitShort != "" {
-			fmt.Printf("                 - Remote: %s %q\n", res.Git.Remote.HeadCommitShort, res.Git.Remote.HeadCommitMsg)
+		if res.Git.CommitStatus != "in_sync" {
+			if res.Git.Local.HeadCommitShort != "" {
+				fmt.Printf("                 - Local:  %s %q\n", res.Git.Local.HeadCommitShort, res.Git.Local.HeadCommitMsg)
+			}
+			if res.Git.Remote.HeadCommitShort != "" {
+				fmt.Printf("                 - Remote: %s %q\n", res.Git.Remote.HeadCommitShort, res.Git.Remote.HeadCommitMsg)
+			}
 		}
 
 		// Working Tree
-		localCleanText := "Clean (0 uncommitted changes)"
-		if !res.Git.Local.IsClean {
-			localCleanText = fmt.Sprintf("⚠️  Dirty (%d uncommitted file(s))", len(res.Git.Local.ModifiedFiles))
-		}
-		remoteCleanText := "Clean (0 uncommitted changes)"
-		if !res.Git.Remote.IsClean {
-			remoteCleanText = fmt.Sprintf("⚠️  Dirty (%d uncommitted file(s))", len(res.Git.Remote.ModifiedFiles))
-		}
-		fmt.Printf("  Working Tree:  Local:  %s\n", localCleanText)
-		fmt.Printf("                 Remote: %s\n", remoteCleanText)
-
-		if len(res.Git.Local.ModifiedFiles) > 0 {
-			fmt.Println("                 Local modified:")
-			for _, f := range res.Git.Local.ModifiedFiles {
-				fmt.Printf("                   %s\n", f)
+		if res.Git.Local.IsClean && res.Git.Remote.IsClean {
+			fmt.Printf("  Working Tree:  Clean (0 uncommitted changes)\n")
+		} else {
+			localCleanText := "Clean (0 uncommitted changes)"
+			if !res.Git.Local.IsClean {
+				localCleanText = ui.BoldYellow(fmt.Sprintf("⚠️  Dirty (%d uncommitted file(s))", len(res.Git.Local.ModifiedFiles)))
 			}
-		}
-		if len(res.Git.Remote.ModifiedFiles) > 0 {
-			fmt.Println("                 Remote modified:")
-			for _, f := range res.Git.Remote.ModifiedFiles {
-				fmt.Printf("                   %s\n", f)
+			remoteCleanText := "Clean (0 uncommitted changes)"
+			if !res.Git.Remote.IsClean {
+				remoteCleanText = ui.BoldYellow(fmt.Sprintf("⚠️  Dirty (%d uncommitted file(s))", len(res.Git.Remote.ModifiedFiles)))
+			}
+			fmt.Printf("  Working Tree:  Local:  %s\n", localCleanText)
+			fmt.Printf("                 Remote: %s\n", remoteCleanText)
+
+			if len(res.Git.Local.ModifiedFiles) > 0 {
+				fmt.Println("                 Local modified:")
+				for _, f := range res.Git.Local.ModifiedFiles {
+					fmt.Printf("                   %s\n", f)
+				}
+			}
+			if len(res.Git.Remote.ModifiedFiles) > 0 {
+				fmt.Println("                 Remote modified:")
+				for _, f := range res.Git.Remote.ModifiedFiles {
+					fmt.Printf("                   %s\n", f)
+				}
 			}
 		}
 
@@ -729,13 +808,14 @@ func PrintResults(results []*NodeCompareResult, jsonOutput bool) error {
 		u := res.Untracked
 		if u.LocalOnlyCount == 0 && u.RemoteOnlyCount == 0 && u.MismatchCount == 0 {
 			if u.BothCount > 0 {
-				fmt.Printf("  ✅ All untracked files are synchronized (%d identical file(s))\n", u.BothCount)
+				fmt.Printf("  Untracked:     All untracked files are synchronized (%d identical file(s))\n", u.BothCount)
 			} else {
-				fmt.Println("  ✅ No untracked files on either local or remote workspace.")
+				fmt.Println("  Untracked:     Clean (no untracked files on either workspace)")
 			}
 		} else {
-			fmt.Printf("  Summary: %d local only, %d remote only, %d in both (%d size mismatch)\n\n",
-				u.LocalOnlyCount, u.RemoteOnlyCount, u.BothCount, u.MismatchCount)
+			fmt.Printf("  Summary: %s\n\n",
+				ui.Yellow(fmt.Sprintf("%d local only, %d remote only, %d in both (%d size mismatch)",
+					u.LocalOnlyCount, u.RemoteOnlyCount, u.BothCount, u.MismatchCount)))
 
 			// 分组展示
 			var localOnly, remoteOnly, sizeMismatch []UntrackedFileDiff
@@ -751,7 +831,7 @@ func PrintResults(results []*NodeCompareResult, jsonOutput bool) error {
 			}
 
 			if len(localOnly) > 0 {
-				fmt.Printf("  + Local only (can push via 'am untracked push %s'):\n", res.Node)
+				fmt.Printf("  + %s:\n", ui.BoldCyan(fmt.Sprintf("Local only (can push via 'am untracked push %s')", res.Node)))
 				for _, f := range localOnly {
 					fmt.Printf("    - %-40s (%s)\n", f.RelPath, untracked.FormatBytes(f.LocalSize))
 				}
@@ -759,7 +839,7 @@ func PrintResults(results []*NodeCompareResult, jsonOutput bool) error {
 			}
 
 			if len(remoteOnly) > 0 {
-				fmt.Printf("  - Remote only (can pull via 'am untracked pull %s'):\n", res.Node)
+				fmt.Printf("  - %s:\n", ui.BoldCyan(fmt.Sprintf("Remote only (can pull via 'am untracked pull %s')", res.Node)))
 				for _, f := range remoteOnly {
 					fmt.Printf("    - %-40s (%s)\n", f.RelPath, untracked.FormatBytes(f.RemoteSize))
 				}
@@ -767,7 +847,7 @@ func PrintResults(results []*NodeCompareResult, jsonOutput bool) error {
 			}
 
 			if len(sizeMismatch) > 0 {
-				fmt.Printf("  ⚠️  Size mismatch in both sides:\n")
+				fmt.Printf("  %s:\n", ui.BoldYellow("⚠️  Size mismatch in both sides"))
 				for _, f := range sizeMismatch {
 					fmt.Printf("    - %-40s Local: %s, Remote: %s\n",
 						f.RelPath, untracked.FormatBytes(f.LocalSize), untracked.FormatBytes(f.RemoteSize))
@@ -780,10 +860,10 @@ func PrintResults(results []*NodeCompareResult, jsonOutput bool) error {
 		fmt.Println("\n💡 Next Steps & Suggestions:")
 		hasSuggestion := false
 		if res.Git.CommitStatus == "ahead" {
-			fmt.Printf("  👉 Run 'am push %s' to push %d committed revision(s) to remote.\n", res.Node, res.Git.AheadCount)
+			fmt.Printf("  👉 %s\n", ui.BoldWhite(fmt.Sprintf("Run 'am push %s' to push %d committed revision(s) to remote.", res.Node, res.Git.AheadCount)))
 			hasSuggestion = true
 		} else if res.Git.CommitStatus == "behind" {
-			fmt.Printf("  👉 Run 'am pull %s' to pull %d remote revision(s) into local repository.\n", res.Node, res.Git.BehindCount)
+			fmt.Printf("  👉 %s\n", ui.BoldWhite(fmt.Sprintf("Run 'am pull %s' to pull %d remote revision(s) into local repository.", res.Node, res.Git.BehindCount)))
 			hasSuggestion = true
 		}
 
@@ -797,7 +877,7 @@ func PrintResults(results []*NodeCompareResult, jsonOutput bool) error {
 		}
 
 		if !hasSuggestion && res.Git.Local.IsClean && res.Git.Remote.IsClean {
-			fmt.Println("  🎉 Workspaces are completely in sync! No action required.")
+			fmt.Println("  Workspaces are completely in sync! No action required.")
 		}
 		fmt.Println()
 	}

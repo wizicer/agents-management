@@ -3,11 +3,13 @@ package status
 import (
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"strings"
 
 	"agents_management/internal/compare"
 	"agents_management/internal/config"
 	"agents_management/internal/runner"
+	"agents_management/internal/ui"
 	"agents_management/internal/workspace"
 )
 
@@ -205,89 +207,167 @@ func (m *StatusManager) inspectSingleNode(node string, isDefault bool, comp *com
 	return report
 }
 
+// CollectDifferences 聚合提炼当前节点与本地工作区的所有差异维度 (若完全一致则返回空切片)
+func (r *NodeStatusReport) CollectDifferences() []string {
+	var diffs []string
+
+	// 1. 离线或连通性异常
+	if !r.Online {
+		diffs = append(diffs, ui.Badge("Host", "Offline / Unreachable", "red"))
+		return diffs
+	}
+
+	// 2. 远端工作区未初始化
+	if !r.WorkspaceExists {
+		diffs = append(diffs, ui.Badge("Workspace", "Remote Not Initialized", "yellow"))
+		return diffs
+	}
+
+	// 3. 分支不一致 (如本地与远端分支不同)
+	if r.RemoteBranch != "" && r.LocalBranch != "" && r.LocalBranch != r.RemoteBranch {
+		diffs = append(diffs, ui.Badge("Branch", fmt.Sprintf("local(%s) ≠ remote(%s)", r.LocalBranch, r.RemoteBranch), "magenta"))
+	}
+
+	// 4. Git 提交/上下游差异
+	switch r.UpstreamState {
+	case "ahead":
+		diffs = append(diffs, ui.Badge("Git", fmt.Sprintf("Local Ahead +%d", r.AheadCount), "green"))
+	case "behind":
+		diffs = append(diffs, ui.Badge("Git", fmt.Sprintf("Local Behind -%d", r.BehindCount), "yellow"))
+	case "diverged":
+		diffs = append(diffs, ui.Badge("Git", fmt.Sprintf("Diverged (+%d, -%d)", r.AheadCount, r.BehindCount), "red"))
+	}
+
+	// 5. 工作区未提交变动 (工作环境 / Working Tree Dirty)
+	if r.LocalDirty && r.RemoteDirty {
+		diffs = append(diffs, ui.Badge("Working Tree", "Both Local & Remote Dirty", "yellow"))
+	} else if r.LocalDirty {
+		diffs = append(diffs, ui.Badge("Working Tree", "Local Dirty", "yellow"))
+	} else if r.RemoteDirty {
+		diffs = append(diffs, ui.Badge("Working Tree", "Remote Dirty", "yellow"))
+	}
+
+	// 6. 未追踪文件差异
+	if r.LocalUntracked > 0 && r.RemoteUntracked > 0 {
+		diffs = append(diffs, ui.Badge("Untracked", fmt.Sprintf("Local +%d, Remote +%d", r.LocalUntracked, r.RemoteUntracked), "yellow"))
+	} else if r.LocalUntracked > 0 {
+		diffs = append(diffs, ui.Badge("Untracked", fmt.Sprintf("Local +%d", r.LocalUntracked), "yellow"))
+	} else if r.RemoteUntracked > 0 {
+		diffs = append(diffs, ui.Badge("Untracked", fmt.Sprintf("Remote +%d", r.RemoteUntracked), "yellow"))
+	}
+
+	// 7. 操作系统与工作环境差异 (如 Darwin vs Windows)
+	if r.RemoteOS != "" && !strings.EqualFold(r.RemoteOS, runtime.GOOS) {
+		diffs = append(diffs, ui.Badge("Environment", fmt.Sprintf("OS: local(%s) ⟷ remote(%s)", runtime.GOOS, r.RemoteOS), "cyan"))
+	}
+
+	return diffs
+}
+
 func (m *StatusManager) printDashboard(reports []*NodeStatusReport, defaultNode string) {
 	fmt.Println(strings.Repeat("=", 80))
 	fmt.Println("📊 Agents Management Status Dashboard")
 	fmt.Println(strings.Repeat("=", 80))
 	fmt.Printf("📁 Local Workspace:  %s\n", m.WS.RepoRoot)
-	fmt.Printf("🌿 Local Git Branch:  %s\n", m.WS.Branch)
+	fmt.Printf("🌿 Local Git Branch:  %s\n", ui.Bold(m.WS.Branch))
 	if defaultNode != "" {
-		fmt.Printf("🎯 Default Node:     %s (configured via 'am config node')\n", defaultNode)
+		fmt.Printf("🎯 Default Node:     %s (configured via 'am config node')\n", ui.Cyan(defaultNode))
 	} else {
 		fmt.Printf("🎯 Default Node:     (not set, configure with 'am config node <name>')\n")
 	}
 	fmt.Println()
 
 	for idx, r := range reports {
-		nodeLabel := r.Node
+		nodeLabel := ui.Bold(r.Node)
 		if r.IsDefaultNode {
-			nodeLabel += " [Default Counterpart]"
+			nodeLabel += " " + ui.Cyan("[Default Counterpart]")
 		}
 
 		fmt.Printf("--------------------------------------------------------------------------------\n")
 		fmt.Printf("🖥️  Remote Target: %s\n", nodeLabel)
 		fmt.Printf("--------------------------------------------------------------------------------\n")
 
+		diffs := r.CollectDifferences()
+		if len(diffs) > 0 {
+			fmt.Printf("   ⚡ %s %s\n\n", ui.BoldYellow("Differences Detected:"), strings.Join(diffs, " "))
+		}
+
 		if !r.Online {
-			fmt.Printf("   📶 Connection:    ❌ OFFLINE / UNREACHABLE\n")
+			fmt.Printf("   📶 Connection:    %s\n", ui.BoldRed("❌ OFFLINE / UNREACHABLE"))
 			fmt.Printf("   ⚠️  Error:         %s\n", r.ErrorMessage)
 			fmt.Printf("   💡 Suggestion:    %s\n\n", r.Suggestion)
 			continue
 		}
 
-		fmt.Printf("   📶 Connection:    ✅ Online (%s)\n", r.RemoteOS)
+		connDesc := r.RemoteOS
+		if r.RemoteOS != "" && !strings.EqualFold(r.RemoteOS, runtime.GOOS) {
+			connDesc = ui.Cyan(fmt.Sprintf("%s (different from local %s)", r.RemoteOS, runtime.GOOS))
+		}
+		fmt.Printf("   📶 Connection:    Online (%s)\n", connDesc)
 		fmt.Printf("   🌐 Remote Path:   %s\n", r.RemotePath)
 
 		if !r.WorkspaceExists {
-			fmt.Printf("   📂 Workspace:     ⚠️  Not Created Yet\n")
+			fmt.Printf("   📂 Workspace:     %s\n", ui.BoldYellow("⚠️  Not Created Yet"))
 			fmt.Printf("   💡 Suggestion:    %s\n\n", r.Suggestion)
 			continue
 		}
 
-		// Git 上下游状态
-		stateIcon := "✅"
-		stateText := "In Sync"
-		switch r.UpstreamState {
-		case "ahead":
-			stateIcon = "⬆️ "
-			stateText = fmt.Sprintf("Local Ahead (+%d commits)", r.AheadCount)
-		case "behind":
-			stateIcon = "⬇️ "
-			stateText = fmt.Sprintf("Local Behind (-%d commits)", r.BehindCount)
-		case "diverged":
-			stateIcon = "🔀"
-			stateText = "Diverged (Both sides have new commits)"
-		case "in_sync":
-			stateIcon = "✅"
-			stateText = "In Sync"
+		// 分支对比: 若不同则在明显位置醒目标记
+		if r.RemoteBranch != "" {
+			if r.LocalBranch != r.RemoteBranch {
+				fmt.Printf("   🌿 Branch:        Local: %s | Remote: %s (%s)\n",
+					ui.Bold(r.LocalBranch), ui.Bold(r.RemoteBranch), ui.BoldMagenta("⚠️  Branch Mismatch"))
+			} else {
+				fmt.Printf("   🌿 Branch:        %s\n", r.LocalBranch)
+			}
 		}
 
-		fmt.Printf("   🌿 Upstream Git:  %s %s\n", stateIcon, stateText)
-		if r.RemoteHead != "" {
+		// Git 上下游状态
+		switch r.UpstreamState {
+		case "ahead":
+			fmt.Printf("   🚀 Git Commits:   %s %s\n", ui.BoldGreen("⬆️ "), ui.BoldGreen(fmt.Sprintf("Local Ahead (+%d commits)", r.AheadCount)))
+		case "behind":
+			fmt.Printf("   📥 Git Commits:   %s %s\n", ui.BoldYellow("⬇️ "), ui.BoldYellow(fmt.Sprintf("Local Behind (-%d commits)", r.BehindCount)))
+		case "diverged":
+			fmt.Printf("   🔀 Git Commits:   %s %s\n", ui.BoldRed("🔀"), ui.BoldRed(fmt.Sprintf("Diverged (Local +%d, Remote +%d)", r.AheadCount, r.BehindCount)))
+		case "in_sync":
+			fmt.Printf("   🌿 Git Commits:   In Sync\n")
+		}
+		if r.RemoteHead != "" && r.UpstreamState != "in_sync" {
 			fmt.Printf("      - Local HEAD:  %s\n", r.LocalHead)
-			fmt.Printf("      - Remote HEAD: %s (branch: %s)\n", r.RemoteHead, r.RemoteBranch)
+			fmt.Printf("      - Remote HEAD: %s\n", r.RemoteHead)
 		}
 
 		// 工作区变动
-		localStatus := "Clean"
-		if r.LocalDirty {
-			localStatus = "⚠️  Has uncommitted changes"
-		}
-		remoteStatus := "Clean"
-		if r.RemoteDirty {
-			remoteStatus = "⚠️  Has uncommitted changes"
+		if !r.LocalDirty && !r.RemoteDirty {
+			fmt.Printf("   📝 Working Tree:  Clean\n")
+		} else {
+			localStatus := "Clean"
+			if r.LocalDirty {
+				localStatus = ui.BoldYellow("⚠️  Has uncommitted changes")
+			}
+			remoteStatus := "Clean"
+			if r.RemoteDirty {
+				remoteStatus = ui.BoldYellow("⚠️  Has uncommitted changes")
+			}
+			fmt.Printf("   📝 Working Tree:  Local: %s | Remote: %s\n", localStatus, remoteStatus)
 		}
 
-		fmt.Printf("   📝 Working Tree:  Local: %s | Remote: %s\n", localStatus, remoteStatus)
 		if r.LocalUntracked > 0 || r.RemoteUntracked > 0 {
-			fmt.Printf("   📦 Untracked:     Local: %d file(s) | Remote: %d file(s)\n", r.LocalUntracked, r.RemoteUntracked)
+			fmt.Printf("   📦 Untracked:     Local: %s | Remote: %s\n",
+				ui.Yellow(fmt.Sprintf("%d file(s)", r.LocalUntracked)),
+				ui.Yellow(fmt.Sprintf("%d file(s)", r.RemoteUntracked)))
 		}
 
 		// 信任账本
 		fmt.Printf("   🔑 Trust Ledger:  %s\n", r.AuthTrust)
 
 		// 智能建议
-		fmt.Printf("   💡 Action:        %s\n", r.Suggestion)
+		if len(diffs) > 0 {
+			fmt.Printf("   💡 Action:        %s\n", ui.BoldWhite(r.Suggestion))
+		} else {
+			fmt.Printf("   💡 Action:        %s\n", r.Suggestion)
+		}
 		if idx < len(reports)-1 {
 			fmt.Println()
 		}

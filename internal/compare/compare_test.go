@@ -202,7 +202,7 @@ func TestCompareGitDiverged(t *testing.T) {
 func TestJSONOutputSerialization(t *testing.T) {
 	results := []*NodeCompareResult{
 		{
-			Node:            "18835",
+			Node:            "node-a",
 			RemotePath:      "~/Works/repo",
 			RemoteOS:        "linux",
 			WorkspaceExists: true,
@@ -228,7 +228,7 @@ func TestJSONOutputSerialization(t *testing.T) {
 		t.Fatalf("failed to marshal JSON: %v", err)
 	}
 
-	if !strings.Contains(string(data), `"18835"`) || !strings.Contains(string(data), `"in_sync"`) {
+	if !strings.Contains(string(data), `"node-a"`) || !strings.Contains(string(data), `"in_sync"`) {
 		t.Errorf("JSON output missing expected content: %s", string(data))
 	}
 }

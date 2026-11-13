@@ -61,9 +61,9 @@ Options:
   -h, --help         Show this help message
 
 Examples:
-  am compare 18835                       # Compare current repository with node 18835
+  am compare node-a                      # Compare current repository with node-a
   am compare                             # Compare with all registered nodes in managed inventory
-  am compare 18835 --json                # Output comparison in machine-readable JSON format`
+  am compare node-a --json               # Output comparison in machine-readable JSON format`
 
 const sessionHelp = `Usage: am session[s] [list] [directory] [options]
 
@@ -100,7 +100,7 @@ Subcommands:
   list             List all registered nodes currently managed by am
 
 Examples:
-  am node add 18835                      # Register node 18835
+  am node add node-a                     # Register node-a
   am node rm old-server                  # Unregister node old-server
   am node list                           # Display all managed nodes
 
@@ -134,7 +134,7 @@ Options:
   -h, --help     Show this help message
 
 Examples:
-  am node add 18835                      # Register node 18835 into managed pool`
+  am node add node-a                     # Register node-a into managed pool`
 
 const nodeRmHelp = `Usage: am node rm <node> [options]
 
@@ -152,7 +152,7 @@ Aliases:
   rm, del, remove
 
 Examples:
-  am node rm 18835                       # Remove node 18835 from managed pool`
+  am node rm node-a                      # Remove node-a from managed pool`
 
 const grantHelp = `Usage: am grant <from-node> <to-node> [options]
 
@@ -172,7 +172,7 @@ Options:
   -h, --help     Show this help message
 
 Examples:
-  am grant 18835 linux-worker-01          # Authorize Windows 18835 to access Linux
+  am grant node-a node-b                 # Authorize node-a to access node-b
   am grant gpu-01 storage-srv --no-verify # Authorize without running probe`
 
 const revokeHelp = `Usage: am revoke <from-node> <to-node> [options]
@@ -190,7 +190,7 @@ Options:
   -h, --help     Show this help message
 
 Examples:
-  am revoke 18835 linux-worker-01        # Revoke 18835's access to linux-worker-01`
+  am revoke node-a node-b                # Revoke node-a's access to node-b`
 
 const listauthHelp = `Usage: am listauth [node] [options]
 
@@ -211,7 +211,7 @@ Options:
 Examples:
   am listauth                            # Fast view from local authority ledger (0.01s)
   am listauth --check                    # Concurrently probe remote nodes and show drift table
-  am listauth 18835                      # Directly inspect node 18835's actual authorized_keys`
+  am listauth node-a                     # Directly inspect node-a's actual authorized_keys`
 
 const pushHelp = `Usage: am push <node> [options]
 
@@ -231,8 +231,8 @@ Options:
   -h, --help             Show this help message
 
 Examples:
-  am push 18835                            # Push current repo to 18835
-  am push gpu-01 -b dev                    # Push 'dev' branch to gpu-01`
+  am push node-a                         # Push current repo to node-a
+  am push gpu-01 -b dev                  # Push 'dev' branch to gpu-01`
 
 const pullHelp = `Usage: am pull <node> [options]
 
@@ -247,7 +247,7 @@ Options:
   -h, --help             Show this help message
 
 Examples:
-  am pull 18835                            # Pull current project from 18835`
+  am pull node-a                         # Pull current project from node-a`
 
 const untrackedHelp = `Usage: am untracked <direction> <node> [options]
 
@@ -267,9 +267,9 @@ Options:
   -h, --help             Show this help message
 
 Examples:
-  am untracked push 18835                 # Push untracked files via rsync
-  am untracked push 18835 --proto tar     # Push untracked files via tar stream pipe
-  am untracked pull 18835 --dry-run       # Preview untracked files from remote
+  am untracked push node-a                # Push untracked files via rsync
+  am untracked push node-a --proto tar    # Push untracked files via tar stream pipe
+  am untracked pull node-a --dry-run      # Preview untracked files from remote
 
 Use 'am untracked <direction> --help' for details on a specific direction.`
 
@@ -290,9 +290,9 @@ Options:
   -h, --help             Show this help message
 
 Examples:
-  am untracked push 18835                 # Push untracked files via rsync
-  am untracked push 18835 --proto tar     # Push untracked files via tar stream pipe
-  am untracked push 18835 --dry-run       # Preview untracked candidate files without transferring`
+  am untracked push node-a                # Push untracked files via rsync
+  am untracked push node-a --proto tar    # Push untracked files via tar stream pipe
+  am untracked push node-a --dry-run      # Preview untracked candidate files without transferring`
 
 const untrackedPullHelp = `Usage: am untracked pull <node> [options]
 
@@ -311,8 +311,8 @@ Options:
   -h, --help             Show this help message
 
 Examples:
-  am untracked pull 18835                 # Pull untracked files from remote
-  am untracked pull 18835 --dry-run       # Preview remote untracked files without transferring`
+  am untracked pull node-a                # Pull untracked files from remote
+  am untracked pull node-a --dry-run      # Preview remote untracked files without transferring`
 
 const fileHelp = `Usage: am file <direction> <node> <path...> [options]
 
@@ -333,12 +333,12 @@ Options:
   -h, --help             Show this help message
 
 Examples:
-  am file push 18835 target               # Push 'target' folder to node 18835
-  am file push 18835 dist/ build/app.bin  # Push multiple directories and files
-  am file push 18835 target --proto tar   # Push via tar pipe stream
-  am file push 18835 target --max-size 100M # Allow larger files up to 100MB
-  am file pull 18835 target               # Pull remote 'target' folder to local workspace
-  am file pull 18835 target --dry-run     # Preview remote files before pulling
+  am file push node-a target              # Push 'target' folder to node-a
+  am file push node-a dist/ build/app.bin # Push multiple directories and files
+  am file push node-a target --proto tar  # Push via tar pipe stream
+  am file push node-a target --max-size 100M # Allow larger files up to 100MB
+  am file pull node-a target              # Pull remote 'target' folder to local workspace
+  am file pull node-a target --dry-run    # Preview remote files before pulling
 
 Use 'am file <direction> --help' for details on a specific direction.`
 
@@ -359,9 +359,9 @@ Options:
   -h, --help             Show this help message
 
 Examples:
-  am file push 18835 target               # Push 'target' directory to node 18835
-  am file push 18835 dist/ build/app.bin  # Push multiple directories and files
-  am file push 18835 target --dry-run     # Preview candidate files without transferring`
+  am file push node-a target              # Push 'target' directory to node-a
+  am file push node-a dist/ build/app.bin # Push multiple directories and files
+  am file push node-a target --dry-run    # Preview candidate files without transferring`
 
 const filePullHelp = `Usage: am file pull <node> <path...> [options]
 
@@ -380,8 +380,8 @@ Options:
   -h, --help             Show this help message
 
 Examples:
-  am file pull 18835 target               # Pull 'target' directory from node 18835
-  am file pull 18835 target --dry-run     # Preview remote files without transferring`
+  am file pull node-a target              # Pull 'target' directory from node-a
+  am file pull node-a target --dry-run    # Preview remote files without transferring`
 
 // printHelp 根据提供的完整参数链路由打印最具体的帮助文档
 func printHelp(args []string) {

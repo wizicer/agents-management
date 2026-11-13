@@ -26,10 +26,10 @@ func TestParseKeyMeta(t *testing.T) {
 }
 
 func TestExtractTagParam(t *testing.T) {
-	tag := "# am-managed: from=18835 granted_at=2026-11-09T23:05:00Z by=control"
+	tag := "# am-managed: from=node-a granted_at=2026-11-09T23:05:00Z by=control"
 	from := extractTagParam(tag, "from")
-	if from != "18835" {
-		t.Errorf("expected '18835', got %q", from)
+	if from != "node-a" {
+		t.Errorf("expected 'node-a', got %q", from)
 	}
 
 	date := extractTagParam(tag, "granted_at")
@@ -113,14 +113,14 @@ func TestParseManagedAuthorizedKeys(t *testing.T) {
 # An unmanaged existing public key
 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExistingAdminKey111111111111111111111 admin@master
 
-# am-managed: from=18835 granted_at=2026-11-09T23:00:00Z
+# am-managed: from=node-a granted_at=2026-11-09T23:00:00Z
 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINdamAGCsQq31Uv+08lkBzoO4XLz2qYjJa8CGmj3B1Ea test@node-a
 
 # am-managed: from=node-b granted_at=2026-11-09T23:10:00Z
 ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABB... bot@worker
 
 # Duplicate entry (e.g. from user auth and admin auth files)
-# am-managed: from=18835 granted_at=2026-11-09T23:00:00Z
+# am-managed: from=node-a granted_at=2026-11-09T23:00:00Z
 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINdamAGCsQq31Uv+08lkBzoO4XLz2qYjJa8CGmj3B1Ea test@node-a
 `
 	entries := parseManagedAuthorizedKeys(raw)
@@ -128,7 +128,7 @@ ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINdamAGCsQq31Uv+08lkBzoO4XLz2qYjJa8CGmj3B1Ea
 		t.Fatalf("expected exactly 2 managed entries (with duplicates removed and unmanaged key ignored), got %d", len(entries))
 	}
 
-	if entries[0].FromNode != "18835" || entries[0].KeyType != "ssh-ed25519" {
+	if entries[0].FromNode != "node-a" || entries[0].KeyType != "ssh-ed25519" {
 		t.Errorf("unexpected entry 0: %+v", entries[0])
 	}
 	if entries[1].FromNode != "node-b" || entries[1].KeyType != "ecdsa-sha2-nistp256" {
@@ -343,8 +343,8 @@ in_target {
 func TestListAuthJSONSerialization(t *testing.T) {
 	diffs := []DiffResult{
 		{
-			Node:        "node-lab",
-			FromNode:    "18835",
+			Node:        "node-b",
+			FromNode:    "node-a",
 			Status:      "in_sync",
 			Detail:      "Matched tag and key fingerprint",
 			Fingerprint: "SHA256:abc123",

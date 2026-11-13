@@ -12,6 +12,7 @@ import (
 	"agents_management/internal/file"
 	"agents_management/internal/runner"
 	"agents_management/internal/session"
+	"agents_management/internal/status"
 	"agents_management/internal/syncer"
 	"agents_management/internal/untracked"
 	"agents_management/internal/workspace"
@@ -23,18 +24,22 @@ const rootHelp = `Usage: am <command> [arguments] [options]
 
 Agents Management (am) - Distributed workspace synchronization & trust management tool.
 
-File & Workspace Commands:
-  push         Push current Git repository committed history to remote node
-  pull         Pull committed Git history from remote node into current repository
+Status & Synchronization Commands:
+  status       Display relationship, upstream/downstream commits, and sync status with remote node
+  push         Push Git commits to remote node (node optional if default node is configured)
+  pull         Pull Git commits from remote node (node optional if default node is configured)
   compare      Compare Git status and untracked files between current workspace and remote
   untracked    Synchronize uncommitted & non-ignored files with large-file gatekeeper
   file         Transfer arbitrary files or directories (ignoring .gitignore) with large-file gatekeeper
 
 Agent Session Commands:
-  session      Inspect which local Agent sessions (Antigravity, Codex, Devin) operated on current project (aliases: sessions, session list)
+  session      Inspect which local Agent sessions (Antigravity, Codex, Devin) operated on current project
+
+Configuration & Preferences Commands:
+  config       Manage global preferences such as default counterpart node (~/.config/agents-management)
 
 Access & Node Management Commands:
-  node         Manage registered target nodes (~/.config/agents-management)
+  node         Manage registered target nodes (~/.config/agents-management/nodes.json)
   grant        Grant node A permission to access node B via SSH key exchange
   revoke       Revoke node A's permission to access node B
   listauth     List active inter-node authorization relationships in managed pool
@@ -47,22 +52,77 @@ Global Options:
 
 Use 'am <command> --help' for detailed information about a specific command.`
 
+const statusHelp = `Usage: am status [node] [options]
+
+Display comprehensive relationship, upstream/downstream state, and sync status with remote node.
+If [node] is omitted, am inspects against the default counterpart node configured via 'am config node'.
+
+Arguments:
+  [node]                 Remote node name configured in ~/.ssh/config (optional if default node is set)
+
+Options:
+  --all                  Check status across all managed nodes in inventory
+  --json                 Output status in machine-readable JSON format
+  -h, --help             Show this help message
+
+Examples:
+  am status                              # Show upstream & sync status with default counterpart node
+  am status node-a                       # Show status specifically for node-a
+  am status --all                        # Show status overview across all registered nodes
+  am status --json                       # Output status in JSON format`
+
+const configHelp = `Usage: am config <subcommand> [arguments] [options]
+
+Inspect and manage am global configuration preferences (~/.config/agents-management/settings.json).
+
+Subcommands:
+  node [name]        Get or set default counterpart node (use '--unset' or 'clear' to clear)
+  list               Display all active configuration preferences
+
+Examples:
+  am config node node-a                  # Set default counterpart node to node-a
+  am config node                         # View current default counterpart node
+  am config node --unset                 # Clear default counterpart node
+  am config list                         # View all settings
+
+Use 'am config <subcommand> --help' for details on a specific subcommand.`
+
+const configNodeHelp = `Usage: am config node [name] [options]
+
+Get or set the default counterpart node for workspace operations.
+When set, commands like 'am push', 'am pull', 'am untracked', 'am file', and 'am status'
+can omit the target node argument and automatically interact with this counterpart node.
+
+Arguments:
+  [name]             Remote node name configured in ~/.ssh/config (omit to view current setting)
+
+Options:
+  --unset, clear     Clear the configured default counterpart node
+  -h, --help         Show this help message
+
+Examples:
+  am config node node-a                  # Set default counterpart node to node-a
+  am config node                         # View currently configured default counterpart node
+  am config node --unset                 # Clear default counterpart node`
+
 const compareHelp = `Usage: am compare [target] [options]
 
 Compare Git status and untracked files between current workspace and remote node.
 
 Arguments:
   [target]           Remote node name configured in ~/.ssh/config (or node:path)
-                     If omitted, compares against all managed nodes in ~/.config/agents-management/nodes.json.
+                     If omitted, defaults to default counterpart node (or all managed nodes)
 
 Options:
+  --all              Compare with all registered nodes in managed inventory
   --json             Output comparison results in JSON format
   --timeout <sec>    SSH connection timeout in seconds [default: 5]
   -h, --help         Show this help message
 
 Examples:
+  am compare                             # Compare with default node (or all managed nodes)
   am compare node-a                      # Compare current repository with node-a
-  am compare                             # Compare with all registered nodes in managed inventory
+  am compare --all                       # Compare with all registered nodes in managed inventory
   am compare node-a --json               # Output comparison in machine-readable JSON format`
 
 const sessionHelp = `Usage: am session[s] [list] [directory] [options]
@@ -213,7 +273,7 @@ Examples:
   am listauth --check                    # Concurrently probe remote nodes and show drift table
   am listauth node-a                     # Directly inspect node-a's actual authorized_keys`
 
-const pushHelp = `Usage: am push <node> [options]
+const pushHelp = `Usage: am push [node] [options]
 
 Push committed Git history of the current repository to a remote node.
 
@@ -222,7 +282,7 @@ On successful push, am commands the remote host via SSH to fast-forward its work
 If the repository does not exist on the remote host, am automatically initializes it.
 
 Arguments:
-  <node>                 Remote node name configured in ~/.ssh/config
+  [node]                 Remote node name (optional if default node configured via 'am config node')
 
 Options:
   -b, --branch <name>    Branch to push (defaults to current branch: HEAD)
@@ -231,15 +291,16 @@ Options:
   -h, --help             Show this help message
 
 Examples:
+  am push                                # Push current repo to default counterpart node
   am push node-a                         # Push current repo to node-a
   am push gpu-01 -b dev                  # Push 'dev' branch to gpu-01`
 
-const pullHelp = `Usage: am pull <node> [options]
+const pullHelp = `Usage: am pull [node] [options]
 
 Pull committed Git history of the current repository from a remote node.
 
 Arguments:
-  <node>                 Remote node name configured in ~/.ssh/config
+  [node]                 Remote node name (optional if default node configured via 'am config node')
 
 Options:
   -b, --branch <name>    Branch to pull (defaults to current branch: HEAD)
@@ -247,9 +308,10 @@ Options:
   -h, --help             Show this help message
 
 Examples:
+  am pull                                # Pull current project from default counterpart node
   am pull node-a                         # Pull current project from node-a`
 
-const untrackedHelp = `Usage: am untracked <direction> <node> [options]
+const untrackedHelp = `Usage: am untracked <direction> [node] [options]
 
 Synchronize uncommitted and non-ignored files of the current repository.
 
@@ -258,7 +320,7 @@ All candidate files must pass the large-file pre-flight gate before transfer.
 
 Arguments:
   <direction>            Transfer direction: 'push' (local -> remote) or 'pull' (remote -> local)
-  <node>                 Remote node name configured in ~/.ssh/config
+  [node]                 Remote node name (optional if default node configured via 'am config node')
 
 Options:
   --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
@@ -267,13 +329,14 @@ Options:
   -h, --help             Show this help message
 
 Examples:
-  am untracked push node-a                # Push untracked files via rsync
-  am untracked push node-a --proto tar    # Push untracked files via tar stream pipe
-  am untracked pull node-a --dry-run      # Preview untracked files from remote
+  am untracked push                      # Push untracked files to default node via rsync
+  am untracked push node-a               # Push untracked files to node-a via rsync
+  am untracked push --proto tar          # Push untracked files to default node via tar stream
+  am untracked pull --dry-run            # Preview untracked files from default node
 
 Use 'am untracked <direction> --help' for details on a specific direction.`
 
-const untrackedPushHelp = `Usage: am untracked push <node> [options]
+const untrackedPushHelp = `Usage: am untracked push [node] [options]
 
 Push uncommitted and non-ignored files of current repository to a remote node.
 
@@ -281,7 +344,7 @@ Files tracked by Git or matched by .gitignore are excluded automatically.
 All candidate files must pass the large-file pre-flight gate before transfer.
 
 Arguments:
-  <node>                 Remote node name configured in ~/.ssh/config
+  [node]                 Remote node name (optional if default node configured via 'am config node')
 
 Options:
   --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
@@ -290,11 +353,12 @@ Options:
   -h, --help             Show this help message
 
 Examples:
-  am untracked push node-a                # Push untracked files via rsync
-  am untracked push node-a --proto tar    # Push untracked files via tar stream pipe
-  am untracked push node-a --dry-run      # Preview untracked candidate files without transferring`
+  am untracked push                      # Push untracked files to default node via rsync
+  am untracked push node-a               # Push untracked files via rsync
+  am untracked push --proto tar          # Push untracked files via tar stream pipe
+  am untracked push --dry-run            # Preview untracked candidate files without transferring`
 
-const untrackedPullHelp = `Usage: am untracked pull <node> [options]
+const untrackedPullHelp = `Usage: am untracked pull [node] [options]
 
 Pull uncommitted and non-ignored files from a remote node into current repository.
 
@@ -302,7 +366,7 @@ Files tracked by Git or matched by .gitignore are excluded automatically.
 All candidate files must pass the large-file pre-flight gate before transfer.
 
 Arguments:
-  <node>                 Remote node name configured in ~/.ssh/config
+  [node]                 Remote node name (optional if default node configured via 'am config node')
 
 Options:
   --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
@@ -311,10 +375,11 @@ Options:
   -h, --help             Show this help message
 
 Examples:
-  am untracked pull node-a                # Pull untracked files from remote
-  am untracked pull node-a --dry-run      # Preview remote untracked files without transferring`
+  am untracked pull                      # Pull untracked files from default node
+  am untracked pull node-a               # Pull untracked files from node-a
+  am untracked pull --dry-run            # Preview remote untracked files without transferring`
 
-const fileHelp = `Usage: am file <direction> <node> <path...> [options]
+const fileHelp = `Usage: am file <direction> [node] <path...> [options]
 
 Transfer arbitrary files or directories between local and remote workspace.
 Unlike 'am untracked', this command does NOT respect .gitignore, allowing
@@ -323,7 +388,7 @@ Shares the large-file pre-flight gatekeeper and dual-protocol transfer mechanism
 
 Arguments:
   <direction>            Transfer direction: 'push' (local -> remote) or 'pull' (remote -> local)
-  <node>                 Remote node name configured in ~/.ssh/config
+  [node]                 Remote node name (optional if default node configured via 'am config node')
   <path...>              One or more file or directory paths to transfer (relative or absolute)
 
 Options:
@@ -333,23 +398,24 @@ Options:
   -h, --help             Show this help message
 
 Examples:
-  am file push node-a target              # Push 'target' folder to node-a
-  am file push node-a dist/ build/app.bin # Push multiple directories and files
-  am file push node-a target --proto tar  # Push via tar pipe stream
-  am file push node-a target --max-size 100M # Allow larger files up to 100MB
-  am file pull node-a target              # Pull remote 'target' folder to local workspace
-  am file pull node-a target --dry-run    # Preview remote files before pulling
+  am file push target                    # Push 'target' folder to default counterpart node
+  am file push node-a target             # Push 'target' folder to node-a
+  am file push dist/ build/app.bin       # Push multiple directories and files to default node
+  am file push target --proto tar        # Push via tar pipe stream
+  am file push target --max-size 100M    # Allow larger files up to 100MB
+  am file pull target                    # Pull remote 'target' folder from default node
+  am file pull node-a target --dry-run   # Preview remote files before pulling
 
 Use 'am file <direction> --help' for details on a specific direction.`
 
-const filePushHelp = `Usage: am file push <node> <path...> [options]
+const filePushHelp = `Usage: am file push [node] <path...> [options]
 
 Push arbitrary files or directories from current repository to a remote node.
 Ignores .gitignore so build directories (like target/) can be fully transferred.
 Candidate files must pass the large-file pre-flight gate before transfer.
 
 Arguments:
-  <node>                 Remote node name in ~/.ssh/config
+  [node]                 Remote node name (optional if default node configured via 'am config node')
   <path...>              One or more file or directory paths to transfer
 
 Options:
@@ -359,18 +425,19 @@ Options:
   -h, --help             Show this help message
 
 Examples:
-  am file push node-a target              # Push 'target' directory to node-a
-  am file push node-a dist/ build/app.bin # Push multiple directories and files
-  am file push node-a target --dry-run    # Preview candidate files without transferring`
+  am file push target                    # Push 'target' directory to default node
+  am file push node-a target             # Push 'target' directory to node-a
+  am file push dist/ build/app.bin       # Push multiple directories and files
+  am file push target --dry-run          # Preview candidate files without transferring`
 
-const filePullHelp = `Usage: am file pull <node> <path...> [options]
+const filePullHelp = `Usage: am file pull [node] <path...> [options]
 
 Pull arbitrary files or directories from a remote node into current repository.
 Ignores .gitignore so build directories (like target/) can be retrieved.
 Candidate files must pass the large-file pre-flight gate before transfer.
 
 Arguments:
-  <node>                 Remote node name in ~/.ssh/config
+  [node]                 Remote node name (optional if default node configured via 'am config node')
   <path...>              One or more file or directory paths to transfer
 
 Options:
@@ -380,8 +447,9 @@ Options:
   -h, --help             Show this help message
 
 Examples:
-  am file pull node-a target              # Pull 'target' directory from node-a
-  am file pull node-a target --dry-run    # Preview remote files without transferring`
+  am file pull target                    # Pull 'target' directory from default node
+  am file pull node-a target             # Pull 'target' directory from node-a
+  am file pull target --dry-run          # Preview remote files without transferring`
 
 // printHelp 根据提供的完整参数链路由打印最具体的帮助文档
 func printHelp(args []string) {
@@ -394,6 +462,14 @@ func printHelp(args []string) {
 	subArgs := args[1:]
 
 	switch cmd {
+	case "status":
+		fmt.Println(statusHelp)
+	case "config":
+		if len(subArgs) > 0 && (subArgs[0] == "node") {
+			fmt.Println(configNodeHelp)
+			return
+		}
+		fmt.Println(configHelp)
 	case "push":
 		fmt.Println(pushHelp)
 	case "pull":
@@ -514,18 +590,22 @@ func main() {
 	}
 
 	switch subCmd {
+	case "status":
+		handleStatus(r, cfgMgr, subArgs, showHelp)
+	case "config":
+		handleConfig(r, cfgMgr, subArgs, showHelp)
 	case "push":
-		handlePush(r, subArgs, showHelp)
+		handlePush(r, cfgMgr, subArgs, showHelp)
 	case "pull":
-		handlePull(r, subArgs, showHelp)
+		handlePull(r, cfgMgr, subArgs, showHelp)
 	case "compare":
 		handleCompare(r, cfgMgr, subArgs, showHelp)
 	case "session", "sessions":
 		handleSession(r, subArgs, showHelp)
 	case "untracked":
-		handleUntracked(r, subArgs, showHelp)
+		handleUntracked(r, cfgMgr, subArgs, showHelp)
 	case "file":
-		handleFile(r, subArgs, showHelp)
+		handleFile(r, cfgMgr, subArgs, showHelp)
 	case "node":
 		handleNode(cfgMgr, subArgs, showHelp)
 	case "grant":
@@ -726,6 +806,7 @@ func handleListAuth(r *runner.Runner, cfg *config.Manager, args []string, global
 
 func handleCompare(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
 	var jsonOutput bool
+	var allNodes bool
 	timeout := 5
 	var positional []string
 
@@ -734,6 +815,8 @@ func handleCompare(r *runner.Runner, cfg *config.Manager, args []string, globalH
 		if arg == "-h" || arg == "--help" || globalHelp {
 			fmt.Println(compareHelp)
 			os.Exit(0)
+		} else if arg == "--all" {
+			allNodes = true
 		} else if arg == "--json" {
 			jsonOutput = true
 		} else if arg == "--timeout" {
@@ -758,6 +841,11 @@ func handleCompare(r *runner.Runner, cfg *config.Manager, args []string, globalH
 	var target string
 	if len(positional) > 0 {
 		target = positional[0]
+	} else if !allNodes {
+		defaultNode, _ := cfg.GetDefaultNode()
+		if defaultNode != "" {
+			target = defaultNode
+		}
 	}
 
 	ws, err := workspace.DetectContext()
@@ -769,6 +857,142 @@ func handleCompare(r *runner.Runner, cfg *config.Manager, args []string, globalH
 	cmp := compare.New(r, ws, cfg)
 	if err := cmp.Compare(target, jsonOutput); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func handleStatus(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
+	var jsonOutput bool
+	var allNodes bool
+	timeout := 5
+	var positional []string
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "-h" || arg == "--help" || globalHelp {
+			fmt.Println(statusHelp)
+			os.Exit(0)
+		} else if arg == "--all" {
+			allNodes = true
+		} else if arg == "--json" {
+			jsonOutput = true
+		} else if arg == "--timeout" {
+			if i+1 < len(args) {
+				if t, err := strconv.Atoi(args[i+1]); err == nil && t > 0 {
+					timeout = t
+				}
+				i++
+			}
+		} else if strings.HasPrefix(arg, "--timeout=") {
+			parts := strings.SplitN(arg, "=", 2)
+			if t, err := strconv.Atoi(parts[1]); err == nil && t > 0 {
+				timeout = t
+			}
+		} else if !strings.HasPrefix(arg, "-") {
+			positional = append(positional, arg)
+		}
+	}
+
+	r.ConnectTimeout = timeout
+
+	var targetNode string
+	if len(positional) > 0 {
+		targetNode = positional[0]
+	}
+
+	ws, err := workspace.DetectContext()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+
+	statusMgr := status.New(r, ws, cfg)
+	opts := status.StatusOptions{
+		TargetNode: targetNode,
+		AllNodes:   allNodes,
+		JSON:       jsonOutput,
+	}
+
+	if err := statusMgr.Inspect(opts); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func handleConfig(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
+	if len(args) == 0 {
+		fmt.Println(configHelp)
+		os.Exit(0)
+	}
+
+	subCmd := args[0]
+	subArgs := args[1:]
+
+	hasHelp := globalHelp
+	for _, a := range subArgs {
+		if a == "-h" || a == "--help" {
+			hasHelp = true
+			break
+		}
+	}
+
+	switch subCmd {
+	case "node":
+		if hasHelp {
+			fmt.Println(configNodeHelp)
+			os.Exit(0)
+		}
+		if len(subArgs) == 0 {
+			def, err := cfg.GetDefaultNode()
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Error loading configuration: %v\n", err)
+				os.Exit(1)
+			}
+			if def == "" {
+				fmt.Println("ℹ️  No default counterpart node configured.")
+				fmt.Println("Use 'am config node <node>' to set a default node.")
+			} else {
+				fmt.Printf("Default counterpart node: %s\n", def)
+			}
+			return
+		}
+
+		target := subArgs[0]
+		if target == "--clear" || target == "--unset" || target == "clear" || target == "unset" || target == "rm" {
+			if err := cfg.ClearDefaultNode(); err != nil {
+				fmt.Fprintf(os.Stderr, "Error clearing default node: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Println("✅ Cleared default counterpart node.")
+			return
+		}
+
+		if err := cfg.SetDefaultNode(target); err != nil {
+			fmt.Fprintf(os.Stderr, "Error saving default node: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("✅ Default counterpart node set to %s.\n", target)
+
+		// 检查该节点是否已在托管清单中；若不存在则顺便登记
+		nodes, _ := cfg.LoadNodes()
+		found := false
+		for _, n := range nodes {
+			if n.Name == target {
+				found = true
+				break
+			}
+		}
+		if !found {
+			if err := cfg.AddNode(target); err == nil {
+				fmt.Printf("ℹ️  Also registered %s into managed nodes pool.\n", target)
+			}
+		}
+	default:
+		if hasHelp || subCmd == "-h" || subCmd == "--help" {
+			fmt.Println(configHelp)
+			os.Exit(0)
+		}
+		fmt.Fprintf(os.Stderr, "Error: unknown config subcommand %q\n\n%s\n", subCmd, configHelp)
 		os.Exit(1)
 	}
 }
@@ -847,7 +1071,7 @@ func handleSession(r *runner.Runner, args []string, globalHelp bool) {
 	}
 }
 
-func handlePush(r *runner.Runner, args []string, globalHelp bool) {
+func handlePush(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
 	var branch string
 	var noCheckout bool
 	var force bool
@@ -875,12 +1099,18 @@ func handlePush(r *runner.Runner, args []string, globalHelp bool) {
 		}
 	}
 
-	if len(positional) < 1 {
-		fmt.Fprintf(os.Stderr, "Error: missing required argument <node>\n\n%s\n", pushHelp)
-		os.Exit(1)
+	var node string
+	if len(positional) > 0 {
+		node = positional[0]
+	} else {
+		defaultNode, _ := cfg.GetDefaultNode()
+		if defaultNode != "" {
+			node = defaultNode
+		} else {
+			fmt.Fprintf(os.Stderr, "Error: missing required argument <node> (or configure a default node via 'am config node <node>')\n\n%s\n", pushHelp)
+			os.Exit(1)
+		}
 	}
-
-	node := positional[0]
 
 	ws, err := workspace.DetectContext()
 	if err != nil {
@@ -901,7 +1131,7 @@ func handlePush(r *runner.Runner, args []string, globalHelp bool) {
 	}
 }
 
-func handlePull(r *runner.Runner, args []string, globalHelp bool) {
+func handlePull(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
 	var branch string
 	var rebase bool
 	var positional []string
@@ -926,12 +1156,18 @@ func handlePull(r *runner.Runner, args []string, globalHelp bool) {
 		}
 	}
 
-	if len(positional) < 1 {
-		fmt.Fprintf(os.Stderr, "Error: missing required argument <node>\n\n%s\n", pullHelp)
-		os.Exit(1)
+	var node string
+	if len(positional) > 0 {
+		node = positional[0]
+	} else {
+		defaultNode, _ := cfg.GetDefaultNode()
+		if defaultNode != "" {
+			node = defaultNode
+		} else {
+			fmt.Fprintf(os.Stderr, "Error: missing required argument <node> (or configure a default node via 'am config node <node>')\n\n%s\n", pullHelp)
+			os.Exit(1)
+		}
 	}
-
-	node := positional[0]
 
 	ws, err := workspace.DetectContext()
 	if err != nil {
@@ -951,7 +1187,7 @@ func handlePull(r *runner.Runner, args []string, globalHelp bool) {
 	}
 }
 
-func handleUntracked(r *runner.Runner, args []string, globalHelp bool) {
+func handleUntracked(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
 	proto := "rsync"
 	maxSize := "25M"
 	var dryRun bool
@@ -1000,13 +1236,29 @@ func handleUntracked(r *runner.Runner, args []string, globalHelp bool) {
 		os.Exit(0)
 	}
 
-	if len(positional) < 2 {
-		fmt.Fprintf(os.Stderr, "Error: untracked requires <direction> ('push'|'pull') and <node>\n\n%s\n", untrackedHelp)
+	if len(positional) < 1 {
+		fmt.Fprintf(os.Stderr, "Error: missing direction ('push' or 'pull')\n\n%s\n", untrackedHelp)
 		os.Exit(1)
 	}
 
 	direction := positional[0]
-	node := positional[1]
+	if direction != "push" && direction != "pull" {
+		fmt.Fprintf(os.Stderr, "Error: invalid direction %q (must be 'push' or 'pull')\n\n%s\n", direction, untrackedHelp)
+		os.Exit(1)
+	}
+
+	var node string
+	if len(positional) >= 2 {
+		node = positional[1]
+	} else {
+		defaultNode, _ := cfg.GetDefaultNode()
+		if defaultNode != "" {
+			node = defaultNode
+		} else {
+			fmt.Fprintf(os.Stderr, "Error: missing required argument <node> (or configure a default node via 'am config node <node>')\n\n%s\n", untrackedHelp)
+			os.Exit(1)
+		}
+	}
 
 	ws, err := workspace.DetectContext()
 	if err != nil {
@@ -1029,7 +1281,7 @@ func handleUntracked(r *runner.Runner, args []string, globalHelp bool) {
 	}
 }
 
-func handleFile(r *runner.Runner, args []string, globalHelp bool) {
+func handleFile(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
 	proto := "rsync"
 	maxSize := "25M"
 	var dryRun bool
@@ -1078,8 +1330,8 @@ func handleFile(r *runner.Runner, args []string, globalHelp bool) {
 		os.Exit(0)
 	}
 
-	if len(positional) < 3 {
-		fmt.Fprintf(os.Stderr, "Error: missing required argument(s). Usage: am file <direction> <node> <path...>\n\n%s\n", fileHelp)
+	if len(positional) < 2 {
+		fmt.Fprintf(os.Stderr, "Error: missing required argument(s). Usage: am file <direction> [node] <path...>\n\n%s\n", fileHelp)
 		os.Exit(1)
 	}
 
@@ -1089,8 +1341,53 @@ func handleFile(r *runner.Runner, args []string, globalHelp bool) {
 		os.Exit(1)
 	}
 
-	node := positional[1]
-	paths := positional[2:]
+	defaultNode, _ := cfg.GetDefaultNode()
+	var node string
+	var paths []string
+
+	if len(positional) == 2 {
+		// e.g. am file push target
+		if defaultNode == "" {
+			fmt.Fprintf(os.Stderr, "Error: missing required argument <node> (or configure a default node via 'am config node <node>'). Usage: am file <direction> <node> <path...>\n\n%s\n", fileHelp)
+			os.Exit(1)
+		}
+		node = defaultNode
+		paths = []string{positional[1]}
+	} else {
+		// len(positional) >= 3
+		candidate := positional[1]
+		isExplicitNode := false
+		if defaultNode != "" && candidate == defaultNode {
+			isExplicitNode = true
+		} else {
+			nodes, _ := cfg.LoadNodes()
+			for _, n := range nodes {
+				if n.Name == candidate {
+					isExplicitNode = true
+					break
+				}
+			}
+		}
+
+		if isExplicitNode {
+			node = candidate
+			paths = positional[2:]
+		} else if defaultNode != "" {
+			// Check if candidate is an existing local file or directory
+			if _, err := os.Stat(candidate); err == nil {
+				// It exists locally as a path! So candidate is a path, and node is defaultNode
+				node = defaultNode
+				paths = positional[1:]
+			} else {
+				// Treat candidate as node
+				node = candidate
+				paths = positional[2:]
+			}
+		} else {
+			node = candidate
+			paths = positional[2:]
+		}
+	}
 
 	ws, err := workspace.DetectContext()
 	if err != nil {

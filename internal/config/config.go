@@ -36,6 +36,12 @@ type AuthLedger struct {
 	Grants    []GrantRecord `json:"grants"`
 }
 
+// Settings 记录客户端全局首选项配置 (如默认对手节点)
+type Settings struct {
+	DefaultNode string `json:"default_node,omitempty"`
+	UpdatedAt   string `json:"updated_at,omitempty"`
+}
+
 // Manager 统一管理 ~/.config/agents-management/ 下的全部小写配置文件
 type Manager struct {
 	configDir string
@@ -274,4 +280,74 @@ func (m *Manager) saveLedgerUnlocked(ledger *AuthLedger) error {
 		return err
 	}
 	return os.WriteFile(m.ledgerFilePath(), data, 0644)
+}
+
+// settingsFilePath 获取 settings.json 物理路径 (全小写)
+func (m *Manager) settingsFilePath() string {
+	return filepath.Join(m.configDir, "settings.json")
+}
+
+// LoadSettings 读取客户端全局首选项
+func (m *Manager) LoadSettings() (*Settings, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.loadSettingsUnlocked()
+}
+
+// GetDefaultNode 获取当前配置的默认对手节点名称 (若未设置返回空字符串)
+func (m *Manager) GetDefaultNode() (string, error) {
+	s, err := m.LoadSettings()
+	if err != nil {
+		return "", err
+	}
+	return s.DefaultNode, nil
+}
+
+// SetDefaultNode 设置默认对手节点并持久化保存
+func (m *Manager) SetDefaultNode(nodeName string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	s, err := m.loadSettingsUnlocked()
+	if err != nil {
+		return err
+	}
+
+	s.DefaultNode = nodeName
+	s.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	return m.saveSettingsUnlocked(s)
+}
+
+// ClearDefaultNode 清除默认对手节点设置
+func (m *Manager) ClearDefaultNode() error {
+	return m.SetDefaultNode("")
+}
+
+func (m *Manager) loadSettingsUnlocked() (*Settings, error) {
+	path := m.settingsFilePath()
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		return &Settings{}, nil
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+
+	var s Settings
+	if err := json.Unmarshal(data, &s); err != nil {
+		return nil, fmt.Errorf("corrupted %s: %w", path, err)
+	}
+	return &s, nil
+}
+
+func (m *Manager) saveSettingsUnlocked(s *Settings) error {
+	if err := m.ensureDir(); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(m.settingsFilePath(), data, 0644)
 }

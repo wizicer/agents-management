@@ -85,14 +85,14 @@ func (m *StatusManager) Inspect(opts StatusOptions) error {
 	} else {
 		// 未指定节点且当前工作区未配置默认对手节点
 		nodes, _ := m.Cfg.LoadNodes()
-		var names []string
-		for _, n := range nodes {
-			names = append(names, n.Name)
+		if len(nodes) > 0 {
+			var coloredNames []string
+			for _, n := range nodes {
+				coloredNames = append(coloredNames, ui.BoldCyan(n.Name))
+			}
+			return fmt.Errorf("no counterpart node configured for this directory.\n\nAvailable nodes: %s\n\nRun 'am config node <node>' to set counterpart, or specify: 'am status <node>' (or 'am status --all')", strings.Join(coloredNames, ", "))
 		}
-		if len(names) > 0 {
-			return fmt.Errorf("no counterpart node configured for workspace '%s'.\n(Available managed nodes: %s. Use 'am config node <node>' to set counterpart for this directory, or run 'am status <node>' or 'am status --all')", m.WS.RelPath, strings.Join(names, ", "))
-		}
-		return fmt.Errorf("no counterpart node configured for workspace '%s'. Use 'am config node <node>' to set one", m.WS.RelPath)
+		return fmt.Errorf("no counterpart node configured for this directory.\n\n(No managed nodes registered yet. Use 'am node add <node>' to register one.)")
 	}
 
 	comparator := compare.New(m.Runner, m.WS, m.Cfg)

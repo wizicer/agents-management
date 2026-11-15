@@ -14,6 +14,7 @@ import (
 	"agents_management/internal/session"
 	"agents_management/internal/status"
 	"agents_management/internal/syncer"
+	"agents_management/internal/ui"
 	"agents_management/internal/untracked"
 	"agents_management/internal/workspace"
 )
@@ -958,12 +959,18 @@ func handleConfig(r *runner.Runner, cfg *config.Manager, args []string, globalHe
 				os.Exit(1)
 			}
 			if def == "" {
-				fmt.Printf("📁 Workspace: %s\n", ws.RelPath)
-				fmt.Println("ℹ️  No default counterpart node configured for this workspace directory.")
+				nodes, _ := cfg.LoadNodes()
+				var coloredNames []string
+				for _, n := range nodes {
+					coloredNames = append(coloredNames, ui.BoldCyan(n.Name))
+				}
+				fmt.Println("ℹ️  No default counterpart node configured for this directory.")
+				if len(coloredNames) > 0 {
+					fmt.Printf("\nAvailable nodes: %s\n\n", strings.Join(coloredNames, ", "))
+				}
 				fmt.Println("Use 'am config node <node>' to set one.")
 			} else {
-				fmt.Printf("📁 Workspace: %s\n", ws.RelPath)
-				fmt.Printf("🎯 Default counterpart node: %s\n", def)
+				fmt.Printf("🎯 Default counterpart node: %s\n", ui.BoldCyan(def))
 			}
 			return
 		}
@@ -1082,6 +1089,23 @@ func handleSession(r *runner.Runner, args []string, globalHelp bool) {
 	}
 }
 
+// formatMissingNodeError 生成没有配置默认节点时的清晰格式化错误提示
+func formatMissingNodeError(cfg *config.Manager, cmdName string) string {
+	nodes, _ := cfg.LoadNodes()
+	var coloredNames []string
+	for _, n := range nodes {
+		coloredNames = append(coloredNames, ui.BoldCyan(n.Name))
+	}
+
+	var sb strings.Builder
+	sb.WriteString("no counterpart node configured for this directory.\n")
+	if len(coloredNames) > 0 {
+		sb.WriteString(fmt.Sprintf("\nAvailable nodes: %s\n", strings.Join(coloredNames, ", ")))
+	}
+	sb.WriteString(fmt.Sprintf("\nRun 'am config node <node>' to set counterpart, or specify: 'am %s <node>'.", cmdName))
+	return sb.String()
+}
+
 func handlePush(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
 	var branch string
 	var noCheckout bool
@@ -1124,7 +1148,7 @@ func handlePush(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 		if defaultNode != "" {
 			node = defaultNode
 		} else {
-			fmt.Fprintf(os.Stderr, "Error: missing required argument <node> (or configure a default node for workspace '%s' via 'am config node <node>')\n\n%s\n", ws.RelPath, pushHelp)
+			fmt.Fprintf(os.Stderr, "Error: %s\n", formatMissingNodeError(cfg, "push"))
 			os.Exit(1)
 		}
 	}
@@ -1181,7 +1205,7 @@ func handlePull(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 		if defaultNode != "" {
 			node = defaultNode
 		} else {
-			fmt.Fprintf(os.Stderr, "Error: missing required argument <node> (or configure a default node for workspace '%s' via 'am config node <node>')\n\n%s\n", ws.RelPath, pullHelp)
+			fmt.Fprintf(os.Stderr, "Error: %s\n", formatMissingNodeError(cfg, "pull"))
 			os.Exit(1)
 		}
 	}
@@ -1272,7 +1296,7 @@ func handleUntracked(r *runner.Runner, cfg *config.Manager, args []string, globa
 		if defaultNode != "" {
 			node = defaultNode
 		} else {
-			fmt.Fprintf(os.Stderr, "Error: missing required argument <node> (or configure a default node for workspace '%s' via 'am config node <node>')\n\n%s\n", ws.RelPath, untrackedHelp)
+			fmt.Fprintf(os.Stderr, "Error: %s\n", formatMissingNodeError(cfg, "untracked "+direction))
 			os.Exit(1)
 		}
 	}
@@ -1365,7 +1389,7 @@ func handleFile(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 	if len(positional) == 2 {
 		// e.g. am file push target
 		if defaultNode == "" {
-			fmt.Fprintf(os.Stderr, "Error: missing required argument <node> (or configure a default node for workspace '%s' via 'am config node <node>'). Usage: am file <direction> <node> <path...>\n\n%s\n", ws.RelPath, fileHelp)
+			fmt.Fprintf(os.Stderr, "Error: %s\n", formatMissingNodeError(cfg, "file "+direction))
 			os.Exit(1)
 		}
 		node = defaultNode

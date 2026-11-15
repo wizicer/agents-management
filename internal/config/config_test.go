@@ -103,4 +103,44 @@ func TestConfigManagerNodesAndLedger(t *testing.T) {
 	if defNode != "" {
 		t.Errorf("expected empty default node after clear, got %q", defNode)
 	}
+
+	// 6. 测试按工作区目录隔离的默认对手节点 (Workspace / Per-Directory)
+	wsA := "project-a/repo"
+	wsB := "project-b/repo"
+
+	nodeA, err := mgr.GetWorkspaceDefaultNode(wsA)
+	if err != nil || nodeA != "" {
+		t.Errorf("expected empty default node for wsA, got %q, err %v", nodeA, err)
+	}
+
+	// 为目录 A 设置 node-a，为目录 B 设置 node-b
+	if err := mgr.SetWorkspaceDefaultNode(wsA, "node-a"); err != nil {
+		t.Fatalf("SetWorkspaceDefaultNode wsA failed: %v", err)
+	}
+	if err := mgr.SetWorkspaceDefaultNode(wsB, "node-b"); err != nil {
+		t.Fatalf("SetWorkspaceDefaultNode wsB failed: %v", err)
+	}
+
+	nodeA, _ = mgr.GetWorkspaceDefaultNode(wsA)
+	if nodeA != "node-a" {
+		t.Errorf("expected wsA default node 'node-a', got %q", nodeA)
+	}
+
+	nodeB, _ := mgr.GetWorkspaceDefaultNode(wsB)
+	if nodeB != "node-b" {
+		t.Errorf("expected wsB default node 'node-b', got %q", nodeB)
+	}
+
+	// 清除目录 A 的配置，不应影响目录 B
+	if err := mgr.ClearWorkspaceDefaultNode(wsA); err != nil {
+		t.Fatalf("ClearWorkspaceDefaultNode wsA failed: %v", err)
+	}
+	nodeA, _ = mgr.GetWorkspaceDefaultNode(wsA)
+	if nodeA != "" {
+		t.Errorf("expected empty nodeA after clear, got %q", nodeA)
+	}
+	nodeB, _ = mgr.GetWorkspaceDefaultNode(wsB)
+	if nodeB != "node-b" {
+		t.Errorf("expected wsB to remain 'node-b', got %q", nodeB)
+	}
 }

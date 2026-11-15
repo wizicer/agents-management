@@ -89,21 +89,23 @@ Use 'am config <subcommand> --help' for details on a specific subcommand.`
 
 const configNodeHelp = `Usage: am config node [name] [options]
 
-Get or set the default counterpart node for workspace operations.
+Get or set the default counterpart node for the current workspace directory.
+Each project workspace under ~/Works/ maintains its own isolated default counterpart node.
 When set, commands like 'am push', 'am pull', 'am untracked', 'am file', and 'am status'
-can omit the target node argument and automatically interact with this counterpart node.
+run inside this workspace can omit the target node argument and automatically interact
+with this counterpart node.
 
 Arguments:
   [name]             Remote node name configured in ~/.ssh/config (omit to view current setting)
 
 Options:
-  --unset, clear     Clear the configured default counterpart node
+  --unset, clear     Clear the configured default counterpart node for this workspace
   -h, --help         Show this help message
 
 Examples:
-  am config node node-a                  # Set default counterpart node to node-a
-  am config node                         # View currently configured default counterpart node
-  am config node --unset                 # Clear default counterpart node`
+  am config node node-a                  # Set default counterpart node for current workspace to node-a
+  am config node                         # View current workspace's default counterpart node
+  am config node --unset                 # Clear default counterpart node for current workspace`
 
 const compareHelp = `Usage: am compare [target] [options]
 
@@ -838,20 +840,20 @@ func handleCompare(r *runner.Runner, cfg *config.Manager, args []string, globalH
 
 	r.ConnectTimeout = timeout
 
-	var target string
-	if len(positional) > 0 {
-		target = positional[0]
-	} else if !allNodes {
-		defaultNode, _ := cfg.GetDefaultNode()
-		if defaultNode != "" {
-			target = defaultNode
-		}
-	}
-
 	ws, err := workspace.DetectContext()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
+	}
+
+	var target string
+	if len(positional) > 0 {
+		target = positional[0]
+	} else if !allNodes {
+		defaultNode, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
+		if defaultNode != "" {
+			target = defaultNode
+		}
 	}
 
 	cmp := compare.New(r, ws, cfg)
@@ -942,36 +944,45 @@ func handleConfig(r *runner.Runner, cfg *config.Manager, args []string, globalHe
 			fmt.Println(configNodeHelp)
 			os.Exit(0)
 		}
+
+		ws, wsErr := workspace.DetectContext()
+		if wsErr != nil {
+			fmt.Fprintf(os.Stderr, "Error: 'am config node' operates on the current workspace repository.\n%v\n", wsErr)
+			os.Exit(1)
+		}
+
 		if len(subArgs) == 0 {
-			def, err := cfg.GetDefaultNode()
+			def, err := cfg.GetWorkspaceDefaultNode(ws.RelPath)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "Error loading configuration: %v\n", err)
 				os.Exit(1)
 			}
 			if def == "" {
-				fmt.Println("ℹ️  No default counterpart node configured.")
-				fmt.Println("Use 'am config node <node>' to set a default node.")
+				fmt.Printf("📁 Workspace: %s\n", ws.RelPath)
+				fmt.Println("ℹ️  No default counterpart node configured for this workspace directory.")
+				fmt.Println("Use 'am config node <node>' to set one.")
 			} else {
-				fmt.Printf("Default counterpart node: %s\n", def)
+				fmt.Printf("📁 Workspace: %s\n", ws.RelPath)
+				fmt.Printf("🎯 Default counterpart node: %s\n", def)
 			}
 			return
 		}
 
 		target := subArgs[0]
 		if target == "--clear" || target == "--unset" || target == "clear" || target == "unset" || target == "rm" {
-			if err := cfg.ClearDefaultNode(); err != nil {
-				fmt.Fprintf(os.Stderr, "Error clearing default node: %v\n", err)
+			if err := cfg.ClearWorkspaceDefaultNode(ws.RelPath); err != nil {
+				fmt.Fprintf(os.Stderr, "Error clearing default node for workspace: %v\n", err)
 				os.Exit(1)
 			}
-			fmt.Println("✅ Cleared default counterpart node.")
+			fmt.Printf("✅ Cleared default counterpart node for workspace '%s'.\n", ws.RelPath)
 			return
 		}
 
-		if err := cfg.SetDefaultNode(target); err != nil {
-			fmt.Fprintf(os.Stderr, "Error saving default node: %v\n", err)
+		if err := cfg.SetWorkspaceDefaultNode(ws.RelPath, target); err != nil {
+			fmt.Fprintf(os.Stderr, "Error saving workspace default node: %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Printf("✅ Default counterpart node set to %s.\n", target)
+		fmt.Printf("✅ Default counterpart node for workspace '%s' set to %s.\n", ws.RelPath, target)
 
 		// 检查该节点是否已在托管清单中；若不存在则顺便登记
 		nodes, _ := cfg.LoadNodes()
@@ -1099,23 +1110,23 @@ func handlePush(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 		}
 	}
 
-	var node string
-	if len(positional) > 0 {
-		node = positional[0]
-	} else {
-		defaultNode, _ := cfg.GetDefaultNode()
-		if defaultNode != "" {
-			node = defaultNode
-		} else {
-			fmt.Fprintf(os.Stderr, "Error: missing required argument <node> (or configure a default node via 'am config node <node>')\n\n%s\n", pushHelp)
-			os.Exit(1)
-		}
-	}
-
 	ws, err := workspace.DetectContext()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
+	}
+
+	var node string
+	if len(positional) > 0 {
+		node = positional[0]
+	} else {
+		defaultNode, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
+		if defaultNode != "" {
+			node = defaultNode
+		} else {
+			fmt.Fprintf(os.Stderr, "Error: missing required argument <node> (or configure a default node for workspace '%s' via 'am config node <node>')\n\n%s\n", ws.RelPath, pushHelp)
+			os.Exit(1)
+		}
 	}
 
 	s := syncer.New(r, ws)
@@ -1156,23 +1167,23 @@ func handlePull(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 		}
 	}
 
-	var node string
-	if len(positional) > 0 {
-		node = positional[0]
-	} else {
-		defaultNode, _ := cfg.GetDefaultNode()
-		if defaultNode != "" {
-			node = defaultNode
-		} else {
-			fmt.Fprintf(os.Stderr, "Error: missing required argument <node> (or configure a default node via 'am config node <node>')\n\n%s\n", pullHelp)
-			os.Exit(1)
-		}
-	}
-
 	ws, err := workspace.DetectContext()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
+	}
+
+	var node string
+	if len(positional) > 0 {
+		node = positional[0]
+	} else {
+		defaultNode, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
+		if defaultNode != "" {
+			node = defaultNode
+		} else {
+			fmt.Fprintf(os.Stderr, "Error: missing required argument <node> (or configure a default node for workspace '%s' via 'am config node <node>')\n\n%s\n", ws.RelPath, pullHelp)
+			os.Exit(1)
+		}
 	}
 
 	s := syncer.New(r, ws)
@@ -1247,23 +1258,23 @@ func handleUntracked(r *runner.Runner, cfg *config.Manager, args []string, globa
 		os.Exit(1)
 	}
 
-	var node string
-	if len(positional) >= 2 {
-		node = positional[1]
-	} else {
-		defaultNode, _ := cfg.GetDefaultNode()
-		if defaultNode != "" {
-			node = defaultNode
-		} else {
-			fmt.Fprintf(os.Stderr, "Error: missing required argument <node> (or configure a default node via 'am config node <node>')\n\n%s\n", untrackedHelp)
-			os.Exit(1)
-		}
-	}
-
 	ws, err := workspace.DetectContext()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
+	}
+
+	var node string
+	if len(positional) >= 2 {
+		node = positional[1]
+	} else {
+		defaultNode, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
+		if defaultNode != "" {
+			node = defaultNode
+		} else {
+			fmt.Fprintf(os.Stderr, "Error: missing required argument <node> (or configure a default node for workspace '%s' via 'am config node <node>')\n\n%s\n", ws.RelPath, untrackedHelp)
+			os.Exit(1)
+		}
 	}
 
 	mgr := untracked.New(r, ws)
@@ -1341,14 +1352,20 @@ func handleFile(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 		os.Exit(1)
 	}
 
-	defaultNode, _ := cfg.GetDefaultNode()
+	ws, err := workspace.DetectContext()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+
+	defaultNode, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
 	var node string
 	var paths []string
 
 	if len(positional) == 2 {
 		// e.g. am file push target
 		if defaultNode == "" {
-			fmt.Fprintf(os.Stderr, "Error: missing required argument <node> (or configure a default node via 'am config node <node>'). Usage: am file <direction> <node> <path...>\n\n%s\n", fileHelp)
+			fmt.Fprintf(os.Stderr, "Error: missing required argument <node> (or configure a default node for workspace '%s' via 'am config node <node>'). Usage: am file <direction> <node> <path...>\n\n%s\n", ws.RelPath, fileHelp)
 			os.Exit(1)
 		}
 		node = defaultNode
@@ -1387,12 +1404,6 @@ func handleFile(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 			node = candidate
 			paths = positional[2:]
 		}
-	}
-
-	ws, err := workspace.DetectContext()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
 	}
 
 	mgr := file.New(r, ws)

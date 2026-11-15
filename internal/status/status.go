@@ -64,7 +64,7 @@ func New(r *runner.Runner, ws *workspace.Info, cfg *config.Manager) *StatusManag
 
 // Inspect 执行工作区与远端关系及上下游状态的探测与报告
 func (m *StatusManager) Inspect(opts StatusOptions) error {
-	defaultNode, _ := m.Cfg.GetDefaultNode()
+	defaultNode, _ := m.Cfg.GetWorkspaceDefaultNode(m.WS.RelPath)
 	var targetNodes []string
 
 	if opts.AllNodes {
@@ -83,7 +83,7 @@ func (m *StatusManager) Inspect(opts StatusOptions) error {
 	} else if defaultNode != "" {
 		targetNodes = append(targetNodes, defaultNode)
 	} else {
-		// 未指定节点且未配置默认节点：检查托管节点池
+		// 未指定节点且当前工作区未配置默认对手节点：检查托管节点池
 		nodes, _ := m.Cfg.LoadNodes()
 		if len(nodes) == 1 {
 			targetNodes = append(targetNodes, nodes[0].Name)
@@ -92,9 +92,9 @@ func (m *StatusManager) Inspect(opts StatusOptions) error {
 			for _, n := range nodes {
 				names = append(names, n.Name)
 			}
-			return fmt.Errorf("no target node specified and no default node configured.\n(Configured nodes: %s. Use 'am config node <node>' to set default, or specify 'am status <node>' or 'am status --all')", strings.Join(names, ", "))
+			return fmt.Errorf("no target node specified and no default node configured for this workspace (%s).\n(Configured nodes: %s. Use 'am config node <node>' to set counterpart for this workspace, or specify 'am status <node>' or 'am status --all')", m.WS.RelPath, strings.Join(names, ", "))
 		} else {
-			return fmt.Errorf("no remote node configured. Use 'am config node <node>' or 'am node add <node>' to configure your counterpart node")
+			return fmt.Errorf("no remote node configured. Use 'am config node <node>' to configure your counterpart node for this workspace (%s)", m.WS.RelPath)
 		}
 	}
 
@@ -268,12 +268,12 @@ func (m *StatusManager) printDashboard(reports []*NodeStatusReport, defaultNode 
 	fmt.Println(strings.Repeat("=", 80))
 	fmt.Println("📊 Agents Management Status Dashboard")
 	fmt.Println(strings.Repeat("=", 80))
-	fmt.Printf("📁 Local Workspace:  %s\n", m.WS.RepoRoot)
+	fmt.Printf("📁 Local Workspace:  %s (%s)\n", m.WS.RepoRoot, ui.Cyan(m.WS.RelPath))
 	fmt.Printf("🌿 Local Git Branch:  %s\n", ui.Bold(m.WS.Branch))
 	if defaultNode != "" {
-		fmt.Printf("🎯 Default Node:     %s (configured via 'am config node')\n", ui.Cyan(defaultNode))
+		fmt.Printf("🎯 Workspace Node:   %s (configured for %s)\n", ui.Cyan(defaultNode), m.WS.RelPath)
 	} else {
-		fmt.Printf("🎯 Default Node:     (not set, configure with 'am config node <name>')\n")
+		fmt.Printf("🎯 Workspace Node:   (not set for %s, configure with 'am config node <name>')\n", m.WS.RelPath)
 	}
 	fmt.Println()
 

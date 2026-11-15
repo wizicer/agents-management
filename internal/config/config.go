@@ -36,10 +36,17 @@ type AuthLedger struct {
 	Grants    []GrantRecord `json:"grants"`
 }
 
-// Settings 记录客户端全局首选项配置 (如默认对手节点)
-type Settings struct {
+// WorkspaceSettings 记录指定工作区目录的首选项配置 (如默认对手节点)
+type WorkspaceSettings struct {
 	DefaultNode string `json:"default_node,omitempty"`
 	UpdatedAt   string `json:"updated_at,omitempty"`
+}
+
+// Settings 记录客户端首选项配置
+type Settings struct {
+	Workspaces  map[string]WorkspaceSettings `json:"workspaces,omitempty"`
+	DefaultNode string                       `json:"default_node,omitempty"` // 全局回退
+	UpdatedAt   string                       `json:"updated_at,omitempty"`
 }
 
 // Manager 统一管理 ~/.config/agents-management/ 下的全部小写配置文件
@@ -294,7 +301,58 @@ func (m *Manager) LoadSettings() (*Settings, error) {
 	return m.loadSettingsUnlocked()
 }
 
-// GetDefaultNode 获取当前配置的默认对手节点名称 (若未设置返回空字符串)
+// GetWorkspaceDefaultNode 获取指定工作区路径（如 "2-scripts/ops/agents_management"）配置的默认对手节点
+func (m *Manager) GetWorkspaceDefaultNode(workspaceRelPath string) (string, error) {
+	s, err := m.LoadSettings()
+	if err != nil {
+		return "", err
+	}
+	if s.Workspaces != nil && workspaceRelPath != "" {
+		if ws, ok := s.Workspaces[workspaceRelPath]; ok && ws.DefaultNode != "" {
+			return ws.DefaultNode, nil
+		}
+	}
+	return s.DefaultNode, nil
+}
+
+// SetWorkspaceDefaultNode 为指定工作区目录设置默认对手节点
+func (m *Manager) SetWorkspaceDefaultNode(workspaceRelPath, nodeName string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	s, err := m.loadSettingsUnlocked()
+	if err != nil {
+		return err
+	}
+	if s.Workspaces == nil {
+		s.Workspaces = make(map[string]WorkspaceSettings)
+	}
+
+	s.Workspaces[workspaceRelPath] = WorkspaceSettings{
+		DefaultNode: nodeName,
+		UpdatedAt:   time.Now().UTC().Format(time.RFC3339),
+	}
+	s.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	return m.saveSettingsUnlocked(s)
+}
+
+// ClearWorkspaceDefaultNode 清除指定工作区目录的默认对手节点配置
+func (m *Manager) ClearWorkspaceDefaultNode(workspaceRelPath string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	s, err := m.loadSettingsUnlocked()
+	if err != nil {
+		return err
+	}
+	if s.Workspaces != nil {
+		delete(s.Workspaces, workspaceRelPath)
+	}
+	s.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	return m.saveSettingsUnlocked(s)
+}
+
+// GetDefaultNode 获取全局默认对手节点名称 (若未设置返回空字符串)
 func (m *Manager) GetDefaultNode() (string, error) {
 	s, err := m.LoadSettings()
 	if err != nil {

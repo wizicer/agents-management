@@ -42,11 +42,10 @@ type WorkspaceSettings struct {
 	UpdatedAt   string `json:"updated_at,omitempty"`
 }
 
-// Settings 记录客户端首选项配置
+// Settings 记录客户端首选项配置 (按工作区目录隔离)
 type Settings struct {
-	Workspaces  map[string]WorkspaceSettings `json:"workspaces,omitempty"`
-	DefaultNode string                       `json:"default_node,omitempty"` // 全局回退
-	UpdatedAt   string                       `json:"updated_at,omitempty"`
+	Workspaces map[string]WorkspaceSettings `json:"workspaces,omitempty"`
+	UpdatedAt  string                       `json:"updated_at,omitempty"`
 }
 
 // Manager 统一管理 ~/.config/agents-management/ 下的全部小写配置文件
@@ -301,7 +300,7 @@ func (m *Manager) LoadSettings() (*Settings, error) {
 	return m.loadSettingsUnlocked()
 }
 
-// GetWorkspaceDefaultNode 获取指定工作区路径（如 "2-scripts/ops/agents_management"）配置的默认对手节点
+// GetWorkspaceDefaultNode 获取指定工作区路径（如 "2-scripts/ops/agents_management"）配置的默认对手节点 (未配置返回空字符串，严格各目录隔离)
 func (m *Manager) GetWorkspaceDefaultNode(workspaceRelPath string) (string, error) {
 	s, err := m.LoadSettings()
 	if err != nil {
@@ -312,7 +311,7 @@ func (m *Manager) GetWorkspaceDefaultNode(workspaceRelPath string) (string, erro
 			return ws.DefaultNode, nil
 		}
 	}
-	return s.DefaultNode, nil
+	return "", nil
 }
 
 // SetWorkspaceDefaultNode 为指定工作区目录设置默认对手节点
@@ -350,35 +349,6 @@ func (m *Manager) ClearWorkspaceDefaultNode(workspaceRelPath string) error {
 	}
 	s.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	return m.saveSettingsUnlocked(s)
-}
-
-// GetDefaultNode 获取全局默认对手节点名称 (若未设置返回空字符串)
-func (m *Manager) GetDefaultNode() (string, error) {
-	s, err := m.LoadSettings()
-	if err != nil {
-		return "", err
-	}
-	return s.DefaultNode, nil
-}
-
-// SetDefaultNode 设置默认对手节点并持久化保存
-func (m *Manager) SetDefaultNode(nodeName string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	s, err := m.loadSettingsUnlocked()
-	if err != nil {
-		return err
-	}
-
-	s.DefaultNode = nodeName
-	s.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	return m.saveSettingsUnlocked(s)
-}
-
-// ClearDefaultNode 清除默认对手节点设置
-func (m *Manager) ClearDefaultNode() error {
-	return m.SetDefaultNode("")
 }
 
 func (m *Manager) loadSettingsUnlocked() (*Settings, error) {

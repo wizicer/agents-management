@@ -83,19 +83,16 @@ func (m *StatusManager) Inspect(opts StatusOptions) error {
 	} else if defaultNode != "" {
 		targetNodes = append(targetNodes, defaultNode)
 	} else {
-		// 未指定节点且当前工作区未配置默认对手节点：检查托管节点池
+		// 未指定节点且当前工作区未配置默认对手节点
 		nodes, _ := m.Cfg.LoadNodes()
-		if len(nodes) == 1 {
-			targetNodes = append(targetNodes, nodes[0].Name)
-		} else if len(nodes) > 1 {
-			var names []string
-			for _, n := range nodes {
-				names = append(names, n.Name)
-			}
-			return fmt.Errorf("no target node specified and no default node configured for this workspace (%s).\n(Configured nodes: %s. Use 'am config node <node>' to set counterpart for this workspace, or specify 'am status <node>' or 'am status --all')", m.WS.RelPath, strings.Join(names, ", "))
-		} else {
-			return fmt.Errorf("no remote node configured. Use 'am config node <node>' to configure your counterpart node for this workspace (%s)", m.WS.RelPath)
+		var names []string
+		for _, n := range nodes {
+			names = append(names, n.Name)
 		}
+		if len(names) > 0 {
+			return fmt.Errorf("no counterpart node configured for workspace '%s'.\n(Available managed nodes: %s. Use 'am config node <node>' to set counterpart for this directory, or run 'am status <node>' or 'am status --all')", m.WS.RelPath, strings.Join(names, ", "))
+		}
+		return fmt.Errorf("no counterpart node configured for workspace '%s'. Use 'am config node <node>' to set one", m.WS.RelPath)
 	}
 
 	comparator := compare.New(m.Runner, m.WS, m.Cfg)

@@ -74,37 +74,7 @@ func TestConfigManagerNodesAndLedger(t *testing.T) {
 		t.Errorf("expected 0 grants after remove, got %d", len(ledger.Grants))
 	}
 
-	// 5. 测试全局设置 (Settings & DefaultNode)
-	defNode, err := mgr.GetDefaultNode()
-	if err != nil {
-		t.Fatalf("GetDefaultNode failed: %v", err)
-	}
-	if defNode != "" {
-		t.Errorf("expected empty default node initially, got %q", defNode)
-	}
-
-	if err := mgr.SetDefaultNode("node-b"); err != nil {
-		t.Fatalf("SetDefaultNode failed: %v", err)
-	}
-	defNode, _ = mgr.GetDefaultNode()
-	if defNode != "node-b" {
-		t.Errorf("expected 'node-b', got %q", defNode)
-	}
-
-	settings, err := mgr.LoadSettings()
-	if err != nil || settings.DefaultNode != "node-b" || settings.UpdatedAt == "" {
-		t.Errorf("unexpected settings: %+v, err: %v", settings, err)
-	}
-
-	if err := mgr.ClearDefaultNode(); err != nil {
-		t.Fatalf("ClearDefaultNode failed: %v", err)
-	}
-	defNode, _ = mgr.GetDefaultNode()
-	if defNode != "" {
-		t.Errorf("expected empty default node after clear, got %q", defNode)
-	}
-
-	// 6. 测试按工作区目录隔离的默认对手节点 (Workspace / Per-Directory)
+	// 5. 测试按工作区目录隔离的默认对手节点 (Workspace / Per-Directory)
 	wsA := "project-a/repo"
 	wsB := "project-b/repo"
 

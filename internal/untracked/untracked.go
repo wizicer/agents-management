@@ -19,6 +19,7 @@ type SyncOptions struct {
 	Proto     string // "rsync" 或 "tar" (默认: "rsync")
 	MaxSize   string // 例如 "25M", "50MB", "0" (默认: "25M")
 	SkipLarge bool   // 略过超出大小限制的大文件继续传输其余文件
+	Force     bool   // 强制传输，完全绕过大文件门禁检查 (相当于 -m 0)
 	DryRun    bool
 }
 
@@ -52,9 +53,15 @@ func (m *UntrackedManager) Sync(opts SyncOptions) error {
 		return fmt.Errorf("unsupported protocol %q: must be 'rsync' or 'tar'", opts.Proto)
 	}
 
-	maxBytes, err := parseByteSize(opts.MaxSize)
-	if err != nil {
-		return fmt.Errorf("invalid --max-size format: %w", err)
+	var maxBytes int64
+	if opts.Force {
+		maxBytes = 0
+	} else {
+		var err error
+		maxBytes, err = parseByteSize(opts.MaxSize)
+		if err != nil {
+			return fmt.Errorf("invalid --max-size format: %w", err)
+		}
 	}
 
 	env, err := m.Runner.DetectNodeEnv(opts.Node)
@@ -124,8 +131,9 @@ func (m *UntrackedManager) syncPush(opts SyncOptions, proto string, maxBytes int
 				fmt.Fprintf(os.Stderr, "   ⛔ %-40s %s (exceeds limit %s)\n", f.RelPath, formatBytes(f.SizeBytes), opts.MaxSize)
 			}
 			fmt.Fprintf(os.Stderr, "\n💡 Options to proceed:\n")
-			fmt.Fprintf(os.Stderr, "   • Override size limit:  re-run with '--max-size <size>' (e.g. '--max-size 100M' or '--max-size 0' for unlimited)\n")
-			fmt.Fprintf(os.Stderr, "   • Skip large files:     re-run with '--skip-large' to ignore oversized files and continue\n")
+			fmt.Fprintf(os.Stderr, "   • Force override:   re-run with '-f' (or '--force') to bypass size limit\n")
+			fmt.Fprintf(os.Stderr, "   • Raise size limit: re-run with '-m <size>' (e.g. '-m 100M' or '-m 0' for unlimited)\n")
+			fmt.Fprintf(os.Stderr, "   • Skip large files: re-run with '-s' (or '--skip-large') to ignore oversized files and continue\n")
 			return fmt.Errorf("pre-flight check failed: %d file(s) exceed maximum allowed size (%s)", len(blockedFiles), opts.MaxSize)
 		}
 	}
@@ -303,8 +311,9 @@ func (m *UntrackedManager) syncPull(opts SyncOptions, proto string, maxBytes int
 				fmt.Fprintf(os.Stderr, "   ⛔ %-40s %s (exceeds limit %s)\n", fi.RelPath, formatBytes(fi.SizeBytes), opts.MaxSize)
 			}
 			fmt.Fprintf(os.Stderr, "\n💡 Options to proceed:\n")
-			fmt.Fprintf(os.Stderr, "   • Override size limit:  re-run with '--max-size <size>' (e.g. '--max-size 100M' or '--max-size 0' for unlimited)\n")
-			fmt.Fprintf(os.Stderr, "   • Skip large files:     re-run with '--skip-large' to ignore oversized files and continue\n")
+			fmt.Fprintf(os.Stderr, "   • Force override:   re-run with '-f' (or '--force') to bypass size limit\n")
+			fmt.Fprintf(os.Stderr, "   • Raise size limit: re-run with '-m <size>' (e.g. '-m 100M' or '-m 0' for unlimited)\n")
+			fmt.Fprintf(os.Stderr, "   • Skip large files: re-run with '-s' (or '--skip-large') to ignore oversized files and continue\n")
 			return fmt.Errorf("pre-flight check failed: %d file(s) exceed maximum allowed size (%s)", len(oversized), opts.MaxSize)
 		}
 	}

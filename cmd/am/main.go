@@ -31,9 +31,6 @@ Status & Synchronization Commands:
   git          Git synchronization and workspace comparison commands (push, pull, compare)
   push         Push Git commits, untracked files (-u), or ignored files (-i) to remote node
   pull         Pull Git commits, untracked files (-u), or ignored files (-i) from remote node
-  compare      Compare Git status and untracked files between current workspace and remote
-  untracked    Synchronize uncommitted & non-ignored files (shortcut for 'am push/pull -u')
-  file         Transfer arbitrary or ignored files (shortcut for 'am push/pull -i')
 
 Agent Session Commands:
   session      Inspect which local Agent sessions (Antigravity, Codex, Devin) operated on current project
@@ -45,7 +42,6 @@ Access & Node Management Commands:
   node         Manage registered target nodes and SSH authorization relationships
   grant        Grant node A permission to access node B via SSH key exchange (alias: am node grant)
   revoke       Revoke node A's permission to access node B (alias: am node revoke)
-  listauth     List active inter-node authorization relationships (alias: am node list -a)
 
 Global Options:
   -h, --help      Show help for am or a specific command
@@ -610,16 +606,12 @@ func printHelp(args []string) {
 		fmt.Println(pushHelp)
 	case "pull":
 		fmt.Println(pullHelp)
-	case "compare":
-		fmt.Println(compareHelp)
 	case "session", "sessions":
 		fmt.Println(sessionHelp)
 	case "grant":
 		fmt.Println(grantHelp)
 	case "revoke":
 		fmt.Println(revokeHelp)
-	case "listauth":
-		fmt.Println(listauthHelp)
 	case "node":
 		if len(subArgs) > 0 {
 			switch subArgs[0] {
@@ -641,30 +633,6 @@ func printHelp(args []string) {
 			}
 		}
 		fmt.Println(nodeHelp)
-	case "untracked":
-		if len(subArgs) > 0 {
-			switch subArgs[0] {
-			case "push":
-				fmt.Println(untrackedPushHelp)
-				return
-			case "pull":
-				fmt.Println(untrackedPullHelp)
-				return
-			}
-		}
-		fmt.Println(untrackedHelp)
-	case "file":
-		if len(subArgs) > 0 {
-			switch subArgs[0] {
-			case "push":
-				fmt.Println(filePushHelp)
-				return
-			case "pull":
-				fmt.Println(filePullHelp)
-				return
-			}
-		}
-		fmt.Println(fileHelp)
 	default:
 		fmt.Println(rootHelp)
 	}
@@ -766,22 +734,46 @@ func main() {
 		handlePush(r, cfgMgr, subArgs, showHelp)
 	case "pull":
 		handlePull(r, cfgMgr, subArgs, showHelp)
-	case "compare":
-		handleCompare(r, cfgMgr, subArgs, showHelp)
 	case "session", "sessions":
 		handleSession(r, subArgs, showHelp)
-	case "untracked":
-		handleUntracked(r, cfgMgr, subArgs, showHelp)
-	case "file":
-		handleFile(r, cfgMgr, subArgs, showHelp)
 	case "node":
 		handleNode(r, cfgMgr, subArgs, showHelp)
 	case "grant":
 		handleGrant(r, cfgMgr, subArgs, showHelp)
 	case "revoke":
 		handleRevoke(r, cfgMgr, subArgs, showHelp)
+	case "compare":
+		fmt.Fprintf(os.Stderr, "Error: 'am compare' has moved to 'am git compare'.\n👉 Run: am git compare %s\n", strings.Join(subArgs, " "))
+		os.Exit(1)
+	case "untracked":
+		hint := "am push -u <path> or am pull -u <path>"
+		if len(subArgs) > 0 && (subArgs[0] == "push" || subArgs[0] == "pull") {
+			action := subArgs[0]
+			rest := strings.Join(subArgs[1:], " ")
+			if rest != "" {
+				hint = fmt.Sprintf("am %s %s -u <path>", action, rest)
+			} else {
+				hint = fmt.Sprintf("am %s -u <path>", action)
+			}
+		}
+		fmt.Fprintf(os.Stderr, "Error: 'am untracked' has moved to 'am push -u' and 'am pull -u'.\n👉 Run: %s\n", hint)
+		os.Exit(1)
+	case "file":
+		hint := "am push -i <path> or am pull -i <path>"
+		if len(subArgs) > 0 && (subArgs[0] == "push" || subArgs[0] == "pull") {
+			action := subArgs[0]
+			rest := strings.Join(subArgs[1:], " ")
+			if rest != "" {
+				hint = fmt.Sprintf("am %s %s -i <path>", action, rest)
+			} else {
+				hint = fmt.Sprintf("am %s -i <path>", action)
+			}
+		}
+		fmt.Fprintf(os.Stderr, "Error: 'am file' has moved to 'am push -i' and 'am pull -i'.\n👉 Run: %s\n", hint)
+		os.Exit(1)
 	case "listauth":
-		handleListAuth(r, cfgMgr, subArgs, showHelp)
+		fmt.Fprintf(os.Stderr, "Error: 'am listauth' has moved to 'am node list -a' (or 'am node list --auth').\n👉 Run: am node list -a %s\n", strings.Join(subArgs, " "))
+		os.Exit(1)
 	default:
 		fmt.Fprintf(os.Stderr, "Error: unknown command %q\n\n%s\n", subCmd, rootHelp)
 		os.Exit(1)

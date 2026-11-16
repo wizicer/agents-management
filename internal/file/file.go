@@ -250,7 +250,7 @@ foreach ($p in $paths) {
         exit 2
     }
     if ((Get-Item $p) -is [System.IO.DirectoryInfo]) {
-        Get-ChildItem -Path $p -Recurse -File | ForEach-Object {
+        Get-ChildItem -Path $p -Recurse -File | Where-Object { $_.FullName -notmatch '[\\/]\.git([\\/]|$)' } | ForEach-Object {
             $rel = Resolve-Path -Relative $_.FullName
             $rel = $rel.TrimStart('.\').Replace('\', '/')
             "$($_.Length) $rel"
@@ -294,7 +294,7 @@ for p in %s; do
         exit 2
     fi
     if [ -d "$p" ]; then
-        find "$p" -type f | while IFS= read -r f; do wc -c < "$f" | tr -d " " | tr "\n" " " && echo "$f"; done
+        find "$p" -name .git -prune -o -type f -print | while IFS= read -r f; do wc -c < "$f" | tr -d " " | tr "\n" " " && echo "$f"; done
     else
         wc -c < "$p" | tr -d " " | tr "\n" " " && echo "$p"
     fi

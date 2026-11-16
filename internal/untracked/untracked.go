@@ -14,12 +14,13 @@ import (
 
 // SyncOptions 保存 untracked 同步的全部配置选项
 type SyncOptions struct {
-	Direction string // "push" 或 "pull"
-	Node      string // 目标远程节点
-	Proto     string // "rsync" 或 "tar" (默认: "rsync")
-	MaxSize   string // 例如 "25M", "50MB", "0" (默认: "25M")
-	SkipLarge bool   // 略过超出大小限制的大文件继续传输其余文件
-	Force     bool   // 强制传输，完全绕过大文件门禁检查 (相当于 -m 0)
+	Direction string   // "push" 或 "pull"
+	Node      string   // 目标远程节点
+	Paths     []string // 指定同步的目标相对路径列表 (为空或包含 "." 则全量)
+	Proto     string   // "rsync" 或 "tar" (默认: "rsync")
+	MaxSize   string   // 例如 "25M", "50MB", "0" (默认: "25M")
+	SkipLarge bool     // 略过超出大小限制的大文件继续传输其余文件
+	Force     bool     // 强制传输，完全绕过大文件门禁检查 (相当于 -m 0)
 	DryRun    bool
 }
 
@@ -85,9 +86,17 @@ func (m *UntrackedManager) syncPush(opts SyncOptions, proto string, maxBytes int
 		return fmt.Errorf("failed to scan local untracked files: %w", err)
 	}
 
+	if len(opts.Paths) > 0 {
+		candidateFiles = FilterFilesByPaths(candidateFiles, opts.Paths)
+	}
+
 	if len(candidateFiles) == 0 {
 		if !m.Runner.Quiet {
-			fmt.Println("ℹ️  No untracked (and non-ignored) files found. Nothing to synchronize.")
+			if len(opts.Paths) > 0 {
+				fmt.Printf("ℹ️  No untracked files found under specified path(s) %v. Nothing to synchronize.\n", opts.Paths)
+			} else {
+				fmt.Println("ℹ️  No untracked (and non-ignored) files found. Nothing to synchronize.")
+			}
 		}
 		return nil
 	}
@@ -262,9 +271,17 @@ func (m *UntrackedManager) syncPull(opts SyncOptions, proto string, maxBytes int
 		candidateFiles = parseRemoteFileList(res.Stdout)
 	}
 
+	if len(opts.Paths) > 0 {
+		candidateFiles = FilterFileInfosByPaths(candidateFiles, opts.Paths)
+	}
+
 	if len(candidateFiles) == 0 {
 		if !m.Runner.Quiet {
-			fmt.Println("ℹ️  No remote untracked files found.")
+			if len(opts.Paths) > 0 {
+				fmt.Printf("ℹ️  No remote untracked files found under specified path(s) %v on %s.\n", opts.Paths, opts.Node)
+			} else {
+				fmt.Println("ℹ️  No remote untracked files found.")
+			}
 		}
 		return nil
 	}
@@ -444,3 +461,64 @@ func FormatBytes(b int64) string {
 }
 
 var formatBytes = FormatBytes
+
+// FilterFilesByPaths 根据指定的相对路径列表过滤未跟踪文件
+// 若 paths 为空，或包含 "."，则返回全量 files；否则只保留匹配前缀的文件
+func FilterFilesByPaths(files []string, paths []string) []string {
+	if len(paths) == 0 {
+		return files
+	}
+	var cleanPaths []string
+	for _, p := range paths {
+		p = strings.TrimSpace(p)
+		p = filepath.ToSlash(filepath.Clean(p))
+		if p == "." || p == "" {
+			return files
+		}
+		p = strings.TrimPrefix(p, "./")
+		cleanPaths = append(cleanPaths, p)
+	}
+
+	var filtered []string
+	for _, f := range files {
+		cleanF := filepath.ToSlash(filepath.Clean(f))
+		cleanF = strings.TrimPrefix(cleanF, "./")
+		for _, cp := range cleanPaths {
+			if cleanF == cp || strings.HasPrefix(cleanF, cp+"/") {
+				filtered = append(filtered, f)
+				break
+			}
+		}
+	}
+	return filtered
+}
+
+// FilterFileInfosByPaths 根据指定的相对路径列表过滤 FileInfo 列表
+func FilterFileInfosByPaths(files []FileInfo, paths []string) []FileInfo {
+	if len(paths) == 0 {
+		return files
+	}
+	var cleanPaths []string
+	for _, p := range paths {
+		p = strings.TrimSpace(p)
+		p = filepath.ToSlash(filepath.Clean(p))
+		if p == "." || p == "" {
+			return files
+		}
+		p = strings.TrimPrefix(p, "./")
+		cleanPaths = append(cleanPaths, p)
+	}
+
+	var filtered []FileInfo
+	for _, f := range files {
+		cleanF := filepath.ToSlash(filepath.Clean(f.RelPath))
+		cleanF = strings.TrimPrefix(cleanF, "./")
+		for _, cp := range cleanPaths {
+			if cleanF == cp || strings.HasPrefix(cleanF, cp+"/") {
+				filtered = append(filtered, f)
+				break
+			}
+		}
+	}
+	return filtered
+}

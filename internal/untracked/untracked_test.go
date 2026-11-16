@@ -60,3 +60,31 @@ func TestParseRemoteFileList(t *testing.T) {
 		t.Errorf("unexpected file 2: %+v", files[2])
 	}
 }
+
+func TestFilterFilesByPaths(t *testing.T) {
+	files := []string{"ref/a.pdf", "ref/b.pdf", "doc/readme.md", "main.go"}
+
+	// 1. 全量 (.)
+	f1 := FilterFilesByPaths(files, []string{"."})
+	if len(f1) != 4 {
+		t.Errorf("expected 4 files for '.', got %d", len(f1))
+	}
+
+	// 2. 指定单个目录
+	f2 := FilterFilesByPaths(files, []string{"ref"})
+	if len(f2) != 2 || f2[0] != "ref/a.pdf" {
+		t.Errorf("expected 2 ref files, got %v", f2)
+	}
+
+	// 3. 指定多个路径
+	f3 := FilterFilesByPaths(files, []string{"doc/readme.md", "main.go"})
+	if len(f3) != 2 {
+		t.Errorf("expected 2 files, got %v", f3)
+	}
+
+	// 4. 空路径列表返回全量
+	f4 := FilterFilesByPaths(files, nil)
+	if len(f4) != 4 {
+		t.Errorf("expected 4 files for nil paths, got %d", len(f4))
+	}
+}

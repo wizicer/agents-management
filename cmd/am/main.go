@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -27,11 +28,12 @@ Agents Management (am) - Distributed workspace synchronization & trust managemen
 
 Status & Synchronization Commands:
   status, s    Display relationship, upstream/downstream commits, and sync status with remote node
-  push         Push Git commits to remote node (node optional if default node is configured)
-  pull         Pull Git commits from remote node (node optional if default node is configured)
+  git          Git synchronization and workspace comparison commands (push, pull, compare)
+  push         Push Git commits, untracked files (-u), or ignored files (-i) to remote node
+  pull         Pull Git commits, untracked files (-u), or ignored files (-i) from remote node
   compare      Compare Git status and untracked files between current workspace and remote
-  untracked    Synchronize uncommitted & non-ignored files with large-file gatekeeper
-  file         Transfer arbitrary files or directories (ignoring .gitignore) with large-file gatekeeper
+  untracked    Synchronize uncommitted & non-ignored files (shortcut for 'am push/pull -u')
+  file         Transfer arbitrary or ignored files (shortcut for 'am push/pull -i')
 
 Agent Session Commands:
   session      Inspect which local Agent sessions (Antigravity, Codex, Devin) operated on current project
@@ -40,10 +42,10 @@ Configuration & Preferences Commands:
   config       Manage global preferences such as default counterpart node (~/.config/agents-management)
 
 Access & Node Management Commands:
-  node         Manage registered target nodes (~/.config/agents-management/nodes.json)
-  grant        Grant node A permission to access node B via SSH key exchange
-  revoke       Revoke node A's permission to access node B
-  listauth     List active inter-node authorization relationships in managed pool
+  node         Manage registered target nodes and SSH authorization relationships
+  grant        Grant node A permission to access node B via SSH key exchange (alias: am node grant)
+  revoke       Revoke node A's permission to access node B (alias: am node revoke)
+  listauth     List active inter-node authorization relationships (alias: am node list -a)
 
 Global Options:
   -h, --help      Show help for am or a specific command
@@ -113,6 +115,7 @@ Examples:
   am config node --unset                 # Clear default counterpart node for current workspace`
 
 const compareHelp = `Usage: am compare [target] [options]
+       am git compare [target] [options]
 
 Compare Git status and untracked files between current workspace and remote node.
 
@@ -129,6 +132,7 @@ Options:
 Examples:
   am compare                             # Compare with default node (or all managed nodes)
   am compare node-a                      # Compare current repository with node-a
+  am git compare node-a                  # Standard 'am git' syntax
   am compare --all                       # Compare with all registered nodes in managed inventory
   am compare node-a --json               # Output comparison in machine-readable JSON format`
 
@@ -159,34 +163,47 @@ Examples:
 
 const nodeHelp = `Usage: am node <subcommand> [arguments] [options]
 
-Manage managed nodes in ~/.config/agents-management/nodes.json.
+Manage managed nodes inventory and SSH authorization relationships.
 
 Subcommands:
-  add <node>       Register a node into the managed pool
-  rm <node>        Remove a node from the managed pool
-  list             List all registered nodes currently managed by am
+  add <node>                   Register a node into the managed pool
+  rm <node>                    Remove a node from the managed pool
+  list [options]               List all managed nodes (use -a/--auth for authorization ledger)
+  grant <from-node> <to-node>  Grant SSH access between two nodes (alias: am grant)
+  revoke <from-node> <to-node> Revoke SSH access between two nodes (alias: am revoke)
+
+Aliases:
+  'am grant', 'am revoke', and 'am listauth' (equivalent to 'am node list -a') are top-level shortcuts.
 
 Examples:
   am node add node-a                     # Register node-a
-  am node rm old-server                  # Unregister node old-server
   am node list                           # Display all managed nodes
+  am node list -a                        # Display inter-node authorization relationships
+  am node list -a --check                # Probe remote nodes and show drift table
+  am node grant node-a node-b            # Grant node-a SSH access to node-b
+  am node revoke node-a node-b           # Revoke access
 
 Use 'am node <subcommand> --help' for details on a specific subcommand.`
 
 const nodeListHelp = `Usage: am node list [options]
 
 List all registered nodes currently managed in ~/.config/agents-management/nodes.json.
-
-Managed nodes are the designated pool polled during 'am listauth --check'.
+With --auth / -a: displays inter-node SSH authorization status (equivalent to 'am listauth').
 
 Options:
-  -h, --help     Show this help message
+  -a, --auth         Show SSH authorization relationships from ledger
+  --check            With --auth: poll remote nodes in pool and show drift table
+  --timeout <sec>    With --auth: SSH connection timeout in seconds [default: 3]
+  --json             Output result in JSON format
+  -h, --help         Show this help message
 
 Aliases:
   list, ls
 
 Examples:
-  am node list                           # Display all managed nodes`
+  am node list                           # Display all managed nodes
+  am node list -a                        # Display authorization relationships
+  am node list -a --check                # Probe remote nodes for key drift`
 
 const nodeAddHelp = `Usage: am node add <node> [options]
 
@@ -280,43 +297,108 @@ Examples:
   am listauth --check                    # Concurrently probe remote nodes and show drift table
   am listauth node-a                     # Directly inspect node-a's actual authorized_keys`
 
+const gitHelp = `Usage: am git <command> [arguments] [options]
+
+Git distributed repository synchronization and comparison commands.
+
+Commands:
+  push [node] [options]       Push Git commits, untracked files (-u), or ignored files (-i)
+  pull [node] [options]       Pull Git commits, untracked files (-u), or ignored files (-i)
+  compare [node] [options]    Compare Git status and untracked files with remote node
+
+Aliases:
+  'am push', 'am pull', and 'am compare' can be run directly as top-level shortcuts.
+
+Examples:
+  am git push                            # Push Git commits to default counterpart node
+  am git push -u .                       # Push untracked files across entire workspace
+  am git push -i target/                 # Push ignored files under 'target/'
+  am git pull node-a                     # Pull Git commits from node-a
+  am git compare                         # Compare workspace status with default node
+
+Use 'am git <command> --help' for details on a specific command.`
+
 const pushHelp = `Usage: am push [node] [options]
+       am push [node] -u <path...> [options]
+       am push [node] -i <path...> [options]
+       am git push [node] [options]
 
-Push committed Git history of the current repository to a remote node.
+Push Git commits, untracked files (-u), or ignored files (-i) to a remote node.
+If [node] is omitted, the default counterpart node for this workspace is used.
 
-The push target is the remote bare repository (C:/Works/.bare/... on Windows, ~/Works/.bare/... on POSIX).
-On successful push, am commands the remote host via SSH to fast-forward its workspace.
-If the repository does not exist on the remote host, am automatically initializes it.
+Modes:
+  (default)              Push committed Git history to remote bare repo & update remote workspace
+  -u, --untracked        Push uncommitted, non-ignored files (must specify target paths or '.')
+  -i, --ignored          Push ignored files (e.g. build artifacts, target/) bypassing .gitignore
 
 Arguments:
   [node]                 Remote node name (optional if default node configured via 'am config node')
+                         NOTE: When using -u/-i, the node must be placed BEFORE the flag.
+  <path...>              One or more file or directory paths to synchronize (required for -u and -i)
+                         (Specify '.' to synchronize the entire workspace)
 
-Options:
+Git Mode Options:
   -b, --branch <name>    Branch to push (defaults to current branch: HEAD)
   --no-checkout          Only push to remote bare repo; do not trigger workspace update
   -f, --force            Force push to remote bare repository (use with caution)
-  -h, --help             Show this help message
+
+File / Transfer Options (for -u and -i):
+  --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
+  -m, --max-size <size>  Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: 25M]
+  -m0                    Shortcut for '-m 0' (unlimited file size, bypass gatekeeper)
+  -s, --skip-large       Skip files exceeding max-size threshold and transfer remaining files
+  -f, --force            Force transfer, completely bypassing large-file gatekeeper (equivalent to -m0)
+  --dry-run              Scan and list candidate files without actually transferring
 
 Examples:
-  am push                                # Push current repo to default counterpart node
-  am push node-a                         # Push current repo to node-a
-  am push gpu-01 -b dev                  # Push 'dev' branch to gpu-01`
+  am push                                # Push Git commits to default counterpart node
+  am push node-a                         # Push Git commits to node-a
+  am push -u .                           # Push all untracked files in current workspace
+  am push node-a -u ref/                 # Push untracked files under 'ref/' to node-a
+  am push -i target/                     # Push ignored 'target/' directory to default node
+  am push node-a -i dist/ -m0            # Push 'dist/' to node-a with unlimited size
+  am push -u . -s                        # Push untracked files skipping oversized files
+  am git push                            # Standard 'am git' syntax`
 
 const pullHelp = `Usage: am pull [node] [options]
+       am pull [node] -u <path...> [options]
+       am pull [node] -i <path...> [options]
+       am git pull [node] [options]
 
-Pull committed Git history of the current repository from a remote node.
+Pull Git commits, untracked files (-u), or ignored files (-i) from a remote node.
+If [node] is omitted, the default counterpart node for this workspace is used.
+
+Modes:
+  (default)              Pull committed Git history from remote node into current workspace
+  -u, --untracked        Pull uncommitted, non-ignored files (must specify target paths or '.')
+  -i, --ignored          Pull ignored files (e.g. build artifacts, target/) bypassing .gitignore
 
 Arguments:
   [node]                 Remote node name (optional if default node configured via 'am config node')
+                         NOTE: When using -u/-i, the node must be placed BEFORE the flag.
+  <path...>              One or more file or directory paths to synchronize (required for -u and -i)
+                         (Specify '.' to synchronize the entire workspace)
 
-Options:
+Git Mode Options:
   -b, --branch <name>    Branch to pull (defaults to current branch: HEAD)
   --rebase               Use rebase instead of fast-forward merge
-  -h, --help             Show this help message
+
+File / Transfer Options (for -u and -i):
+  --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
+  -m, --max-size <size>  Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: 25M]
+  -m0                    Shortcut for '-m 0' (unlimited file size, bypass gatekeeper)
+  -s, --skip-large       Skip files exceeding max-size threshold and transfer remaining files
+  -f, --force            Force transfer, completely bypassing large-file gatekeeper (equivalent to -m0)
+  --dry-run              Scan and list candidate files without transferring
 
 Examples:
-  am pull                                # Pull current project from default counterpart node
-  am pull node-a                         # Pull current project from node-a`
+  am pull                                # Pull Git commits from default counterpart node
+  am pull node-a                         # Pull Git commits from node-a
+  am pull -u .                           # Pull all untracked files from default node
+  am pull node-a -u ref/                 # Pull untracked files under 'ref/' from node-a
+  am pull -i target/                     # Pull ignored 'target/' directory from default node
+  am pull -i ref/ -m0                    # Pull 'ref/' bypassing size limit
+  am git pull                            # Standard 'am git' syntax`
 
 const untrackedHelp = `Usage: am untracked <direction> [node] [options]
 
@@ -503,6 +585,21 @@ func printHelp(args []string) {
 	switch cmd {
 	case "status", "s":
 		fmt.Println(statusHelp)
+	case "git":
+		if len(subArgs) > 0 {
+			switch subArgs[0] {
+			case "push":
+				fmt.Println(pushHelp)
+				return
+			case "pull":
+				fmt.Println(pullHelp)
+				return
+			case "compare":
+				fmt.Println(compareHelp)
+				return
+			}
+		}
+		fmt.Println(gitHelp)
 	case "config":
 		if len(subArgs) > 0 && (subArgs[0] == "node") {
 			fmt.Println(configNodeHelp)
@@ -534,6 +631,12 @@ func printHelp(args []string) {
 				return
 			case "rm", "del", "remove":
 				fmt.Println(nodeRmHelp)
+				return
+			case "grant":
+				fmt.Println(grantHelp)
+				return
+			case "revoke":
+				fmt.Println(revokeHelp)
 				return
 			}
 		}
@@ -631,6 +734,32 @@ func main() {
 	switch subCmd {
 	case "status", "s":
 		handleStatus(r, cfgMgr, subArgs, showHelp)
+	case "git":
+		if len(subArgs) == 0 {
+			if showHelp {
+				fmt.Println(gitHelp)
+				os.Exit(0)
+			}
+			fmt.Println(gitHelp)
+			return
+		}
+		gitSubCmd := subArgs[0]
+		gitArgs := subArgs[1:]
+		switch gitSubCmd {
+		case "push":
+			handlePush(r, cfgMgr, gitArgs, showHelp)
+		case "pull":
+			handlePull(r, cfgMgr, gitArgs, showHelp)
+		case "compare":
+			handleCompare(r, cfgMgr, gitArgs, showHelp)
+		default:
+			if gitSubCmd == "-h" || gitSubCmd == "--help" || showHelp {
+				fmt.Println(gitHelp)
+				os.Exit(0)
+			}
+			fmt.Fprintf(os.Stderr, "Error: unknown git command %q\n\n%s\n", gitSubCmd, gitHelp)
+			os.Exit(1)
+		}
 	case "config":
 		handleConfig(r, cfgMgr, subArgs, showHelp)
 	case "push":
@@ -646,7 +775,7 @@ func main() {
 	case "file":
 		handleFile(r, cfgMgr, subArgs, showHelp)
 	case "node":
-		handleNode(cfgMgr, subArgs, showHelp)
+		handleNode(r, cfgMgr, subArgs, showHelp)
 	case "grant":
 		handleGrant(r, cfgMgr, subArgs, showHelp)
 	case "revoke":
@@ -659,7 +788,7 @@ func main() {
 	}
 }
 
-func handleNode(cfg *config.Manager, args []string, globalHelp bool) {
+func handleNode(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
 	if len(args) == 0 {
 		fmt.Println(nodeHelp)
 		os.Exit(0)
@@ -677,6 +806,12 @@ func handleNode(cfg *config.Manager, args []string, globalHelp bool) {
 	}
 
 	switch action {
+	case "grant":
+		handleGrant(r, cfg, actionArgs, hasHelp)
+		return
+	case "revoke":
+		handleRevoke(r, cfg, actionArgs, hasHelp)
+		return
 	case "add":
 		if hasHelp {
 			fmt.Println(nodeAddHelp)
@@ -708,6 +843,20 @@ func handleNode(cfg *config.Manager, args []string, globalHelp bool) {
 		}
 		fmt.Printf("✅ Removed node %s from managed inventory.\n", nodeName)
 	case "list", "ls":
+		var hasAuthFlag bool
+		var authArgs []string
+		for _, a := range actionArgs {
+			if a == "-a" || a == "--auth" {
+				hasAuthFlag = true
+			} else {
+				authArgs = append(authArgs, a)
+			}
+		}
+		if hasAuthFlag {
+			handleListAuth(r, cfg, authArgs, hasHelp)
+			return
+		}
+
 		if hasHelp {
 			fmt.Println(nodeListHelp)
 			os.Exit(0)
@@ -1143,77 +1292,54 @@ func formatMissingNodeError(cfg *config.Manager, cmdName string) string {
 }
 
 func handlePush(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
-	var branch string
-	var noCheckout bool
-	var force bool
-	var positional []string
-
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "-h" || arg == "--help" || globalHelp {
-			fmt.Println(pushHelp)
-			os.Exit(0)
-		} else if arg == "--no-checkout" {
-			noCheckout = true
-		} else if arg == "-f" || arg == "--force" {
-			force = true
-		} else if arg == "-b" || arg == "--branch" {
-			if i+1 < len(args) {
-				branch = args[i+1]
-				i++
-			}
-		} else if strings.HasPrefix(arg, "-b=") || strings.HasPrefix(arg, "--branch=") {
-			parts := strings.SplitN(arg, "=", 2)
-			branch = parts[1]
-		} else if !strings.HasPrefix(arg, "-") {
-			positional = append(positional, arg)
-		}
-	}
-
-	ws, err := workspace.DetectContext()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
-	}
-
-	var node string
-	if len(positional) > 0 {
-		node = positional[0]
-	} else {
-		defaultNode, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
-		if defaultNode != "" {
-			node = defaultNode
-		} else {
-			fmt.Fprintf(os.Stderr, "Error: %s\n", formatMissingNodeError(cfg, "push"))
-			os.Exit(1)
-		}
-	}
-
-	s := syncer.New(r, ws)
-	opts := syncer.PushOptions{
-		Branch:     branch,
-		NoCheckout: noCheckout,
-		Force:      force,
-	}
-
-	if err := s.Push(node, opts); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
-	}
+	handleSync(r, cfg, "push", args, globalHelp)
 }
 
 func handlePull(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
+	handleSync(r, cfg, "pull", args, globalHelp)
+}
+
+func handleSync(r *runner.Runner, cfg *config.Manager, direction string, args []string, globalHelp bool) {
 	var branch string
+	var noCheckout bool
 	var rebase bool
-	var positional []string
+	var gitForce bool
+
+	var isUntracked bool
+	var isIgnored bool
+	var hasModeFlag bool
+	var activeModeFlag string
+
+	proto := "rsync"
+	maxSize := "25M"
+	var skipLarge bool
+	var forceFile bool
+	var dryRun bool
+	var hasHelp = globalHelp
+
+	var positionalBefore []string
+	var positionalAfter []string
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		if arg == "-h" || arg == "--help" || globalHelp {
-			fmt.Println(pullHelp)
-			os.Exit(0)
-		} else if arg == "--rebase" {
-			rebase = true
+		if arg == "-h" || arg == "--help" {
+			hasHelp = true
+		} else if arg == "-u" || arg == "--untracked" {
+			if isIgnored {
+				fmt.Fprintf(os.Stderr, "Error: cannot specify both '-u' (--untracked) and '-i' (--ignored) in the same command.\n")
+				os.Exit(1)
+			}
+			isUntracked = true
+			hasModeFlag = true
+			activeModeFlag = arg
+		} else if arg == "-i" || arg == "--ignored" {
+			if isUntracked {
+				fmt.Fprintf(os.Stderr, "Error: cannot specify both '-u' (--untracked) and '-i' (--ignored) in the same command.\n")
+				os.Exit(1)
+			}
+			isIgnored = true
+			hasModeFlag = true
+			activeModeFlag = arg
 		} else if arg == "-b" || arg == "--branch" {
 			if i+1 < len(args) {
 				branch = args[i+1]
@@ -1222,9 +1348,58 @@ func handlePull(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 		} else if strings.HasPrefix(arg, "-b=") || strings.HasPrefix(arg, "--branch=") {
 			parts := strings.SplitN(arg, "=", 2)
 			branch = parts[1]
+		} else if arg == "--no-checkout" {
+			noCheckout = true
+		} else if arg == "--rebase" {
+			rebase = true
+		} else if arg == "-f" || arg == "--force" {
+			gitForce = true
+			forceFile = true
+		} else if arg == "-m0" || arg == "-m=0" || arg == "--max-size=0" {
+			maxSize = "0"
+			forceFile = true
+		} else if arg == "-m" || arg == "--max-size" {
+			if i+1 < len(args) {
+				maxSize = args[i+1]
+				if maxSize == "0" {
+					forceFile = true
+				}
+				i++
+			}
+		} else if strings.HasPrefix(arg, "-m=") || strings.HasPrefix(arg, "--max-size=") {
+			parts := strings.SplitN(arg, "=", 2)
+			maxSize = parts[1]
+			if maxSize == "0" {
+				forceFile = true
+			}
+		} else if arg == "-s" || arg == "--skip-large" {
+			skipLarge = true
+		} else if arg == "--dry-run" {
+			dryRun = true
+		} else if arg == "--proto" {
+			if i+1 < len(args) {
+				proto = args[i+1]
+				i++
+			}
+		} else if strings.HasPrefix(arg, "--proto=") {
+			parts := strings.SplitN(arg, "=", 2)
+			proto = parts[1]
 		} else if !strings.HasPrefix(arg, "-") {
-			positional = append(positional, arg)
+			if !hasModeFlag {
+				positionalBefore = append(positionalBefore, arg)
+			} else {
+				positionalAfter = append(positionalAfter, arg)
+			}
 		}
+	}
+
+	if hasHelp {
+		if direction == "push" {
+			fmt.Println(pushHelp)
+		} else {
+			fmt.Println(pullHelp)
+		}
+		os.Exit(0)
 	}
 
 	ws, err := workspace.DetectContext()
@@ -1233,28 +1408,130 @@ func handlePull(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 		os.Exit(1)
 	}
 
-	var node string
-	if len(positional) > 0 {
-		node = positional[0]
-	} else {
-		defaultNode, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
-		if defaultNode != "" {
-			node = defaultNode
-		} else {
-			fmt.Fprintf(os.Stderr, "Error: %s\n", formatMissingNodeError(cfg, "pull"))
+	defaultNode, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
+
+	if hasModeFlag {
+		// -u 或 -i 模式: 验证 node 必须在 flag 之前，path 必须在 flag 之后
+		if len(positionalBefore) > 1 {
+			fmt.Fprintf(os.Stderr, "Error: unexpected argument %q before flag '%s'.\nWhen using %s, the remote node must precede the flag, followed by target paths:\n👉 Run: am %s %s %s %s\n",
+				positionalBefore[1], activeModeFlag, activeModeFlag, direction, positionalBefore[0], activeModeFlag, positionalBefore[1])
 			os.Exit(1)
 		}
+
+		var targetNode string
+		if len(positionalBefore) == 1 {
+			targetNode = positionalBefore[0]
+		} else {
+			if defaultNode == "" {
+				fmt.Fprintf(os.Stderr, "Error: %s\n", formatMissingNodeError(cfg, direction+" "+activeModeFlag))
+				os.Exit(1)
+			}
+			targetNode = defaultNode
+		}
+
+		if len(positionalAfter) == 0 {
+			fmt.Fprintf(os.Stderr, "Error: missing required path for flag '%s'.\nUsage: am %s [node] %s <path...>\n(To synchronize all files in workspace, specify '.')\n",
+				activeModeFlag, direction, activeModeFlag)
+			os.Exit(1)
+		}
+		paths := positionalAfter
+
+		if isUntracked {
+			mgr := untracked.New(r, ws)
+			opts := untracked.SyncOptions{
+				Direction: direction,
+				Node:      targetNode,
+				Paths:     paths,
+				Proto:     proto,
+				MaxSize:   maxSize,
+				SkipLarge: skipLarge,
+				Force:     forceFile,
+				DryRun:    dryRun,
+			}
+			if err := mgr.Sync(opts); err != nil {
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				os.Exit(1)
+			}
+			return
+		}
+
+		if isIgnored {
+			mgr := file.New(r, ws)
+			opts := file.SyncOptions{
+				Direction: direction,
+				Node:      targetNode,
+				Paths:     paths,
+				Proto:     proto,
+				MaxSize:   maxSize,
+				SkipLarge: skipLarge,
+				Force:     forceFile,
+				DryRun:    dryRun,
+			}
+			if err := mgr.Sync(opts); err != nil {
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				os.Exit(1)
+			}
+			return
+		}
+		return
+	}
+
+	// 纯 Git 提交同步模式
+	var targetNode string
+	if len(positionalBefore) == 0 {
+		if defaultNode == "" {
+			fmt.Fprintf(os.Stderr, "Error: %s\n", formatMissingNodeError(cfg, direction))
+			os.Exit(1)
+		}
+		targetNode = defaultNode
+	} else if len(positionalBefore) == 1 {
+		candidate := positionalBefore[0]
+		isRegistered := false
+		nodes, _ := cfg.LoadNodes()
+		for _, n := range nodes {
+			if n.Name == candidate {
+				isRegistered = true
+				break
+			}
+		}
+
+		if !isRegistered {
+			// 诊断检查: 是否是本地路径或带路径分隔符
+			localTarget := filepath.Join(ws.RepoRoot, candidate)
+			if _, err := os.Stat(localTarget); err == nil || candidate == "." || strings.Contains(candidate, "/") || strings.Contains(candidate, "\\") {
+				fmt.Fprintf(os.Stderr, "Error: %q is a local path, but Git %s only synchronizes branch commits.\n👉 Did you mean: am %s -i %s (ignored) or am %s -u %s (untracked)?\n",
+					candidate, direction, direction, candidate, direction, candidate)
+				os.Exit(1)
+			}
+		}
+		targetNode = candidate
+	} else {
+		// 传入了多个位置参数 (例如 am push node-a target/)
+		fmt.Fprintf(os.Stderr, "Error: Git %s only accepts [node], got multiple arguments: %v\n👉 Did you mean: am %s %s -i %s or am %s %s -u %s?\n",
+			direction, positionalBefore, direction, positionalBefore[0], strings.Join(positionalBefore[1:], " "), direction, positionalBefore[0], strings.Join(positionalBefore[1:], " "))
+		os.Exit(1)
 	}
 
 	s := syncer.New(r, ws)
-	opts := syncer.PullOptions{
-		Branch: branch,
-		Rebase: rebase,
-	}
-
-	if err := s.Pull(node, opts); err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
+	if direction == "push" {
+		opts := syncer.PushOptions{
+			Branch:     branch,
+			NoCheckout: noCheckout,
+			Force:      gitForce,
+		}
+		if err := s.Push(targetNode, opts); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+	} else {
+		opts := syncer.PullOptions{
+			Branch: branch,
+			Rebase: rebase,
+		}
+		if err := s.Pull(targetNode, opts); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
 	}
 }
 
@@ -1285,14 +1562,23 @@ func handleUntracked(r *runner.Runner, cfg *config.Manager, args []string, globa
 		} else if strings.HasPrefix(arg, "--proto=") {
 			parts := strings.SplitN(arg, "=", 2)
 			proto = parts[1]
+		} else if arg == "-m0" || arg == "-m=0" || arg == "--max-size=0" {
+			maxSize = "0"
+			force = true
 		} else if arg == "-m" || arg == "--max-size" {
 			if i+1 < len(args) {
 				maxSize = args[i+1]
+				if maxSize == "0" {
+					force = true
+				}
 				i++
 			}
 		} else if strings.HasPrefix(arg, "-m=") || strings.HasPrefix(arg, "--max-size=") {
 			parts := strings.SplitN(arg, "=", 2)
 			maxSize = parts[1]
+			if maxSize == "0" {
+				force = true
+			}
 		} else if !strings.HasPrefix(arg, "-") {
 			positional = append(positional, arg)
 		}
@@ -1331,8 +1617,12 @@ func handleUntracked(r *runner.Runner, cfg *config.Manager, args []string, globa
 	}
 
 	var node string
+	var paths []string
 	if len(positional) >= 2 {
 		node = positional[1]
+		if len(positional) > 2 {
+			paths = positional[2:]
+		}
 	} else {
 		defaultNode, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
 		if defaultNode != "" {
@@ -1347,6 +1637,7 @@ func handleUntracked(r *runner.Runner, cfg *config.Manager, args []string, globa
 	opts := untracked.SyncOptions{
 		Direction: direction,
 		Node:      node,
+		Paths:     paths,
 		Proto:     proto,
 		MaxSize:   maxSize,
 		SkipLarge: skipLarge,
@@ -1387,14 +1678,23 @@ func handleFile(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 		} else if strings.HasPrefix(arg, "--proto=") {
 			parts := strings.SplitN(arg, "=", 2)
 			proto = parts[1]
+		} else if arg == "-m0" || arg == "-m=0" || arg == "--max-size=0" {
+			maxSize = "0"
+			force = true
 		} else if arg == "-m" || arg == "--max-size" {
 			if i+1 < len(args) {
 				maxSize = args[i+1]
+				if maxSize == "0" {
+					force = true
+				}
 				i++
 			}
 		} else if strings.HasPrefix(arg, "-m=") || strings.HasPrefix(arg, "--max-size=") {
 			parts := strings.SplitN(arg, "=", 2)
 			maxSize = parts[1]
+			if maxSize == "0" {
+				force = true
+			}
 		} else if !strings.HasPrefix(arg, "-") {
 			positional = append(positional, arg)
 		}

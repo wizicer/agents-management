@@ -19,7 +19,8 @@ type SyncOptions struct {
 	Node      string   // 目标节点
 	Paths     []string // 要传输的目标文件或目录路径列表
 	Proto     string   // "rsync" 或 "tar" (默认: "rsync")
-	MaxSize   string   // 默认: "25M"
+	MaxSize   string   // 默认: "25M", 可指定 "0" 或 "unlimited" 解除限制
+	SkipLarge bool     // 略过超出大小限制的大文件继续传输其余文件
 	DryRun    bool
 }
 
@@ -95,17 +96,47 @@ func (m *FileManager) syncPush(opts SyncOptions, proto string, maxBytes int64, e
 	var totalSize int64
 	for _, fi := range candidateFiles {
 		totalSize += fi.SizeBytes
-		if fi.SizeBytes > maxBytes {
+		if maxBytes > 0 && fi.SizeBytes > maxBytes {
 			oversized = append(oversized, fi)
 		}
 	}
 
 	if len(oversized) > 0 {
-		fmt.Fprintf(os.Stderr, "\n❌ [LARGE FILE GATEKEEPER] %d file(s) exceed maximum threshold of %s:\n", len(oversized), opts.MaxSize)
-		for _, fi := range oversized {
-			fmt.Fprintf(os.Stderr, "   ⛔ %-40s %s (exceeds limit %s)\n", fi.RelPath, untracked.FormatBytes(fi.SizeBytes), opts.MaxSize)
+		if opts.SkipLarge {
+			var eligibleFiles []FileInfo
+			var skippedSize int64
+			oversizedMap := make(map[string]bool)
+			for _, fi := range oversized {
+				oversizedMap[fi.RelPath] = true
+				skippedSize += fi.SizeBytes
+			}
+			for _, fi := range candidateFiles {
+				if !oversizedMap[fi.RelPath] {
+					eligibleFiles = append(eligibleFiles, fi)
+				}
+			}
+
+			fmt.Fprintf(os.Stderr, "⚠️  [LARGE FILE GATEKEEPER] Skipped %d file(s) exceeding limit (%s):\n", len(oversized), opts.MaxSize)
+			for _, fi := range oversized {
+				fmt.Fprintf(os.Stderr, "   ⏭️  %-40s %s\n", fi.RelPath, untracked.FormatBytes(fi.SizeBytes))
+			}
+
+			if len(eligibleFiles) == 0 {
+				fmt.Println("ℹ️  No remaining files to transfer after skipping oversized files.")
+				return nil
+			}
+			candidateFiles = eligibleFiles
+			totalSize -= skippedSize
+		} else {
+			fmt.Fprintf(os.Stderr, "\n❌ Large-file pre-flight gatekeeper blocked push to %s:\n", opts.Node)
+			for _, fi := range oversized {
+				fmt.Fprintf(os.Stderr, "   ⛔ %-40s %s (exceeds limit %s)\n", fi.RelPath, untracked.FormatBytes(fi.SizeBytes), opts.MaxSize)
+			}
+			fmt.Fprintf(os.Stderr, "\n💡 Options to proceed:\n")
+			fmt.Fprintf(os.Stderr, "   • Override size limit:  re-run with '--max-size <size>' (e.g. '--max-size 100M' or '--max-size 0' for unlimited)\n")
+			fmt.Fprintf(os.Stderr, "   • Skip large files:     re-run with '--skip-large' to ignore oversized files and continue\n")
+			return fmt.Errorf("pre-flight check failed: %d file(s) exceed maximum allowed size (%s)", len(oversized), opts.MaxSize)
 		}
-		return fmt.Errorf("transfer aborted: please adjust --max-size if you intend to transfer these large files")
 	}
 
 	if opts.DryRun {
@@ -234,17 +265,47 @@ func (m *FileManager) syncPull(opts SyncOptions, proto string, maxBytes int64, e
 	var totalSize int64
 	for _, fi := range candidateFiles {
 		totalSize += fi.SizeBytes
-		if fi.SizeBytes > maxBytes {
+		if maxBytes > 0 && fi.SizeBytes > maxBytes {
 			oversized = append(oversized, fi)
 		}
 	}
 
 	if len(oversized) > 0 {
-		fmt.Fprintf(os.Stderr, "❌ Large-file pre-flight gatekeeper blocked pull from %s:\n", opts.Node)
-		for _, fi := range oversized {
-			fmt.Fprintf(os.Stderr, "   ⛔ %-40s %s (exceeds limit %s)\n", fi.RelPath, untracked.FormatBytes(fi.SizeBytes), opts.MaxSize)
+		if opts.SkipLarge {
+			var eligibleFiles []FileInfo
+			var skippedSize int64
+			oversizedMap := make(map[string]bool)
+			for _, fi := range oversized {
+				oversizedMap[fi.RelPath] = true
+				skippedSize += fi.SizeBytes
+			}
+			for _, fi := range candidateFiles {
+				if !oversizedMap[fi.RelPath] {
+					eligibleFiles = append(eligibleFiles, fi)
+				}
+			}
+
+			fmt.Fprintf(os.Stderr, "⚠️  [LARGE FILE GATEKEEPER] Skipped %d file(s) exceeding limit (%s):\n", len(oversized), opts.MaxSize)
+			for _, fi := range oversized {
+				fmt.Fprintf(os.Stderr, "   ⏭️  %-40s %s\n", fi.RelPath, untracked.FormatBytes(fi.SizeBytes))
+			}
+
+			if len(eligibleFiles) == 0 {
+				fmt.Println("ℹ️  No remaining files to transfer after skipping oversized files.")
+				return nil
+			}
+			candidateFiles = eligibleFiles
+			totalSize -= skippedSize
+		} else {
+			fmt.Fprintf(os.Stderr, "❌ Large-file pre-flight gatekeeper blocked pull from %s:\n", opts.Node)
+			for _, fi := range oversized {
+				fmt.Fprintf(os.Stderr, "   ⛔ %-40s %s (exceeds limit %s)\n", fi.RelPath, untracked.FormatBytes(fi.SizeBytes), opts.MaxSize)
+			}
+			fmt.Fprintf(os.Stderr, "\n💡 Options to proceed:\n")
+			fmt.Fprintf(os.Stderr, "   • Override size limit:  re-run with '--max-size <size>' (e.g. '--max-size 100M' or '--max-size 0' for unlimited)\n")
+			fmt.Fprintf(os.Stderr, "   • Skip large files:     re-run with '--skip-large' to ignore oversized files and continue\n")
+			return fmt.Errorf("pre-flight check failed: %d file(s) exceed maximum allowed size (%s)", len(oversized), opts.MaxSize)
 		}
-		return fmt.Errorf("pre-flight check failed: %d file(s) exceed maximum allowed size (%s)", len(oversized), opts.MaxSize)
 	}
 
 	if opts.DryRun {
@@ -259,8 +320,8 @@ func (m *FileManager) syncPull(opts SyncOptions, proto string, maxBytes int64, e
 	if env.IsWindows || proto == "tar" {
 		if env.IsWindows {
 			var tarArgs []string
-			for _, p := range relPaths {
-				tarArgs = append(tarArgs, fmt.Sprintf("'%s'", p))
+			for _, fi := range candidateFiles {
+				tarArgs = append(tarArgs, fmt.Sprintf("'%s'", fi.RelPath))
 			}
 			tarPullCmd := fmt.Sprintf("ssh %s \"powershell -NoProfile -Command \\\"Set-Location '%s'; tar -cf - %s\\\"\" | tar -xf - -C %s/", opts.Node, remoteWorkDir, strings.Join(tarArgs, " "), m.WS.RepoRoot)
 			_, err := m.Runner.RunLocal(m.WS.RepoRoot, "bash", "-c", tarPullCmd)
@@ -269,8 +330,8 @@ func (m *FileManager) syncPull(opts SyncOptions, proto string, maxBytes int64, e
 			}
 		} else {
 			var tarArgs []string
-			for _, p := range relPaths {
-				tarArgs = append(tarArgs, fmt.Sprintf("%q", p))
+			for _, fi := range candidateFiles {
+				tarArgs = append(tarArgs, fmt.Sprintf("%q", fi.RelPath))
 			}
 			tarPullCmd := fmt.Sprintf("ssh %s \"cd %s && tar -cf - %s\" | tar -xf - -C %s/", opts.Node, remoteWorkDir, strings.Join(tarArgs, " "), m.WS.RepoRoot)
 			_, err := m.Runner.RunLocal(m.WS.RepoRoot, "bash", "-c", tarPullCmd)

@@ -331,7 +331,8 @@ Arguments:
 
 Options:
   --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
-  --max-size <size>      Maximum allowed single file size (e.g. 10M, 25M, 50M) [default: 25M]
+  --max-size <size>      Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: 25M]
+  --skip-large           Skip files exceeding max-size threshold and transfer remaining files
   --dry-run              Scan and list candidate files without actually transferring
   -h, --help             Show this help message
 
@@ -339,6 +340,7 @@ Examples:
   am untracked push                      # Push untracked files to default node via rsync
   am untracked push node-a               # Push untracked files to node-a via rsync
   am untracked push --proto tar          # Push untracked files to default node via tar stream
+  am untracked pull --skip-large         # Pull untracked files while skipping oversized files
   am untracked pull --dry-run            # Preview untracked files from default node
 
 Use 'am untracked <direction> --help' for details on a specific direction.`
@@ -355,13 +357,15 @@ Arguments:
 
 Options:
   --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
-  --max-size <size>      Maximum allowed single file size (e.g. 10M, 25M, 50M) [default: 25M]
+  --max-size <size>      Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: 25M]
+  --skip-large           Skip files exceeding max-size threshold and transfer remaining files
   --dry-run              Scan and list candidate files without actually transferring
   -h, --help             Show this help message
 
 Examples:
   am untracked push                      # Push untracked files to default node via rsync
   am untracked push node-a               # Push untracked files via rsync
+  am untracked push --skip-large         # Push untracked files skipping oversized files
   am untracked push --proto tar          # Push untracked files via tar stream pipe
   am untracked push --dry-run            # Preview untracked candidate files without transferring`
 
@@ -377,13 +381,15 @@ Arguments:
 
 Options:
   --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
-  --max-size <size>      Maximum allowed single file size (e.g. 10M, 25M, 50M) [default: 25M]
+  --max-size <size>      Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: 25M]
+  --skip-large           Skip files exceeding max-size threshold and transfer remaining files
   --dry-run              Scan and list candidate files without actually transferring
   -h, --help             Show this help message
 
 Examples:
   am untracked pull                      # Pull untracked files from default node
   am untracked pull node-a               # Pull untracked files from node-a
+  am untracked pull --skip-large         # Pull untracked files skipping oversized files
   am untracked pull --dry-run            # Preview remote untracked files without transferring`
 
 const fileHelp = `Usage: am file <direction> [node] <path...> [options]
@@ -400,7 +406,8 @@ Arguments:
 
 Options:
   --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
-  --max-size <size>      Maximum allowed single file size (e.g. 10M, 25M, 100M) [default: 25M]
+  --max-size <size>      Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: 25M]
+  --skip-large           Skip files exceeding max-size threshold and transfer remaining files
   --dry-run              Scan and list candidate files without actually transferring
   -h, --help             Show this help message
 
@@ -410,7 +417,9 @@ Examples:
   am file push dist/ build/app.bin       # Push multiple directories and files to default node
   am file push target --proto tar        # Push via tar pipe stream
   am file push target --max-size 100M    # Allow larger files up to 100MB
+  am file push target --max-size 0       # Unlimited file size
   am file pull target                    # Pull remote 'target' folder from default node
+  am file pull ref --skip-large          # Pull remote 'ref' folder while skipping oversized files
   am file pull node-a target --dry-run   # Preview remote files before pulling
 
 Use 'am file <direction> --help' for details on a specific direction.`
@@ -427,7 +436,8 @@ Arguments:
 
 Options:
   --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
-  --max-size <size>      Maximum allowed single file size [default: 25M]
+  --max-size <size>      Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: 25M]
+  --skip-large           Skip files exceeding max-size threshold and transfer remaining files
   --dry-run              Scan and list candidate files without transferring
   -h, --help             Show this help message
 
@@ -435,6 +445,8 @@ Examples:
   am file push target                    # Push 'target' directory to default node
   am file push node-a target             # Push 'target' directory to node-a
   am file push dist/ build/app.bin       # Push multiple directories and files
+  am file push target --skip-large       # Push files skipping oversized items
+  am file push target --max-size 100M    # Allow larger files up to 100MB
   am file push target --dry-run          # Preview candidate files without transferring`
 
 const filePullHelp = `Usage: am file pull [node] <path...> [options]
@@ -449,13 +461,16 @@ Arguments:
 
 Options:
   --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
-  --max-size <size>      Maximum allowed single file size [default: 25M]
+  --max-size <size>      Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: 25M]
+  --skip-large           Skip files exceeding max-size threshold and transfer remaining files
   --dry-run              Scan and list candidate files without transferring
   -h, --help             Show this help message
 
 Examples:
   am file pull target                    # Pull 'target' directory from default node
   am file pull node-a target             # Pull 'target' directory from node-a
+  am file pull ref --skip-large          # Pull files skipping oversized items
+  am file pull ref --max-size 100M       # Pull with higher size limit
   am file pull target --dry-run          # Preview remote files without transferring`
 
 // printHelp 根据提供的完整参数链路由打印最具体的帮助文档
@@ -1230,6 +1245,7 @@ func handleUntracked(r *runner.Runner, cfg *config.Manager, args []string, globa
 	proto := "rsync"
 	maxSize := "25M"
 	var dryRun bool
+	var skipLarge bool
 	var hasHelp = globalHelp
 	var positional []string
 
@@ -1239,6 +1255,8 @@ func handleUntracked(r *runner.Runner, cfg *config.Manager, args []string, globa
 			hasHelp = true
 		} else if arg == "--dry-run" {
 			dryRun = true
+		} else if arg == "--skip-large" {
+			skipLarge = true
 		} else if arg == "--proto" {
 			if i+1 < len(args) {
 				proto = args[i+1]
@@ -1311,6 +1329,7 @@ func handleUntracked(r *runner.Runner, cfg *config.Manager, args []string, globa
 		Node:      node,
 		Proto:     proto,
 		MaxSize:   maxSize,
+		SkipLarge: skipLarge,
 		DryRun:    dryRun,
 	}
 
@@ -1324,6 +1343,7 @@ func handleFile(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 	proto := "rsync"
 	maxSize := "25M"
 	var dryRun bool
+	var skipLarge bool
 	var hasHelp = globalHelp
 	var positional []string
 
@@ -1333,6 +1353,8 @@ func handleFile(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 			hasHelp = true
 		} else if arg == "--dry-run" {
 			dryRun = true
+		} else if arg == "--skip-large" {
+			skipLarge = true
 		} else if arg == "--proto" {
 			if i+1 < len(args) {
 				proto = args[i+1]
@@ -1441,6 +1463,7 @@ func handleFile(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 		Paths:     paths,
 		Proto:     proto,
 		MaxSize:   maxSize,
+		SkipLarge: skipLarge,
 		DryRun:    dryRun,
 	}
 

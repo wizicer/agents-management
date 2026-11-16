@@ -15,6 +15,9 @@ func TestParseByteSize(t *testing.T) {
 		{"500K", 500 * 1024},
 		{"1G", 1024 * 1024 * 1024},
 		{"1024B", 1024},
+		{"0", 0},
+		{"none", 0},
+		{"unlimited", 0},
 	}
 
 	for _, tt := range tests {

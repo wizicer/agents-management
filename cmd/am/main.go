@@ -26,7 +26,7 @@ const rootHelp = `Usage: am <command> [arguments] [options]
 Agents Management (am) - Distributed workspace synchronization & trust management tool.
 
 Status & Synchronization Commands:
-  status       Display relationship, upstream/downstream commits, and sync status with remote node
+  status, s    Display relationship, upstream/downstream commits, and sync status with remote node
   push         Push Git commits to remote node (node optional if default node is configured)
   pull         Pull Git commits from remote node (node optional if default node is configured)
   compare      Compare Git status and untracked files between current workspace and remote
@@ -54,9 +54,13 @@ Global Options:
 Use 'am <command> --help' for detailed information about a specific command.`
 
 const statusHelp = `Usage: am status [node] [options]
+       am s [node] [options]
 
 Display comprehensive relationship, upstream/downstream state, and sync status with remote node.
 If [node] is omitted, am inspects against the default counterpart node configured via 'am config node'.
+
+Aliases:
+  status, s
 
 Arguments:
   [node]                 Remote node name configured in ~/.ssh/config (optional if default node is set)
@@ -465,7 +469,7 @@ func printHelp(args []string) {
 	subArgs := args[1:]
 
 	switch cmd {
-	case "status":
+	case "status", "s":
 		fmt.Println(statusHelp)
 	case "config":
 		if len(subArgs) > 0 && (subArgs[0] == "node") {
@@ -593,7 +597,7 @@ func main() {
 	}
 
 	switch subCmd {
-	case "status":
+	case "status", "s":
 		handleStatus(r, cfgMgr, subArgs, showHelp)
 	case "config":
 		handleConfig(r, cfgMgr, subArgs, showHelp)

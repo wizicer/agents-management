@@ -143,10 +143,12 @@ func (c *Comparator) CompareNode(target string) *NodeCompareResult {
 		return res
 	}
 
-	if env.IsWindows {
-		res.RemoteOS = "Windows"
+	if env.OS != "" {
+		res.RemoteOS = env.OS
+	} else if env.IsWindows {
+		res.RemoteOS = "windows"
 	} else {
-		res.RemoteOS = "POSIX"
+		res.RemoteOS = "posix"
 	}
 
 	remoteWorkDir := customRemotePath
@@ -320,11 +322,16 @@ git status --porcelain -uall | Select-String '^\?\? ' | ForEach-Object {
 
 	// POSIX
 	shScript := fmt.Sprintf(`sh -c '
-if [ ! -d "%s" ]; then
+d="%s"
+case "$d" in
+  "~"/*) d="$HOME/${d#\~/}" ;;
+  "~") d="$HOME" ;;
+esac
+if [ ! -d "$d" ]; then
 	echo "---AM_NOT_FOUND---"
 	exit 0
 fi
-cd "%s" || exit 1
+cd "$d" || exit 1
 b=$(git branch --show-current 2>/dev/null)
 [ -z "$b" ] && b="HEAD"
 c=$(git log -1 --format="%%H|||%%h|||%%s|||%%cI|||%%ct" HEAD 2>/dev/null)
@@ -336,7 +343,7 @@ echo "---AM_MODIFIED---"
 git status --porcelain 2>/dev/null | grep -v "^\?\? " || true
 echo "---AM_UNTRACKED---"
 git status --porcelain -uall 2>/dev/null | grep "^\?\? " | cut -c4- | while IFS= read -r f; do [ -f "$f" ] && wc -c < "$f" | tr -d " " | tr "\n" " " && echo "$f"; done || true
-'`, remoteWorkDir, remoteWorkDir)
+'`, remoteWorkDir)
 
 	res, err := c.Runner.RunSSH(node, shScript)
 	if err != nil {

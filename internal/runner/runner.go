@@ -27,6 +27,7 @@ type Result struct {
 
 // NodeEnv 记录目标节点的操作系统与运行时特征
 type NodeEnv struct {
+	OS        string // 操作系统标识 (如 "darwin", "linux", "windows")
 	IsWindows bool
 	GitShPath string // Windows 环境下 Git 的 sh.exe 路径 (用于绕过 OpenSSH 单引号缺陷)
 }
@@ -170,9 +171,12 @@ func (r *Runner) DetectNodeEnv(node string) (*NodeEnv, error) {
 	// 尝试运行 uname -s 探测 POSIX 系统 (Linux / macOS / FreeBSD / OpenBSD / SunOS 等)
 	res, err := r.RunSSH(node, "uname -s")
 	if err == nil {
-		out := strings.ToLower(res.Stdout)
+		out := strings.ToLower(strings.TrimSpace(res.Stdout))
 		if out != "" && !strings.Contains(out, "windows") && !strings.Contains(out, "mingw") && !strings.Contains(out, "msys") && !strings.Contains(out, "cygwin") {
-			return &NodeEnv{IsWindows: false}, nil
+			return &NodeEnv{
+				OS:        out,
+				IsWindows: false,
+			}, nil
 		}
 	}
 
@@ -185,6 +189,7 @@ func (r *Runner) DetectNodeEnv(node string) (*NodeEnv, error) {
 			shPath = `C:\Program Files\Git\bin\sh.exe`
 		}
 		return &NodeEnv{
+			OS:        "windows",
 			IsWindows: true,
 			GitShPath: shPath,
 		}, nil

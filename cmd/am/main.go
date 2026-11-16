@@ -31,7 +31,7 @@ Status & Synchronization Commands:
   pull         Pull Git commits from remote node (node optional if default node is configured)
   compare      Compare Git status and untracked files between current workspace and remote
   untracked    Synchronize uncommitted & non-ignored files with large-file gatekeeper
-  file, f      Transfer arbitrary files or directories (ignoring .gitignore) with large-file gatekeeper
+  file         Transfer arbitrary files or directories (ignoring .gitignore) with large-file gatekeeper
 
 Agent Session Commands:
   session      Inspect which local Agent sessions (Antigravity, Codex, Devin) operated on current project
@@ -403,15 +403,11 @@ Examples:
   am untracked pull --dry-run            # Preview remote untracked files without transferring`
 
 const fileHelp = `Usage: am file <direction> [node] <path...> [options]
-       am f <direction> [node] <path...> [options]
 
 Transfer arbitrary files or directories between local and remote workspace.
 Unlike 'am untracked', this command does NOT respect .gitignore, allowing
 transfer of build artifacts (e.g. target/, dist/), caches, or private configs.
 Shares the large-file pre-flight gatekeeper and dual-protocol transfer mechanisms.
-
-Aliases:
-  file, f
 
 Arguments:
   <direction>            Transfer direction: 'push' (local -> remote) or 'pull' (remote -> local)
@@ -428,7 +424,6 @@ Options:
 
 Examples:
   am file push target                    # Push 'target' folder to default counterpart node
-  am f push target                       # Using 'f' alias
   am file push node-a target             # Push 'target' folder to node-a
   am file push dist/ build/app.bin       # Push multiple directories and files to default node
   am file push target -s                 # Push skipping oversized files
@@ -443,7 +438,6 @@ Examples:
 Use 'am file <direction> --help' for details on a specific direction.`
 
 const filePushHelp = `Usage: am file push [node] <path...> [options]
-       am f push [node] <path...> [options]
 
 Push arbitrary files or directories from current repository to a remote node.
 Ignores .gitignore so build directories (like target/) can be fully transferred.
@@ -463,7 +457,7 @@ Options:
 
 Examples:
   am file push target                    # Push 'target' directory to default node
-  am f push target -s                    # Push skipping oversized files
+  am file push target -s                 # Push skipping oversized files
   am file push target -f                 # Force push bypassing size limits
   am file push target -m 100M            # Allow larger files up to 100MB
   am file push node-a target             # Push 'target' directory to node-a
@@ -471,7 +465,6 @@ Examples:
   am file push target --dry-run          # Preview candidate files without transferring`
 
 const filePullHelp = `Usage: am file pull [node] <path...> [options]
-       am f pull [node] <path...> [options]
 
 Pull arbitrary files or directories from a remote node into current repository.
 Ignores .gitignore so build directories (like target/) can be retrieved.
@@ -491,7 +484,7 @@ Options:
 
 Examples:
   am file pull target                    # Pull 'target' directory from default node
-  am f pull ref -s                       # Pull files skipping oversized items
+  am file pull ref -s                    # Pull files skipping oversized items
   am file pull ref -f                    # Force pull all files bypassing size limits
   am file pull ref -m 100M               # Pull with higher size limit
   am file pull node-a target             # Pull 'target' directory from node-a
@@ -557,7 +550,7 @@ func printHelp(args []string) {
 			}
 		}
 		fmt.Println(untrackedHelp)
-	case "file", "f":
+	case "file":
 		if len(subArgs) > 0 {
 			switch subArgs[0] {
 			case "push":
@@ -650,7 +643,7 @@ func main() {
 		handleSession(r, subArgs, showHelp)
 	case "untracked":
 		handleUntracked(r, cfgMgr, subArgs, showHelp)
-	case "file", "f":
+	case "file":
 		handleFile(r, cfgMgr, subArgs, showHelp)
 	case "node":
 		handleNode(cfgMgr, subArgs, showHelp)

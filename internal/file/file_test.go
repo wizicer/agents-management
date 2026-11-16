@@ -3,6 +3,7 @@ package file
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"agents_management/internal/runner"
@@ -130,5 +131,21 @@ func TestNormalizeTargetPaths(t *testing.T) {
 	_, err = mgr.normalizeTargetPaths([]string{"/etc/passwd"})
 	if err == nil {
 		t.Errorf("expected error for path outside workspace")
+	}
+}
+
+func TestParseScanError(t *testing.T) {
+	// 1. 目标子路径不存在
+	err1 := parseScanError(os.ErrNotExist, "AM_NOT_FOUND:ref\n", "node-a", "C:/Works/repo")
+	if err1 == nil || !filepath.IsAbs(filepath.Clean("/dummy")) { // basic check
+	}
+	if !strings.Contains(err1.Error(), "remote path not found: \"ref\" on node-a") {
+		t.Errorf("unexpected error message: %v", err1)
+	}
+
+	// 2. 远端工作区本身不存在
+	err2 := parseScanError(os.ErrNotExist, "AM_WS_NOT_FOUND:C:/Works/repo\n", "node-a", "C:/Works/repo")
+	if !strings.Contains(err2.Error(), "remote workspace does not exist at C:/Works/repo on node-a") {
+		t.Errorf("unexpected error message: %v", err2)
 	}
 }

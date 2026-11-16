@@ -237,10 +237,34 @@ func (m *FileManager) syncPull(opts SyncOptions, proto string, maxBytes int64, e
 		for _, p := range relPaths {
 			quoted = append(quoted, fmt.Sprintf("'%s'", p))
 		}
-		scanScript := fmt.Sprintf(`powershell -NoProfile -Command "Set-Location '%s'; $paths = @(%s); foreach ($p in $paths) { if (-not (Test-Path $p)) { Write-Error \"Remote path not found: $p\"; exit 2 }; if ((Get-Item $p) -is [System.IO.DirectoryInfo]) { Get-ChildItem -Path $p -Recurse -File | ForEach-Object { $rel = Resolve-Path -Relative $_.FullName; $rel = $rel.TrimStart('.\').Replace('\', '/'); \"$($_.Length) $rel\" } } else { $item = Get-Item $p; $rel = Resolve-Path -Relative $item.FullName; $rel = $rel.TrimStart('.\').Replace('\', '/'); \"$($item.Length) $rel\" } }"`, remoteWorkDir, strings.Join(quoted, ", "))
-		res, err := m.Runner.RunSSH(opts.Node, scanScript)
+		psScript := fmt.Sprintf(`$ws = '%s'
+if (-not (Test-Path $ws)) {
+    [Console]::Error.WriteLine("AM_WS_NOT_FOUND:" + $ws)
+    exit 3
+}
+Set-Location $ws
+$paths = @(%s)
+foreach ($p in $paths) {
+    if (-not (Test-Path $p)) {
+        [Console]::Error.WriteLine("AM_NOT_FOUND:" + $p)
+        exit 2
+    }
+    if ((Get-Item $p) -is [System.IO.DirectoryInfo]) {
+        Get-ChildItem -Path $p -Recurse -File | ForEach-Object {
+            $rel = Resolve-Path -Relative $_.FullName
+            $rel = $rel.TrimStart('.\').Replace('\', '/')
+            "$($_.Length) $rel"
+        }
+    } else {
+        $item = Get-Item $p
+        $rel = Resolve-Path -Relative $item.FullName
+        $rel = $rel.TrimStart('.\').Replace('\', '/')
+        "$($item.Length) $rel"
+    }
+}`, remoteWorkDir, strings.Join(quoted, ", "))
+		res, err := m.Runner.RunPowerShell(opts.Node, psScript)
 		if err != nil {
-			return fmt.Errorf("failed to scan remote path on Windows node %s:\n%s\n%w", opts.Node, res.Stderr, err)
+			return parseScanError(err, res.Stderr, opts.Node, remoteWorkDir)
 		}
 		candidateFiles = parseRemoteFileList(res.Stdout)
 	} else {
@@ -253,10 +277,32 @@ func (m *FileManager) syncPull(opts SyncOptions, proto string, maxBytes int64, e
 		for _, p := range relPaths {
 			escapedPaths = append(escapedPaths, fmt.Sprintf("%q", p))
 		}
-		scanScript := fmt.Sprintf(`cd %s && for p in %s; do if [ ! -e "$p" ]; then echo "Remote path not found: $p" >&2; exit 2; fi; if [ -d "$p" ]; then find "$p" -type f | while IFS= read -r f; do wc -c < "$f" | tr -d ' ' | tr '\n' ' ' && echo "$f"; done; else wc -c < "$p" | tr -d ' ' | tr '\n' ' ' && echo "$p"; fi; done`, remoteWorkDir, strings.Join(escapedPaths, " "))
+		scanScript := fmt.Sprintf(`sh -c '
+d="%s"
+case "$d" in
+  "~"/*) d="$HOME/${d#\~/}" ;;
+  "~") d="$HOME" ;;
+esac
+if [ ! -d "$d" ]; then
+    echo "AM_WS_NOT_FOUND:$d" >&2
+    exit 3
+fi
+cd "$d" || exit 3
+for p in %s; do
+    if [ ! -e "$p" ]; then
+        echo "AM_NOT_FOUND:$p" >&2
+        exit 2
+    fi
+    if [ -d "$p" ]; then
+        find "$p" -type f | while IFS= read -r f; do wc -c < "$f" | tr -d " " | tr "\n" " " && echo "$f"; done
+    else
+        wc -c < "$p" | tr -d " " | tr "\n" " " && echo "$p"
+    fi
+done
+'`, remoteWorkDir, strings.Join(escapedPaths, " "))
 		res, err := m.Runner.RunSSH(opts.Node, scanScript)
 		if err != nil {
-			return fmt.Errorf("failed to scan remote path on %s:\n%s\n%w", opts.Node, res.Stderr, err)
+			return parseScanError(err, res.Stderr, opts.Node, remoteWorkDir)
 		}
 		candidateFiles = parseRemoteFileList(res.Stdout)
 	}
@@ -518,4 +564,27 @@ func parseRemoteFileList(stdout string) []FileInfo {
 	})
 
 	return files
+}
+
+// parseScanError 提炼远端文件扫描时的结构化错误并输出友好提示
+func parseScanError(err error, stderr, node, remoteWorkDir string) error {
+	for _, line := range strings.Split(stderr, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "AM_WS_NOT_FOUND:") {
+			wsPath := strings.TrimPrefix(line, "AM_WS_NOT_FOUND:")
+			return fmt.Errorf("remote workspace does not exist at %s on %s\n💡 Run 'am push %s' to initialize and synchronize this repository", wsPath, node, node)
+		}
+		if strings.HasPrefix(line, "AM_NOT_FOUND:") {
+			notFoundPath := strings.TrimPrefix(line, "AM_NOT_FOUND:")
+			return fmt.Errorf("remote path not found: %q on %s (at %s/%s)", notFoundPath, node, remoteWorkDir, notFoundPath)
+		}
+	}
+
+	cleanErr := strings.TrimSpace(stderr)
+	if cleanErr == "" {
+		cleanErr = err.Error()
+	} else if idx := strings.Index(cleanErr, "\n"); idx > 0 {
+		cleanErr = strings.TrimSpace(cleanErr[:idx])
+	}
+	return fmt.Errorf("failed to scan remote path on %s: %s", node, cleanErr)
 }

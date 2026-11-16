@@ -10,6 +10,7 @@ import (
 	"agents_management/internal/auth"
 	"agents_management/internal/compare"
 	"agents_management/internal/config"
+	"agents_management/internal/evac"
 	"agents_management/internal/file"
 	"agents_management/internal/runner"
 	"agents_management/internal/session"
@@ -301,9 +302,10 @@ Commands:
   push [node] [options]       Push Git commits, untracked files (-u), or ignored files (-i)
   pull [node] [options]       Pull Git commits, untracked files (-u), or ignored files (-i)
   compare [node] [options]    Compare Git status and untracked files with remote node
+  evac [node] [options]       Safely evacuate remote workspace to .trash with metadata (alias: evacuate)
 
 Aliases:
-  'am push', 'am pull', and 'am compare' can be run directly as top-level shortcuts.
+  'am push' and 'am pull' can be run directly as top-level shortcuts.
 
 Examples:
   am git push                            # Push Git commits to default counterpart node
@@ -311,8 +313,38 @@ Examples:
   am git push -i target/                 # Push ignored files under 'target/'
   am git pull node-a                     # Pull Git commits from node-a
   am git compare                         # Compare workspace status with default node
+  am git evac                            # Evacuate current workspace on default counterpart node
+  am git evac node-a -f                  # Force evacuate workspace on node-a
 
 Use 'am git <command> --help' for details on a specific command.`
+
+const gitEvacHelp = `Usage: am git evac [node] [options]
+       am git evacuate [node] [options]
+
+Safely evacuate and clean up the current project workspace on a remote node.
+Moves the remote workspace directory into ~/Works/.trash (or C:/Works/.trash)
+and records evacuation timestamp and details in .trash/metadata.json for future LRU deletion.
+
+Pre-flight Safety Gatekeeper:
+  If the remote workspace has uncommitted changes (dirty working tree) or unmerged
+  commits (remote ahead/diverged), evacuation is strictly blocked unless '-f' is provided.
+
+Arguments:
+  [node]                 Remote node name (optional if default node configured via 'am config node')
+
+Options:
+  -f, --force            Force evacuation even if remote has uncommitted changes or ahead commits
+  --dry-run              Preview evacuation actions without actually moving files
+  -h, --help             Show this help message
+
+Aliases:
+  evac, evacuate
+
+Examples:
+  am git evac                            # Evacuate current workspace on default counterpart node
+  am git evac node-a                     # Evacuate current workspace on node-a
+  am git evac node-a -f                  # Force evacuate despite uncommitted changes
+  am git evac node-a --dry-run           # Preview evacuation destination and metadata`
 
 const pushHelp = `Usage: am push [node] [options]
        am push [node] -u <path...> [options]
@@ -593,6 +625,9 @@ func printHelp(args []string) {
 			case "compare":
 				fmt.Println(compareHelp)
 				return
+			case "evac", "evacuate":
+				fmt.Println(gitEvacHelp)
+				return
 			}
 		}
 		fmt.Println(gitHelp)
@@ -606,6 +641,8 @@ func printHelp(args []string) {
 		fmt.Println(pushHelp)
 	case "pull":
 		fmt.Println(pullHelp)
+	case "evac", "evacuate":
+		fmt.Println(gitEvacHelp)
 	case "session", "sessions":
 		fmt.Println(sessionHelp)
 	case "grant":
@@ -720,6 +757,8 @@ func main() {
 			handlePull(r, cfgMgr, gitArgs, showHelp)
 		case "compare":
 			handleCompare(r, cfgMgr, gitArgs, showHelp)
+		case "evac", "evacuate":
+			handleEvac(r, cfgMgr, gitArgs, showHelp)
 		default:
 			if gitSubCmd == "-h" || gitSubCmd == "--help" || showHelp {
 				fmt.Println(gitHelp)
@@ -734,6 +773,8 @@ func main() {
 		handlePush(r, cfgMgr, subArgs, showHelp)
 	case "pull":
 		handlePull(r, cfgMgr, subArgs, showHelp)
+	case "evac", "evacuate":
+		handleEvac(r, cfgMgr, subArgs, showHelp)
 	case "session", "sessions":
 		handleSession(r, subArgs, showHelp)
 	case "node":
@@ -1036,6 +1077,54 @@ func handleCompare(r *runner.Runner, cfg *config.Manager, args []string, globalH
 
 	cmp := compare.New(r, ws, cfg)
 	if err := cmp.Compare(target, jsonOutput); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func handleEvac(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
+	var force bool
+	var dryRun bool
+	var positional []string
+	hasHelp := globalHelp
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "-h" || arg == "--help" {
+			hasHelp = true
+		} else if arg == "-f" || arg == "--force" {
+			force = true
+		} else if arg == "--dry-run" {
+			dryRun = true
+		} else if !strings.HasPrefix(arg, "-") {
+			positional = append(positional, arg)
+		}
+	}
+
+	if hasHelp {
+		fmt.Println(gitEvacHelp)
+		os.Exit(0)
+	}
+
+	ws, err := workspace.DetectContext()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+
+	var targetNode string
+	if len(positional) > 0 {
+		targetNode = positional[0]
+	}
+
+	mgr := evac.New(r, ws, cfg)
+	opts := evac.EvacOptions{
+		Node:   targetNode,
+		Force:  force,
+		DryRun: dryRun,
+	}
+
+	if err := mgr.Evacuate(opts); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}

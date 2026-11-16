@@ -1,6 +1,9 @@
 package syncer
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"agents_management/internal/runner"
@@ -30,5 +33,78 @@ func TestPullOptions(t *testing.T) {
 	}
 	if opts.Branch != "feature-1" || !opts.Rebase {
 		t.Fatalf("unexpected PullOptions values: %+v", opts)
+	}
+}
+
+func TestVerifyLocalDirCleanForClone_EmptyDir(t *testing.T) {
+	tmpDir := t.TempDir()
+	if err := VerifyLocalDirCleanForClone(tmpDir); err != nil {
+		t.Fatalf("expected nil for empty dir, got %v", err)
+	}
+}
+
+func TestVerifyLocalDirCleanForClone_BenignSystemFiles(t *testing.T) {
+	tmpDir := t.TempDir()
+	dsStore := filepath.Join(tmpDir, ".DS_Store")
+	thumbs := filepath.Join(tmpDir, "Thumbs.db")
+	if err := os.WriteFile(dsStore, []byte("dummy"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(thumbs, []byte("dummy"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := VerifyLocalDirCleanForClone(tmpDir); err != nil {
+		t.Fatalf("expected nil for dir with benign files, got %v", err)
+	}
+
+	// Verify benign files were cleaned up
+	entries, err := os.ReadDir(tmpDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("expected 0 entries after cleanup, got %d", len(entries))
+	}
+}
+
+func TestVerifyLocalDirCleanForClone_NonEmptyDir(t *testing.T) {
+	tmpDir := t.TempDir()
+	filePath := filepath.Join(tmpDir, "preexisting.txt")
+	subDirPath := filepath.Join(tmpDir, "subdir")
+
+	if err := os.WriteFile(filePath, []byte("user data"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(subDirPath, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	err := VerifyLocalDirCleanForClone(tmpDir)
+	if err == nil {
+		t.Fatalf("expected error for non-empty dir, got nil")
+	}
+
+	errMsg := err.Error()
+	if !strings.Contains(errMsg, "preexisting.txt") || !strings.Contains(errMsg, "subdir/") {
+		t.Errorf("expected error message to contain existing items, got: %s", errMsg)
+	}
+
+	// Verify user files were NOT deleted
+	if _, err := os.Stat(filePath); os.IsNotExist(err) {
+		t.Errorf("preexisting.txt was unexpectedly deleted")
+	}
+}
+
+func TestVerifyLocalDirCleanForClone_NonExistentDir(t *testing.T) {
+	tmpDir := t.TempDir()
+	targetDir := filepath.Join(tmpDir, "new_project")
+
+	if err := VerifyLocalDirCleanForClone(targetDir); err != nil {
+		t.Fatalf("expected nil for non-existent dir, got %v", err)
+	}
+
+	if fi, err := os.Stat(targetDir); err != nil || !fi.IsDir() {
+		t.Fatalf("expected targetDir to be created as directory")
 	}
 }

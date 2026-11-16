@@ -28,6 +28,10 @@ func TestDetectContextInCurrentRepo(t *testing.T) {
 	if info.Branch == "" {
 		t.Errorf("expected non-empty Branch")
 	}
+
+	if !info.IsGitRepo {
+		t.Errorf("expected IsGitRepo to be true")
+	}
 }
 
 func TestWorksValidationOutsideWorks(t *testing.T) {
@@ -48,5 +52,45 @@ func TestWorksValidationOutsideWorks(t *testing.T) {
 	_, err = DetectContext()
 	if err == nil {
 		t.Errorf("expected error when detecting context outside git repo and outside ~/Works/, got nil")
+	}
+}
+
+func TestDetectContextInNonGitWorksDir(t *testing.T) {
+	tempWorks := t.TempDir()
+	t.Setenv("AM_WORKS_ROOT", tempWorks)
+
+	subProj := filepath.Join(tempWorks, "category", "my-new-project")
+	if err := os.MkdirAll(subProj, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	origWd, _ := os.Getwd()
+	defer os.Chdir(origWd)
+
+	if err := os.Chdir(subProj); err != nil {
+		t.Fatal(err)
+	}
+
+	info, err := DetectContext()
+	if err != nil {
+		t.Fatalf("DetectContext failed in non-git works directory: %v", err)
+	}
+
+	if info.IsGitRepo {
+		t.Errorf("expected IsGitRepo to be false, got true")
+	}
+
+	if info.Branch != "" {
+		t.Errorf("expected empty Branch, got %q", info.Branch)
+	}
+
+	expectedRel := filepath.ToSlash("category/my-new-project")
+	if info.RelPath != expectedRel {
+		t.Errorf("expected RelPath %q, got %q", expectedRel, info.RelPath)
+	}
+
+	expectedRoot, _ := filepath.EvalSymlinks(subProj)
+	if info.RepoRoot != expectedRoot {
+		t.Errorf("expected RepoRoot %q, got %q", expectedRoot, info.RepoRoot)
 	}
 }

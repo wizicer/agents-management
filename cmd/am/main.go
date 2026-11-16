@@ -1064,6 +1064,10 @@ func handleCompare(r *runner.Runner, cfg *config.Manager, args []string, globalH
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
+	if !ws.IsGitRepo {
+		fmt.Fprintf(os.Stderr, "Error: current workspace %q is not a Git repository.\n👉 Run 'am pull [node]' to clone from remote counterpart first.\n", ws.RepoRoot)
+		os.Exit(1)
+	}
 
 	var target string
 	if len(positional) > 0 {
@@ -1109,6 +1113,10 @@ func handleEvac(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 	ws, err := workspace.DetectContext()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+	if !ws.IsGitRepo {
+		fmt.Fprintf(os.Stderr, "Error: current workspace %q is not a Git repository.\n👉 Run 'am pull [node]' to clone from remote counterpart first.\n", ws.RepoRoot)
 		os.Exit(1)
 	}
 
@@ -1172,6 +1180,10 @@ func handleStatus(r *runner.Runner, cfg *config.Manager, args []string, globalHe
 	ws, err := workspace.DetectContext()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+	if !ws.IsGitRepo {
+		fmt.Fprintf(os.Stderr, "Error: current workspace %q is not a Git repository.\n👉 Run 'am pull [node]' to clone from remote counterpart first.\n", ws.RepoRoot)
 		os.Exit(1)
 	}
 
@@ -1492,6 +1504,10 @@ func handleSync(r *runner.Runner, cfg *config.Manager, direction string, args []
 	defaultNode, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
 
 	if hasModeFlag {
+		if !ws.IsGitRepo {
+			fmt.Fprintf(os.Stderr, "Error: current workspace %q is not a Git repository.\nCannot synchronize untracked or ignored files in an uninitialized directory.\n👉 Run: am pull [node] (to clone repository first)\n", ws.RepoRoot)
+			os.Exit(1)
+		}
 		// -u 或 -i 模式: 验证 node 必须在 flag 之前，path 必须在 flag 之后
 		if len(positionalBefore) > 1 {
 			fmt.Fprintf(os.Stderr, "Error: unexpected argument %q before flag '%s'.\nWhen using %s, the remote node must precede the flag, followed by target paths:\n👉 Run: am %s %s %s %s\n",
@@ -1595,6 +1611,10 @@ func handleSync(r *runner.Runner, cfg *config.Manager, direction string, args []
 
 	s := syncer.New(r, ws)
 	if direction == "push" {
+		if !ws.IsGitRepo {
+			fmt.Fprintf(os.Stderr, "Error: current workspace %q is not a Git repository.\nCannot push commits from an uninitialized directory.\n👉 Run: am pull %s (to clone repository first), or run 'git init'\n", ws.RepoRoot, targetNode)
+			os.Exit(1)
+		}
 		opts := syncer.PushOptions{
 			Branch:     branch,
 			NoCheckout: noCheckout,
@@ -1694,6 +1714,10 @@ func handleUntracked(r *runner.Runner, cfg *config.Manager, args []string, globa
 	ws, err := workspace.DetectContext()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+	if !ws.IsGitRepo {
+		fmt.Fprintf(os.Stderr, "Error: current workspace %q is not a Git repository.\n👉 Run 'am pull [node]' to clone from remote counterpart first.\n", ws.RepoRoot)
 		os.Exit(1)
 	}
 
@@ -1810,6 +1834,10 @@ func handleFile(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 	ws, err := workspace.DetectContext()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+	if !ws.IsGitRepo {
+		fmt.Fprintf(os.Stderr, "Error: current workspace %q is not a Git repository.\n👉 Run 'am pull [node]' to clone from remote counterpart first.\n", ws.RepoRoot)
 		os.Exit(1)
 	}
 

@@ -81,7 +81,7 @@ Node associations are workspace-scoped (~/.config/agents-management/settings.jso
 Subcommands:
   default [name]         View or set the default node for this workspace
   add <node...>          Associate one or more counterpart nodes with this workspace
-  remove, rm <node...>   Remove associated counterpart node(s) from this workspace
+  rm, remove <node...>   Disassociate counterpart node(s) from this workspace
   list                   List all associated counterpart nodes for this workspace
 
 Options:
@@ -92,7 +92,7 @@ Examples:
   am git node default              # View current default and associated nodes
   am git node default --unset      # Clear default node
   am git node add node-b node-c    # Associate node-b and node-c with this workspace
-  am git node remove node-b        # Remove node-b association from this workspace
+  am git node rm node-b            # Disassociate node-b from this workspace
   am git node list                 # List all associated nodes and default node`
 
 const gitNodeDefaultHelp = `Usage: am git node default [name] [options]
@@ -129,10 +129,10 @@ Examples:
   am git node add node-a           # Associate node-a with current workspace
   am git node add node-a node-b    # Associate multiple nodes with current workspace`
 
-const gitNodeRemoveHelp = `Usage: am git node remove <node...> [options]
-       am git node rm <node...> [options]
+const gitNodeRemoveHelp = `Usage: am git node rm <node...> [options]
+       am git node remove <node...> [options]
 
-Remove one or more counterpart node associations from the current workspace directory.
+Disassociate one or more counterpart nodes from the current workspace directory.
 If an associated node being removed is currently configured as the default node,
 the default node setting is also cleared.
 
@@ -142,8 +142,11 @@ Arguments:
 Options:
   -h, --help         Show this help message
 
+Aliases:
+  rm, remove
+
 Examples:
-  am git node remove node-a        # Disassociate node-a from current workspace
+  am git node rm node-a            # Disassociate node-a from current workspace
   am git node rm node-a node-b     # Disassociate multiple nodes`
 
 const compareHelp = `Usage: am compare [target] [options]
@@ -339,7 +342,7 @@ Commands:
   pull [node] [options]       Pull Git commits, untracked files (-u), or ignored files (-i)
   compare [node] [options]    Compare Git status and untracked files with remote node
   evac [node] [options]       Safely evacuate remote workspace to .trash with metadata (alias: evacuate)
-  node [subcommand]           Manage workspace-scoped counterpart nodes (default, add, remove, list)
+  node [subcommand]           Manage workspace-scoped counterpart nodes (default, add, rm, list)
 
 Aliases:
   'am push' and 'am pull' can be run directly as top-level shortcuts.
@@ -676,7 +679,7 @@ func printHelp(args []string) {
 					case "add":
 						fmt.Println(gitNodeAddHelp)
 						return
-					case "remove", "rm":
+					case "rm", "remove":
 						fmt.Println(gitNodeRemoveHelp)
 						return
 					}
@@ -1415,7 +1418,7 @@ func handleGitNode(r *runner.Runner, cfg *config.Manager, args []string, globalH
 			fmt.Printf("✅ Associated node %s with workspace '%s'.\n", ui.BoldCyan(target), ws.RelPath)
 		}
 
-	case "remove", "rm":
+	case "rm", "remove":
 		if hasHelp || subCmd == "-h" || subCmd == "--help" {
 			fmt.Println(gitNodeRemoveHelp)
 			os.Exit(0)

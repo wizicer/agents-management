@@ -204,7 +204,10 @@ Manage managed nodes inventory and SSH authorization relationships.
 
 Subcommands:
   status, s <node>             Display detailed status for a node (associated repos, auth, remote works)
-  add <node>                   Register a node into the managed pool
+  speed, max-size <node> [val] View or configure default file transfer size limit for a node (fast/slow/size)
+  slow <node...>               Shortcut to set node(s) to slow (1M transfer limit)
+  fast <node...>               Shortcut to set node(s) to fast (300M transfer limit)
+  add <node>                   Register a node into the managed pool (options: --slow, -m <size>)
   rm <node>                    Remove a node from the managed pool
   list [options]               List all managed nodes (use -a/--auth for authorization ledger)
   grant <from-node> <to-node>  Grant SSH access between two nodes (alias: am grant)
@@ -215,15 +218,54 @@ Aliases:
 
 Examples:
   am node status node-a                  # Inspect node-a (associated repos, permissions)
-  am node status node-a -r               # Inspect node-a remotely (Works projects, authorized keys)
-  am node add node-a                     # Register node-a
-  am node list                           # Display all managed nodes
+  am node speed node-a slow              # Set node-a to 1M (cautious slow link)
+  am node speed node-a fast              # Set node-a to 300M (fast link)
+  am node speed node-a 50M               # Custom limit of 50 MB
+  am node speed node-a                   # View current limit for node-a
+  am node slow node-a node-b             # Set multiple nodes to slow
+  am node fast node-a                    # Set node to fast
+  am node add node-a                     # Register node-a (default: 300M)
+  am node add node-a --slow              # Register node-a as slow (1M)
+  am node list                           # Display all managed nodes with limits
   am node list -a                        # Display inter-node authorization relationships
-  am node list -a --check                # Probe remote nodes and show drift table
   am node grant node-a node-b            # Grant node-a SSH access to node-b
   am node revoke node-a node-b           # Revoke access
 
 Use 'am node <subcommand> --help' for details on a specific subcommand.`
+
+const nodeSpeedHelp = `Usage: am node speed <node> [value] [options]
+       am node max-size <node> [value] [options]
+
+View or configure the default maximum file transfer size for a managed node.
+
+Presets:
+  fast               Set limit to 300M (default high-speed profile)
+  slow               Set limit to 1M (cautious low-speed profile)
+  0, unlimited       Remove single file size limit
+
+Custom Size:
+  Any standard size representation (e.g. 500K, 10M, 50M, 100M, 1G)
+
+Arguments:
+  <node>             Target node name configured in ~/.ssh/config
+  [value]            Preset ("fast", "slow") or specific size ("1M", "50M", "300M", "0")
+                     If omitted, displays the current limit for this node
+
+Options:
+  -h, --help         Show this help message
+
+Aliases:
+  speed, max-size
+  am node slow <node...>  (shortcut for 'am node speed <node> slow')
+  am node fast <node...>  (shortcut for 'am node speed <node> fast')
+
+Examples:
+  am node speed node-a slow        # Set node-a to 1M (slow link)
+  am node speed node-a fast        # Set node-a to 300M (fast link)
+  am node speed node-a 50M         # Custom limit of 50 MB
+  am node speed node-a             # View current limit
+  am node slow node-a node-b       # Shortcut to set multiple nodes to slow
+  am node fast node-a              # Shortcut to set node to fast`
 
 const nodeStatusHelp = `Usage: am node status <node> [options]
        am node s <node> [options]
@@ -252,6 +294,7 @@ Examples:
 const nodeListHelp = `Usage: am node list [options]
 
 List all registered nodes currently managed in ~/.config/agents-management/nodes.json.
+Displays configured file size transfer limits (max-size) and network profiles (fast/slow/custom).
 With --auth / -a: displays inter-node SSH authorization status (equivalent to 'am listauth').
 
 Options:
@@ -265,7 +308,7 @@ Aliases:
   list, ls
 
 Examples:
-  am node list                           # Display all managed nodes
+  am node list                           # Display all managed nodes with limits
   am node list -a                        # Display authorization relationships
   am node list -a --check                # Probe remote nodes for key drift`
 
@@ -274,15 +317,21 @@ const nodeAddHelp = `Usage: am node add <node> [options]
 Register a target node into the managed inventory pool (~/.config/agents-management/nodes.json).
 
 Managed nodes are the designated pool polled during 'am listauth --check'.
+By default, newly registered nodes are assigned the 'fast' profile (300M limit).
 
 Arguments:
-  <node>         Target node name configured in ~/.ssh/config
+  <node>                 Target node name configured in ~/.ssh/config
 
 Options:
-  -h, --help     Show this help message
+  --slow                 Set initial transfer limit to 1M (slow network profile)
+  --fast                 Set initial transfer limit to 300M (fast profile, default)
+  -m, --max-size <size>  Specify a custom initial transfer limit (e.g. 50M, 10M, 0)
+  -h, --help             Show this help message
 
 Examples:
-  am node add node-a                     # Register node-a into managed pool`
+  am node add node-a                     # Register node-a (default: 300M)
+  am node add node-a --slow              # Register node-a with 1M slow limit
+  am node add node-a -m 50M              # Register node-a with 50M custom limit`
 
 const nodeRmHelp = `Usage: am node rm <node> [options]
 
@@ -442,7 +491,7 @@ Git Mode Options:
 
 File / Transfer Options (for -u and -i):
   --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
-  -m, --max-size <size>  Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: 25M]
+  -m, --max-size <size>  Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: node limit, e.g. 300M (fast) / 1M (slow)]
   -m0                    Shortcut for '-m 0' (unlimited file size, bypass gatekeeper)
   -s, --skip-large       Skip files exceeding max-size threshold and transfer remaining files
   -f, --force            Force transfer, completely bypassing large-file gatekeeper (equivalent to -m0)
@@ -483,7 +532,7 @@ Git Mode Options:
 
 File / Transfer Options (for -u and -i):
   --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
-  -m, --max-size <size>  Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: 25M]
+  -m, --max-size <size>  Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: node limit, e.g. 300M (fast) / 1M (slow)]
   -m0                    Shortcut for '-m 0' (unlimited file size, bypass gatekeeper)
   -s, --skip-large       Skip files exceeding max-size threshold and transfer remaining files
   -f, --force            Force transfer, completely bypassing large-file gatekeeper (equivalent to -m0)
@@ -511,7 +560,7 @@ Arguments:
 
 Options:
   --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
-  -m, --max-size <size>  Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: 25M]
+  -m, --max-size <size>  Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: node limit, e.g. 300M (fast) / 1M (slow)]
   -s, --skip-large       Skip files exceeding max-size threshold and transfer remaining files
   -f, --force            Force transfer, completely bypassing large-file gatekeeper (equivalent to -m 0)
   --dry-run              Scan and list candidate files without actually transferring
@@ -541,7 +590,7 @@ Arguments:
 
 Options:
   --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
-  -m, --max-size <size>  Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: 25M]
+  -m, --max-size <size>  Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: node limit, e.g. 300M (fast) / 1M (slow)]
   -s, --skip-large       Skip files exceeding max-size threshold and transfer remaining files
   -f, --force            Force transfer, completely bypassing large-file gatekeeper (equivalent to -m 0)
   --dry-run              Scan and list candidate files without actually transferring
@@ -568,7 +617,7 @@ Arguments:
 
 Options:
   --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
-  -m, --max-size <size>  Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: 25M]
+  -m, --max-size <size>  Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: node limit, e.g. 300M (fast) / 1M (slow)]
   -s, --skip-large       Skip files exceeding max-size threshold and transfer remaining files
   -f, --force            Force transfer, completely bypassing large-file gatekeeper (equivalent to -m 0)
   --dry-run              Scan and list candidate files without actually transferring
@@ -596,7 +645,7 @@ Arguments:
 
 Options:
   --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
-  -m, --max-size <size>  Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: 25M]
+  -m, --max-size <size>  Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: node limit, e.g. 300M (fast) / 1M (slow)]
   -s, --skip-large       Skip files exceeding max-size threshold and transfer remaining files
   -f, --force            Force transfer, completely bypassing large-file gatekeeper (equivalent to -m 0)
   --dry-run              Scan and list candidate files without actually transferring
@@ -629,7 +678,7 @@ Arguments:
 
 Options:
   --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
-  -m, --max-size <size>  Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: 25M]
+  -m, --max-size <size>  Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: node limit, e.g. 300M (fast) / 1M (slow)]
   -s, --skip-large       Skip files exceeding max-size threshold and transfer remaining files
   -f, --force            Force transfer, completely bypassing large-file gatekeeper (equivalent to -m 0)
   --dry-run              Scan and list candidate files without transferring
@@ -656,7 +705,7 @@ Arguments:
 
 Options:
   --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
-  -m, --max-size <size>  Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: 25M]
+  -m, --max-size <size>  Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: node limit, e.g. 300M (fast) / 1M (slow)]
   -s, --skip-large       Skip files exceeding max-size threshold and transfer remaining files
   -f, --force            Force transfer, completely bypassing large-file gatekeeper (equivalent to -m 0)
   --dry-run              Scan and list candidate files without transferring
@@ -737,6 +786,9 @@ func printHelp(args []string) {
 			switch subArgs[0] {
 			case "status", "s":
 				fmt.Println(nodeStatusHelp)
+				return
+			case "speed", "max-size", "slow", "fast":
+				fmt.Println(nodeSpeedHelp)
 				return
 			case "list", "ls":
 				fmt.Println(nodeListHelp)
@@ -931,6 +983,15 @@ func handleNode(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 	case "status", "s":
 		handleNodeStatus(r, cfg, actionArgs, hasHelp)
 		return
+	case "speed", "max-size":
+		handleNodeSpeed(cfg, actionArgs, hasHelp)
+		return
+	case "slow":
+		handleNodeShortcutSpeed(cfg, actionArgs, "slow", hasHelp)
+		return
+	case "fast":
+		handleNodeShortcutSpeed(cfg, actionArgs, "fast", hasHelp)
+		return
 	case "grant":
 		handleGrant(r, cfg, actionArgs, hasHelp)
 		return
@@ -938,20 +999,46 @@ func handleNode(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 		handleRevoke(r, cfg, actionArgs, hasHelp)
 		return
 	case "add":
+		var initialMaxSize = config.DefaultFastMaxSize
+		var positional []string
+
+		for i := 0; i < len(actionArgs); i++ {
+			arg := actionArgs[i]
+			if arg == "-h" || arg == "--help" {
+				hasHelp = true
+			} else if arg == "--slow" {
+				initialMaxSize = "slow"
+			} else if arg == "--fast" {
+				initialMaxSize = "fast"
+			} else if arg == "-m" || arg == "--max-size" {
+				if i+1 < len(actionArgs) {
+					initialMaxSize = actionArgs[i+1]
+					i++
+				}
+			} else if strings.HasPrefix(arg, "-m=") || strings.HasPrefix(arg, "--max-size=") {
+				parts := strings.SplitN(arg, "=", 2)
+				initialMaxSize = parts[1]
+			} else if !strings.HasPrefix(arg, "-") {
+				positional = append(positional, arg)
+			}
+		}
+
 		if hasHelp {
 			fmt.Println(nodeAddHelp)
 			os.Exit(0)
 		}
-		if len(actionArgs) < 1 {
+		if len(positional) < 1 {
 			fmt.Fprintf(os.Stderr, "Error: missing required argument <node>\n\n%s\n", nodeAddHelp)
 			os.Exit(1)
 		}
-		nodeName := actionArgs[0]
-		if err := cfg.AddNode(nodeName); err != nil {
+		nodeName := positional[0]
+		if err := cfg.AddNodeWithMaxSize(nodeName, initialMaxSize); err != nil {
 			fmt.Fprintf(os.Stderr, "Error adding node: %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Printf("✅ Registered node %s into managed inventory.\n", nodeName)
+		resolved, _ := config.ResolveSizePreset(initialMaxSize)
+		profile := config.FormatSpeedProfile(resolved)
+		fmt.Printf("✅ Registered node %s into managed inventory (limit: %s, %s).\n", ui.BoldCyan(nodeName), ui.Bold(resolved), profile)
 	case "rm", "remove", "del":
 		if hasHelp {
 			fmt.Println(nodeRmHelp)
@@ -996,10 +1083,12 @@ func handleNode(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 			return
 		}
 		fmt.Printf("📋 Managed Nodes Pool (~/.config/agents-management/nodes.json):\n\n")
-		fmt.Printf("%-20s %-25s\n", "NODE NAME", "REGISTERED AT")
-		fmt.Println(strings.Repeat("-", 45))
+		fmt.Printf("%-18s %-12s %-22s %-25s\n", "NODE NAME", "MAX SIZE", "PROFILE", "REGISTERED AT")
+		fmt.Println(strings.Repeat("-", 80))
 		for _, n := range nodes {
-			fmt.Printf("%-20s %-25s\n", n.Name, n.AddedAt)
+			maxSize := n.GetMaxSize()
+			profile := config.FormatSpeedProfile(maxSize)
+			fmt.Printf("%-18s %-12s %-22s %-25s\n", n.Name, maxSize, profile, n.AddedAt)
 		}
 		fmt.Printf("\nTotal %d node(s) in managed inventory.\n", len(nodes))
 	default:
@@ -1063,6 +1152,93 @@ func handleNodeStatus(r *runner.Runner, cfg *config.Manager, args []string, glob
 	if err := inspector.Inspect(opts); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
+	}
+}
+
+func handleNodeSpeed(cfg *config.Manager, args []string, globalHelp bool) {
+	hasHelp := globalHelp
+	var positional []string
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "-h" || arg == "--help" {
+			hasHelp = true
+		} else if !strings.HasPrefix(arg, "-") {
+			positional = append(positional, arg)
+		}
+	}
+
+	if hasHelp {
+		fmt.Println(nodeSpeedHelp)
+		os.Exit(0)
+	}
+
+	if len(positional) == 0 {
+		fmt.Fprintf(os.Stderr, "Error: missing required argument <node>\n\n%s\n", nodeSpeedHelp)
+		os.Exit(1)
+	}
+
+	nodeName := positional[0]
+	if err := nodestatus.ValidateNodeName(nodeName); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+
+	// 查看模式
+	if len(positional) == 1 {
+		maxSize := cfg.GetNodeMaxSize(nodeName)
+		profile := config.FormatSpeedProfile(maxSize)
+		fmt.Printf("🎯 Node %s file limit: %s (%s)\n", ui.BoldCyan(nodeName), ui.Bold(maxSize), profile)
+		return
+	}
+
+	// 设置模式
+	val := positional[1]
+	if err := cfg.SetNodeMaxSize(nodeName, val); err != nil {
+		fmt.Fprintf(os.Stderr, "Error setting file limit: %v\n", err)
+		os.Exit(1)
+	}
+
+	resolved, _ := config.ResolveSizePreset(val)
+	profile := config.FormatSpeedProfile(resolved)
+	fmt.Printf("✅ Set file limit for node %s to %s (%s).\n", ui.BoldCyan(nodeName), ui.Bold(resolved), profile)
+}
+
+func handleNodeShortcutSpeed(cfg *config.Manager, args []string, preset string, globalHelp bool) {
+	hasHelp := globalHelp
+	var nodes []string
+
+	for _, arg := range args {
+		if arg == "-h" || arg == "--help" {
+			hasHelp = true
+		} else if !strings.HasPrefix(arg, "-") {
+			nodes = append(nodes, arg)
+		}
+	}
+
+	if hasHelp {
+		fmt.Println(nodeSpeedHelp)
+		os.Exit(0)
+	}
+
+	if len(nodes) == 0 {
+		fmt.Fprintf(os.Stderr, "Error: missing target node(s) for 'am node %s'\n\nUsage: am node %s <node...>\n", preset, preset)
+		os.Exit(1)
+	}
+
+	resolved, _ := config.ResolveSizePreset(preset)
+	profile := config.FormatSpeedProfile(resolved)
+
+	for _, nodeName := range nodes {
+		if err := nodestatus.ValidateNodeName(nodeName); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			continue
+		}
+		if err := cfg.SetNodeMaxSize(nodeName, preset); err != nil {
+			fmt.Fprintf(os.Stderr, "Error setting node %s: %v\n", nodeName, err)
+			continue
+		}
+		fmt.Printf("✅ Set node %s file limit to %s (%s).\n", ui.BoldCyan(nodeName), ui.Bold(resolved), profile)
 	}
 }
 
@@ -1674,7 +1850,8 @@ func handleSync(r *runner.Runner, cfg *config.Manager, direction string, args []
 	var activeModeFlag string
 
 	proto := "rsync"
-	maxSize := "25M"
+	var customMaxSize string
+	var hasCustomMaxSize bool
 	var skipLarge bool
 	var forceFile bool
 	var dryRun bool
@@ -1719,20 +1896,23 @@ func handleSync(r *runner.Runner, cfg *config.Manager, direction string, args []
 			gitForce = true
 			forceFile = true
 		} else if arg == "-m0" || arg == "-m=0" || arg == "--max-size=0" {
-			maxSize = "0"
+			customMaxSize = "0"
+			hasCustomMaxSize = true
 			forceFile = true
 		} else if arg == "-m" || arg == "--max-size" {
 			if i+1 < len(args) {
-				maxSize = args[i+1]
-				if maxSize == "0" {
+				customMaxSize = args[i+1]
+				hasCustomMaxSize = true
+				if customMaxSize == "0" {
 					forceFile = true
 				}
 				i++
 			}
 		} else if strings.HasPrefix(arg, "-m=") || strings.HasPrefix(arg, "--max-size=") {
 			parts := strings.SplitN(arg, "=", 2)
-			maxSize = parts[1]
-			if maxSize == "0" {
+			customMaxSize = parts[1]
+			hasCustomMaxSize = true
+			if customMaxSize == "0" {
 				forceFile = true
 			}
 		} else if arg == "-s" || arg == "--skip-large" {
@@ -1794,6 +1974,11 @@ func handleSync(r *runner.Runner, cfg *config.Manager, direction string, args []
 				os.Exit(1)
 			}
 			targetNode = defaultNode
+		}
+
+		maxSize := customMaxSize
+		if !hasCustomMaxSize {
+			maxSize = cfg.GetNodeMaxSize(targetNode)
 		}
 
 		if len(positionalAfter) == 0 {
@@ -1908,7 +2093,8 @@ func handleSync(r *runner.Runner, cfg *config.Manager, direction string, args []
 
 func handleUntracked(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
 	proto := "rsync"
-	maxSize := "25M"
+	var customMaxSize string
+	var hasCustomMaxSize bool
 	var dryRun bool
 	var skipLarge bool
 	var force bool
@@ -1934,20 +2120,23 @@ func handleUntracked(r *runner.Runner, cfg *config.Manager, args []string, globa
 			parts := strings.SplitN(arg, "=", 2)
 			proto = parts[1]
 		} else if arg == "-m0" || arg == "-m=0" || arg == "--max-size=0" {
-			maxSize = "0"
+			customMaxSize = "0"
+			hasCustomMaxSize = true
 			force = true
 		} else if arg == "-m" || arg == "--max-size" {
 			if i+1 < len(args) {
-				maxSize = args[i+1]
-				if maxSize == "0" {
+				customMaxSize = args[i+1]
+				hasCustomMaxSize = true
+				if customMaxSize == "0" {
 					force = true
 				}
 				i++
 			}
 		} else if strings.HasPrefix(arg, "-m=") || strings.HasPrefix(arg, "--max-size=") {
 			parts := strings.SplitN(arg, "=", 2)
-			maxSize = parts[1]
-			if maxSize == "0" {
+			customMaxSize = parts[1]
+			hasCustomMaxSize = true
+			if customMaxSize == "0" {
 				force = true
 			}
 		} else if !strings.HasPrefix(arg, "-") {
@@ -2008,6 +2197,11 @@ func handleUntracked(r *runner.Runner, cfg *config.Manager, args []string, globa
 		}
 	}
 
+	maxSize := customMaxSize
+	if !hasCustomMaxSize {
+		maxSize = cfg.GetNodeMaxSize(node)
+	}
+
 	mgr := untracked.New(r, ws)
 	opts := untracked.SyncOptions{
 		Direction: direction,
@@ -2028,7 +2222,8 @@ func handleUntracked(r *runner.Runner, cfg *config.Manager, args []string, globa
 
 func handleFile(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
 	proto := "rsync"
-	maxSize := "25M"
+	var customMaxSize string
+	var hasCustomMaxSize bool
 	var dryRun bool
 	var skipLarge bool
 	var force bool
@@ -2054,20 +2249,23 @@ func handleFile(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 			parts := strings.SplitN(arg, "=", 2)
 			proto = parts[1]
 		} else if arg == "-m0" || arg == "-m=0" || arg == "--max-size=0" {
-			maxSize = "0"
+			customMaxSize = "0"
+			hasCustomMaxSize = true
 			force = true
 		} else if arg == "-m" || arg == "--max-size" {
 			if i+1 < len(args) {
-				maxSize = args[i+1]
-				if maxSize == "0" {
+				customMaxSize = args[i+1]
+				hasCustomMaxSize = true
+				if customMaxSize == "0" {
 					force = true
 				}
 				i++
 			}
 		} else if strings.HasPrefix(arg, "-m=") || strings.HasPrefix(arg, "--max-size=") {
 			parts := strings.SplitN(arg, "=", 2)
-			maxSize = parts[1]
-			if maxSize == "0" {
+			customMaxSize = parts[1]
+			hasCustomMaxSize = true
+			if customMaxSize == "0" {
 				force = true
 			}
 		} else if !strings.HasPrefix(arg, "-") {
@@ -2157,6 +2355,11 @@ func handleFile(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 			node = candidate
 			paths = positional[2:]
 		}
+	}
+
+	maxSize := customMaxSize
+	if !hasCustomMaxSize {
+		maxSize = cfg.GetNodeMaxSize(node)
 	}
 
 	mgr := file.New(r, ws)

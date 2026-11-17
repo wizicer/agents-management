@@ -123,7 +123,13 @@ func (m *FileManager) syncPush(opts SyncOptions, proto string, maxBytes int64, e
 				}
 			}
 
-			fmt.Fprintf(os.Stderr, "⚠️  [LARGE FILE GATEKEEPER] Skipped %d file(s) exceeding limit (%s):\n", len(oversized), opts.MaxSize)
+			isCautiousLimit := maxBytes > 0 && maxBytes <= 5*1024*1024
+			if isCautiousLimit {
+				fmt.Fprintf(os.Stderr, "🐢 Caution: Target node '%s' is in cautious mode (limit: %s).\n", opts.Node, opts.MaxSize)
+				fmt.Fprintf(os.Stderr, "   Skipped %d file(s) exceeding %s to prevent saturating bandwidth:\n", len(oversized), opts.MaxSize)
+			} else {
+				fmt.Fprintf(os.Stderr, "⚠️  [LARGE FILE GATEKEEPER] Skipped %d file(s) exceeding limit (%s):\n", len(oversized), opts.MaxSize)
+			}
 			for _, fi := range oversized {
 				fmt.Fprintf(os.Stderr, "   ⏭️  %-40s %s\n", fi.RelPath, untracked.FormatBytes(fi.SizeBytes))
 			}
@@ -135,13 +141,19 @@ func (m *FileManager) syncPush(opts SyncOptions, proto string, maxBytes int64, e
 			candidateFiles = eligibleFiles
 			totalSize -= skippedSize
 		} else {
-			fmt.Fprintf(os.Stderr, "\n❌ Large-file pre-flight gatekeeper blocked push to %s:\n", opts.Node)
+			isCautiousLimit := maxBytes > 0 && maxBytes <= 5*1024*1024
+			if isCautiousLimit {
+				fmt.Fprintf(os.Stderr, "\n🐢 Caution: Target node '%s' is configured with a cautious file limit of %s.\n", opts.Node, opts.MaxSize)
+				fmt.Fprintf(os.Stderr, "   Pre-flight check blocked push of %d file(s) exceeding %s:\n", len(oversized), opts.MaxSize)
+			} else {
+				fmt.Fprintf(os.Stderr, "\n❌ Large-file pre-flight gatekeeper blocked push to %s:\n", opts.Node)
+			}
 			for _, fi := range oversized {
 				fmt.Fprintf(os.Stderr, "   ⛔ %-40s %s (exceeds limit %s)\n", fi.RelPath, untracked.FormatBytes(fi.SizeBytes), opts.MaxSize)
 			}
 			fmt.Fprintf(os.Stderr, "\n💡 Options to proceed:\n")
 			fmt.Fprintf(os.Stderr, "   • Force override:   re-run with '-f' (or '--force') to bypass size limit\n")
-			fmt.Fprintf(os.Stderr, "   • Raise size limit: re-run with '-m <size>' (e.g. '-m 100M' or '-m 0' for unlimited)\n")
+			fmt.Fprintf(os.Stderr, "   • Raise size limit: re-run with '-m <size>' (e.g. '-m 50M' or '-m 0' for unlimited)\n")
 			fmt.Fprintf(os.Stderr, "   • Skip large files: re-run with '-s' (or '--skip-large') to ignore oversized files and continue\n")
 			return fmt.Errorf("pre-flight check failed: %d file(s) exceed maximum allowed size (%s)", len(oversized), opts.MaxSize)
 		}
@@ -339,7 +351,13 @@ done
 				}
 			}
 
-			fmt.Fprintf(os.Stderr, "⚠️  [LARGE FILE GATEKEEPER] Skipped %d file(s) exceeding limit (%s):\n", len(oversized), opts.MaxSize)
+			isCautiousLimit := maxBytes > 0 && maxBytes <= 5*1024*1024
+			if isCautiousLimit {
+				fmt.Fprintf(os.Stderr, "🐢 Caution: Target node '%s' is in cautious mode (limit: %s).\n", opts.Node, opts.MaxSize)
+				fmt.Fprintf(os.Stderr, "   Skipped %d file(s) exceeding %s to prevent saturating bandwidth:\n", len(oversized), opts.MaxSize)
+			} else {
+				fmt.Fprintf(os.Stderr, "⚠️  [LARGE FILE GATEKEEPER] Skipped %d file(s) exceeding limit (%s):\n", len(oversized), opts.MaxSize)
+			}
 			for _, fi := range oversized {
 				fmt.Fprintf(os.Stderr, "   ⏭️  %-40s %s\n", fi.RelPath, untracked.FormatBytes(fi.SizeBytes))
 			}
@@ -351,13 +369,19 @@ done
 			candidateFiles = eligibleFiles
 			totalSize -= skippedSize
 		} else {
-			fmt.Fprintf(os.Stderr, "❌ Large-file pre-flight gatekeeper blocked pull from %s:\n", opts.Node)
+			isCautiousLimit := maxBytes > 0 && maxBytes <= 5*1024*1024
+			if isCautiousLimit {
+				fmt.Fprintf(os.Stderr, "🐢 Caution: Target node '%s' is configured with a cautious file limit of %s.\n", opts.Node, opts.MaxSize)
+				fmt.Fprintf(os.Stderr, "   Pre-flight check blocked pull of %d file(s) exceeding %s:\n", len(oversized), opts.MaxSize)
+			} else {
+				fmt.Fprintf(os.Stderr, "❌ Large-file pre-flight gatekeeper blocked pull from %s:\n", opts.Node)
+			}
 			for _, fi := range oversized {
 				fmt.Fprintf(os.Stderr, "   ⛔ %-40s %s (exceeds limit %s)\n", fi.RelPath, untracked.FormatBytes(fi.SizeBytes), opts.MaxSize)
 			}
 			fmt.Fprintf(os.Stderr, "\n💡 Options to proceed:\n")
 			fmt.Fprintf(os.Stderr, "   • Force override:   re-run with '-f' (or '--force') to bypass size limit\n")
-			fmt.Fprintf(os.Stderr, "   • Raise size limit: re-run with '-m <size>' (e.g. '-m 100M' or '-m 0' for unlimited)\n")
+			fmt.Fprintf(os.Stderr, "   • Raise size limit: re-run with '-m <size>' (e.g. '-m 50M' or '-m 0' for unlimited)\n")
 			fmt.Fprintf(os.Stderr, "   • Skip large files: re-run with '-s' (or '--skip-large') to ignore oversized files and continue\n")
 			return fmt.Errorf("pre-flight check failed: %d file(s) exceed maximum allowed size (%s)", len(oversized), opts.MaxSize)
 		}

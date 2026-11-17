@@ -72,6 +72,8 @@ type NodeStatusReport struct {
 	Node            string            `json:"node"`
 	IsRegistered    bool              `json:"is_registered"`
 	AddedAt         string            `json:"added_at,omitempty"`
+	MaxSize         string            `json:"max_size"`
+	SpeedProfile    string            `json:"speed_profile"`
 	AssociatedRepos []RepoAssociation `json:"associated_repos"`
 	Permissions     NodePermissions   `json:"permissions"`
 	Remote          *RemoteNodeInfo   `json:"remote,omitempty"`
@@ -127,8 +129,11 @@ func (i *Inspector) Inspect(opts Options) error {
 func (i *Inspector) BuildReport(opts Options) (*NodeStatusReport, error) {
 	node := opts.Node
 
+	maxSize := i.Cfg.GetNodeMaxSize(node)
 	report := &NodeStatusReport{
 		Node:            node,
+		MaxSize:         maxSize,
+		SpeedProfile:    config.FormatSpeedProfile(maxSize),
 		AssociatedRepos: []RepoAssociation{},
 		Permissions: NodePermissions{
 			OutboundGrants: []config.GrantRecord{},
@@ -530,8 +535,10 @@ func PrintReport(report *NodeStatusReport) {
 		} else {
 			fmt.Printf("  • Inventory:   %s\n", ui.Green("Registered"))
 		}
+		fmt.Printf("  • File Limit:  %s (%s)\n", ui.Bold(report.MaxSize), report.SpeedProfile)
 	} else {
 		fmt.Printf("  • Inventory:   %s (~/.config/agents-management/nodes.json)\n", ui.Yellow("Unregistered"))
+		fmt.Printf("  • File Limit:  %s (%s)\n", ui.Bold(report.MaxSize), report.SpeedProfile)
 	}
 	fmt.Println()
 

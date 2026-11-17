@@ -9,7 +9,7 @@ func TestParseByteSize(t *testing.T) {
 		input    string
 		expected int64
 	}{
-		{"", 25 * 1024 * 1024},
+		{"", 300 * 1024 * 1024},
 		{"10M", 10 * 1024 * 1024},
 		{"10MB", 10 * 1024 * 1024},
 		{"500K", 500 * 1024},

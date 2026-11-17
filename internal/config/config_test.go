@@ -209,3 +209,105 @@ func TestWorkspaceLegacyDefaultNodeMigration(t *testing.T) {
 	}
 }
 
+func TestNodeMaxSizeAndSpeedPresets(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "am-speed-test-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	mgr := &Manager{configDir: tempDir}
+
+	// 1. 测试 ParseSizeToBytes
+	bFast, err := ParseSizeToBytes("300M")
+	if err != nil || bFast != 300*1024*1024 {
+		t.Errorf("expected 300MB, got %d, err %v", bFast, err)
+	}
+	bSlow, err := ParseSizeToBytes("1M")
+	if err != nil || bSlow != 1024*1024 {
+		t.Errorf("expected 1MB, got %d, err %v", bSlow, err)
+	}
+	bZero, err := ParseSizeToBytes("0")
+	if err != nil || bZero != 0 {
+		t.Errorf("expected 0, got %d, err %v", bZero, err)
+	}
+	if _, err := ParseSizeToBytes("bad-size"); err == nil {
+		t.Errorf("expected error for bad-size")
+	}
+
+	// 2. 测试 ResolveSizePreset
+	if s, err := ResolveSizePreset("fast"); err != nil || s != "300M" {
+		t.Errorf("expected 300M, got %q, err %v", s, err)
+	}
+	if s, err := ResolveSizePreset("slow"); err != nil || s != "1M" {
+		t.Errorf("expected 1M, got %q, err %v", s, err)
+	}
+	if s, err := ResolveSizePreset("50M"); err != nil || s != "50M" {
+		t.Errorf("expected 50M, got %q, err %v", s, err)
+	}
+	if s, err := ResolveSizePreset("0"); err != nil || s != "0" {
+		t.Errorf("expected 0, got %q, err %v", s, err)
+	}
+	if _, err := ResolveSizePreset("unknown_preset"); err == nil {
+		t.Errorf("expected error for unknown_preset")
+	}
+
+	// 3. 测试 FormatSpeedProfile
+	if p := FormatSpeedProfile("300M"); p != "⚡ fast (default)" {
+		t.Errorf("expected fast profile, got %q", p)
+	}
+	if p := FormatSpeedProfile(""); p != "⚡ fast (default)" {
+		t.Errorf("expected fast profile for empty, got %q", p)
+	}
+	if p := FormatSpeedProfile("1M"); p != "🐢 slow" {
+		t.Errorf("expected slow profile, got %q", p)
+	}
+	if p := FormatSpeedProfile("50M"); p != "🔧 custom" {
+		t.Errorf("expected custom profile, got %q", p)
+	}
+
+	// 4. 测试添加与设置节点大小
+	if err := mgr.AddNode("node-default"); err != nil {
+		t.Fatalf("AddNode failed: %v", err)
+	}
+	if s := mgr.GetNodeMaxSize("node-default"); s != "300M" {
+		t.Errorf("expected default 300M, got %q", s)
+	}
+
+	if err := mgr.AddNodeWithMaxSize("node-slow", "slow"); err != nil {
+		t.Fatalf("AddNodeWithMaxSize slow failed: %v", err)
+	}
+	if s := mgr.GetNodeMaxSize("node-slow"); s != "1M" {
+		t.Errorf("expected 1M for node-slow, got %q", s)
+	}
+
+	// 更改节点大小为自定义数值
+	if err := mgr.SetNodeMaxSize("node-default", "50M"); err != nil {
+		t.Fatalf("SetNodeMaxSize failed: %v", err)
+	}
+	if s := mgr.GetNodeMaxSize("node-default"); s != "50M" {
+		t.Errorf("expected 50M for node-default, got %q", s)
+	}
+
+	// 更改已有节点为 slow
+	if err := mgr.SetNodeMaxSize("node-default", "slow"); err != nil {
+		t.Fatalf("SetNodeMaxSize slow failed: %v", err)
+	}
+	if s := mgr.GetNodeMaxSize("node-default"); s != "1M" {
+		t.Errorf("expected 1M for node-default after setting slow, got %q", s)
+	}
+
+	// 设置不存在的节点会自动创建并赋予设定的大小
+	if err := mgr.SetNodeMaxSize("node-new", "100M"); err != nil {
+		t.Fatalf("SetNodeMaxSize new node failed: %v", err)
+	}
+	if s := mgr.GetNodeMaxSize("node-new"); s != "100M" {
+		t.Errorf("expected 100M for node-new, got %q", s)
+	}
+
+	// 未注册节点的查询回退为 300M
+	if s := mgr.GetNodeMaxSize("non-existent"); s != "300M" {
+		t.Errorf("expected 300M for non-existent node, got %q", s)
+	}
+}
+

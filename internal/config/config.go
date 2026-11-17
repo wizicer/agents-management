@@ -5,14 +5,99 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
+)
+
+const (
+	// DefaultFastMaxSize 高速网络节点默认单文件传输限额 (放宽至 300MB)
+	DefaultFastMaxSize = "300M"
+	// DefaultSlowMaxSize 低速网络节点默认单文件传输限额 (谨慎控制至 1MB)
+	DefaultSlowMaxSize = "1M"
 )
 
 // ManagedNode 记录受控节点信息
 type ManagedNode struct {
 	Name    string `json:"name"`
+	MaxSize string `json:"max_size,omitempty"` // 单文件传输大小上限，如 "300M", "1M", "50M", "0" (未配置视为 "300M")
 	AddedAt string `json:"added_at"`
+}
+
+// GetMaxSize 返回节点的有效单文件大小限制，未配置时自动回退为 DefaultFastMaxSize ("300M")
+func (n *ManagedNode) GetMaxSize() string {
+	if n.MaxSize != "" {
+		return n.MaxSize
+	}
+	return DefaultFastMaxSize
+}
+
+// ParseSizeToBytes 将字符串大小 (如 "300M", "1M", "50KB", "2G", "0", "unlimited") 解析为字节数
+func ParseSizeToBytes(s string) (int64, error) {
+	s = strings.TrimSpace(strings.ToUpper(s))
+	if s == "" {
+		return 300 * 1024 * 1024, nil
+	}
+	if s == "0" || s == "NONE" || s == "UNLIMITED" || s == "OFF" {
+		return 0, nil
+	}
+
+	var multiplier int64 = 1
+	if strings.HasSuffix(s, "MB") || strings.HasSuffix(s, "M") {
+		multiplier = 1024 * 1024
+		s = strings.TrimSuffix(strings.TrimSuffix(s, "MB"), "M")
+	} else if strings.HasSuffix(s, "KB") || strings.HasSuffix(s, "K") {
+		multiplier = 1024
+		s = strings.TrimSuffix(strings.TrimSuffix(s, "KB"), "K")
+	} else if strings.HasSuffix(s, "GB") || strings.HasSuffix(s, "G") {
+		multiplier = 1024 * 1024 * 1024
+		s = strings.TrimSuffix(strings.TrimSuffix(s, "GB"), "G")
+	} else if strings.HasSuffix(s, "B") {
+		s = strings.TrimSuffix(s, "B")
+	}
+
+	val, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid byte size format: %q", s)
+	}
+	if val < 0 {
+		return 0, fmt.Errorf("byte size cannot be negative: %d", val)
+	}
+	return val * multiplier, nil
+}
+
+// ResolveSizePreset 解析用户输入的尺寸或预设别名 ("fast" -> "300M", "slow" -> "1M", "unlimited" -> "0")
+func ResolveSizePreset(val string) (string, error) {
+	trimmed := strings.TrimSpace(val)
+	lower := strings.ToLower(trimmed)
+	switch lower {
+	case "fast":
+		return DefaultFastMaxSize, nil
+	case "slow":
+		return DefaultSlowMaxSize, nil
+	case "0", "none", "unlimited", "off":
+		return "0", nil
+	}
+
+	// 校验自定义数值
+	_, err := ParseSizeToBytes(trimmed)
+	if err != nil {
+		return "", fmt.Errorf("invalid size %q (examples: 'fast', 'slow', '1M', '50M', '300M', '0')", val)
+	}
+	return trimmed, nil
+}
+
+// FormatSpeedProfile 返回格式化的网络特征标签，例如 "⚡ fast (default)", "🐢 slow", "🔧 custom"
+func FormatSpeedProfile(maxSize string) string {
+	norm := strings.TrimSpace(maxSize)
+	if norm == "" || strings.EqualFold(norm, DefaultFastMaxSize) || strings.EqualFold(norm, "300MB") {
+		return "⚡ fast (default)"
+	}
+	if strings.EqualFold(norm, DefaultSlowMaxSize) || strings.EqualFold(norm, "1MB") {
+		return "🐢 slow"
+	}
+	return "🔧 custom"
 }
 
 // NodesConfig 对应 nodes.json
@@ -104,8 +189,13 @@ func (m *Manager) LoadNodes() ([]ManagedNode, error) {
 	return cfg.Nodes, nil
 }
 
-// AddNode 向受控节点池添加节点 (幂等)
+// AddNode 向受控节点池添加节点 (幂等，默认赋予 300M 高速配置)
 func (m *Manager) AddNode(nodeName string) error {
+	return m.AddNodeWithMaxSize(nodeName, DefaultFastMaxSize)
+}
+
+// AddNodeWithMaxSize 向受控节点池添加节点并指定单文件传输上限
+func (m *Manager) AddNodeWithMaxSize(nodeName, maxSize string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -114,18 +204,85 @@ func (m *Manager) AddNode(nodeName string) error {
 		return err
 	}
 
-	for _, n := range nodes {
+	if maxSize == "" {
+		maxSize = DefaultFastMaxSize
+	}
+	resolved, err := ResolveSizePreset(maxSize)
+	if err != nil {
+		return err
+	}
+
+	for i, n := range nodes {
 		if n.Name == nodeName {
+			if maxSize != DefaultFastMaxSize && nodes[i].MaxSize != resolved {
+				nodes[i].MaxSize = resolved
+				return m.saveNodesUnlocked(nodes)
+			}
 			return nil // 已存在，无需重复添加
 		}
 	}
 
 	nodes = append(nodes, ManagedNode{
 		Name:    nodeName,
+		MaxSize: resolved,
 		AddedAt: time.Now().UTC().Format(time.RFC3339),
 	})
 
 	return m.saveNodesUnlocked(nodes)
+}
+
+// SetNodeMaxSize 设置指定节点的单文件传输上限 (支持预设别名 "fast" -> "300M", "slow" -> "1M" 或具体数值如 "50M")
+func (m *Manager) SetNodeMaxSize(nodeName, maxSize string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	nodes, err := m.loadNodesUnlocked()
+	if err != nil {
+		return err
+	}
+
+	resolved, err := ResolveSizePreset(maxSize)
+	if err != nil {
+		return err
+	}
+
+	found := false
+	for i, n := range nodes {
+		if n.Name == nodeName {
+			nodes[i].MaxSize = resolved
+			found = true
+			break
+		}
+	}
+
+	if !found {
+		nodes = append(nodes, ManagedNode{
+			Name:    nodeName,
+			MaxSize: resolved,
+			AddedAt: time.Now().UTC().Format(time.RFC3339),
+		})
+	}
+
+	return m.saveNodesUnlocked(nodes)
+}
+
+// GetNodeMaxSize 获取指定节点的单文件传输上限 (未配置或未找到时默认返回 DefaultFastMaxSize "300M")
+func (m *Manager) GetNodeMaxSize(nodeName string) string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	nodes, err := m.loadNodesUnlocked()
+	if err != nil {
+		return DefaultFastMaxSize
+	}
+
+	for _, n := range nodes {
+		if n.Name == nodeName {
+			return n.GetMaxSize()
+		}
+	}
+
+	return DefaultFastMaxSize
 }
 
 // RemoveNode 从受控节点池移除节点

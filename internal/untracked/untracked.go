@@ -125,8 +125,15 @@ func (m *UntrackedManager) syncPush(opts SyncOptions, proto string, maxBytes int
 	}
 
 	if len(blockedFiles) > 0 {
+		isCautiousLimit := maxBytes > 0 && maxBytes <= 5*1024*1024
+
 		if opts.SkipLarge {
-			fmt.Fprintf(os.Stderr, "\n⚠️  [LARGE FILE GATEKEEPER] Skipped %d untracked file(s) exceeding limit (%s):\n", len(blockedFiles), opts.MaxSize)
+			if isCautiousLimit {
+				fmt.Fprintf(os.Stderr, "\n🐢 Caution: Target node '%s' is in cautious mode (limit: %s).\n", opts.Node, opts.MaxSize)
+				fmt.Fprintf(os.Stderr, "   Skipped %d untracked file(s) exceeding %s to prevent saturating bandwidth:\n", len(blockedFiles), opts.MaxSize)
+			} else {
+				fmt.Fprintf(os.Stderr, "\n⚠️  [LARGE FILE GATEKEEPER] Skipped %d untracked file(s) exceeding limit (%s):\n", len(blockedFiles), opts.MaxSize)
+			}
 			for _, f := range blockedFiles {
 				fmt.Fprintf(os.Stderr, "   ⏭️  %-40s %s\n", f.RelPath, formatBytes(f.SizeBytes))
 			}
@@ -135,13 +142,18 @@ func (m *UntrackedManager) syncPush(opts SyncOptions, proto string, maxBytes int
 				return nil
 			}
 		} else {
-			fmt.Fprintf(os.Stderr, "\n❌ Large-file pre-flight gatekeeper blocked push to %s:\n", opts.Node)
+			if isCautiousLimit {
+				fmt.Fprintf(os.Stderr, "\n🐢 Caution: Target node '%s' is configured with a cautious file limit of %s.\n", opts.Node, opts.MaxSize)
+				fmt.Fprintf(os.Stderr, "   Pre-flight check blocked push of %d file(s) exceeding %s:\n", len(blockedFiles), opts.MaxSize)
+			} else {
+				fmt.Fprintf(os.Stderr, "\n❌ Large-file pre-flight gatekeeper blocked push to %s:\n", opts.Node)
+			}
 			for _, f := range blockedFiles {
 				fmt.Fprintf(os.Stderr, "   ⛔ %-40s %s (exceeds limit %s)\n", f.RelPath, formatBytes(f.SizeBytes), opts.MaxSize)
 			}
 			fmt.Fprintf(os.Stderr, "\n💡 Options to proceed:\n")
 			fmt.Fprintf(os.Stderr, "   • Force override:   re-run with '-f' (or '--force') to bypass size limit\n")
-			fmt.Fprintf(os.Stderr, "   • Raise size limit: re-run with '-m <size>' (e.g. '-m 100M' or '-m 0' for unlimited)\n")
+			fmt.Fprintf(os.Stderr, "   • Raise size limit: re-run with '-m <size>' (e.g. '-m 50M' or '-m 0' for unlimited)\n")
 			fmt.Fprintf(os.Stderr, "   • Skip large files: re-run with '-s' (or '--skip-large') to ignore oversized files and continue\n")
 			return fmt.Errorf("pre-flight check failed: %d file(s) exceed maximum allowed size (%s)", len(blockedFiles), opts.MaxSize)
 		}
@@ -311,7 +323,13 @@ func (m *UntrackedManager) syncPull(opts SyncOptions, proto string, maxBytes int
 				}
 			}
 
-			fmt.Fprintf(os.Stderr, "⚠️  [LARGE FILE GATEKEEPER] Skipped %d untracked file(s) exceeding limit (%s):\n", len(oversized), opts.MaxSize)
+			isCautiousLimit := maxBytes > 0 && maxBytes <= 5*1024*1024
+			if isCautiousLimit {
+				fmt.Fprintf(os.Stderr, "🐢 Caution: Target node '%s' is in cautious mode (limit: %s).\n", opts.Node, opts.MaxSize)
+				fmt.Fprintf(os.Stderr, "   Skipped %d untracked file(s) exceeding %s to prevent saturating bandwidth:\n", len(oversized), opts.MaxSize)
+			} else {
+				fmt.Fprintf(os.Stderr, "⚠️  [LARGE FILE GATEKEEPER] Skipped %d untracked file(s) exceeding limit (%s):\n", len(oversized), opts.MaxSize)
+			}
 			for _, fi := range oversized {
 				fmt.Fprintf(os.Stderr, "   ⏭️  %-40s %s\n", fi.RelPath, formatBytes(fi.SizeBytes))
 			}
@@ -323,13 +341,19 @@ func (m *UntrackedManager) syncPull(opts SyncOptions, proto string, maxBytes int
 			candidateFiles = eligibleFiles
 			totalSize -= skippedSize
 		} else {
-			fmt.Fprintf(os.Stderr, "❌ Large-file pre-flight gatekeeper blocked pull from %s:\n", opts.Node)
+			isCautiousLimit := maxBytes > 0 && maxBytes <= 5*1024*1024
+			if isCautiousLimit {
+				fmt.Fprintf(os.Stderr, "🐢 Caution: Target node '%s' is configured with a cautious file limit of %s.\n", opts.Node, opts.MaxSize)
+				fmt.Fprintf(os.Stderr, "   Pre-flight check blocked pull of %d file(s) exceeding %s:\n", len(oversized), opts.MaxSize)
+			} else {
+				fmt.Fprintf(os.Stderr, "❌ Large-file pre-flight gatekeeper blocked pull from %s:\n", opts.Node)
+			}
 			for _, fi := range oversized {
 				fmt.Fprintf(os.Stderr, "   ⛔ %-40s %s (exceeds limit %s)\n", fi.RelPath, formatBytes(fi.SizeBytes), opts.MaxSize)
 			}
 			fmt.Fprintf(os.Stderr, "\n💡 Options to proceed:\n")
 			fmt.Fprintf(os.Stderr, "   • Force override:   re-run with '-f' (or '--force') to bypass size limit\n")
-			fmt.Fprintf(os.Stderr, "   • Raise size limit: re-run with '-m <size>' (e.g. '-m 100M' or '-m 0' for unlimited)\n")
+			fmt.Fprintf(os.Stderr, "   • Raise size limit: re-run with '-m <size>' (e.g. '-m 50M' or '-m 0' for unlimited)\n")
 			fmt.Fprintf(os.Stderr, "   • Skip large files: re-run with '-s' (or '--skip-large') to ignore oversized files and continue\n")
 			return fmt.Errorf("pre-flight check failed: %d file(s) exceed maximum allowed size (%s)", len(oversized), opts.MaxSize)
 		}
@@ -410,11 +434,11 @@ func (m *UntrackedManager) getLocalUntrackedFiles() ([]string, error) {
 	return files, nil
 }
 
-// ParseByteSize 解析 "25M", "50MB", "1024K", "0" 为字节数
+// ParseByteSize 解析 "300M", "1M", "50MB", "1024K", "0" 为字节数
 func ParseByteSize(s string) (int64, error) {
 	s = strings.TrimSpace(strings.ToUpper(s))
 	if s == "" {
-		return 25 * 1024 * 1024, nil
+		return 300 * 1024 * 1024, nil
 	}
 	if s == "0" || s == "NONE" || s == "UNLIMITED" || s == "OFF" {
 		return 0, nil

@@ -88,7 +88,7 @@ func (m *StatusManager) Inspect(opts StatusOptions) error {
 			for _, n := range wsNodes {
 				coloredNames = append(coloredNames, ui.BoldCyan(n))
 			}
-			return fmt.Errorf("no default counterpart node configured for this directory.\n\nAssociated nodes: %s\n\n👉 Run 'am git node default <node>' to set default counterpart, or run 'am status -a' to inspect all associated nodes.", strings.Join(coloredNames, ", "))
+			return fmt.Errorf("no default node configured for this directory.\n\nAssociated nodes: %s\n\n👉 Run 'am git node default <node>' to set default node, or run 'am status -a' to inspect all associated nodes.", strings.Join(coloredNames, ", "))
 		}
 		nodes, _ := m.Cfg.LoadNodes()
 		if len(nodes) > 0 {
@@ -96,7 +96,7 @@ func (m *StatusManager) Inspect(opts StatusOptions) error {
 			for _, n := range nodes {
 				coloredNames = append(coloredNames, ui.BoldCyan(n.Name))
 			}
-			return fmt.Errorf("no counterpart node configured for this directory.\n\nAvailable nodes: %s\n\n👉 Run 'am git node default <node>' to set default counterpart, or specify: 'am status <node>' (or 'am status -a')", strings.Join(coloredNames, ", "))
+			return fmt.Errorf("no counterpart node configured for this directory.\n\nAvailable nodes: %s\n\n👉 Run 'am git node default <node>' to set default node, or specify: 'am status <node>' (or 'am status -a')", strings.Join(coloredNames, ", "))
 		}
 		return fmt.Errorf("no counterpart node configured for this directory.\n\n(No managed nodes registered yet. Use 'am node add <node>' to register one.)")
 	}
@@ -283,7 +283,7 @@ func (m *StatusManager) printDashboard(reports []*NodeStatusReport, defaultNode 
 	for idx, r := range reports {
 		nodeLabel := ui.Bold(r.Node)
 		if r.IsDefaultNode {
-			nodeLabel += " " + ui.Cyan("[Default Counterpart]")
+			nodeLabel += " " + ui.Cyan("[Default]")
 		}
 
 		fmt.Printf("--------------------------------------------------------------------------------\n")

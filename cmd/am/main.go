@@ -53,7 +53,7 @@ const statusHelp = `Usage: am status [node] [options]
        am s [node] [options]
 
 Display comprehensive relationship, upstream/downstream state, and sync status with remote node.
-If [node] is omitted, am inspects against the default counterpart node configured via 'am git node default'.
+If [node] is omitted, am inspects against the default node configured via 'am git node default'.
 
 Aliases:
   status, s
@@ -67,7 +67,7 @@ Options:
   -h, --help             Show this help message
 
 Examples:
-  am status                              # Show upstream & sync status with default counterpart node
+  am status                              # Show upstream & sync status with default node
   am status node-a                       # Show status specifically for node-a
   am status -a                           # Show status overview across all associated nodes
   am status --all                        # Show status overview across all associated nodes
@@ -79,7 +79,7 @@ Manage counterpart node associations for the current workspace repository.
 Node associations are workspace-scoped (~/.config/agents-management/settings.json).
 
 Subcommands:
-  default [name]         View or set the default counterpart node for this workspace
+  default [name]         View or set the default node for this workspace
   add <node...>          Associate one or more counterpart nodes with this workspace
   remove, rm <node...>   Remove associated counterpart node(s) from this workspace
   list                   List all associated counterpart nodes for this workspace
@@ -88,17 +88,17 @@ Options:
   -h, --help             Show this help message
 
 Examples:
-  am git node default node-a       # Set node-a as default counterpart (auto-adds to associated nodes)
+  am git node default node-a       # Set node-a as default (auto-adds to associated nodes)
   am git node default              # View current default and associated nodes
-  am git node default --unset      # Clear default counterpart node
+  am git node default --unset      # Clear default node
   am git node add node-b node-c    # Associate node-b and node-c with this workspace
   am git node remove node-b        # Remove node-b association from this workspace
   am git node list                 # List all associated nodes and default node`
 
 const gitNodeDefaultHelp = `Usage: am git node default [name] [options]
 
-View or set the default counterpart node for the current workspace directory.
-Each project workspace under ~/Works/ maintains its own isolated default counterpart node.
+View or set the default node for the current workspace directory.
+Each project workspace under ~/Works/ maintains its own isolated default node.
 When setting a default node, if it is not already in the workspace's associated nodes list,
 it is automatically added.
 
@@ -106,13 +106,13 @@ Arguments:
   [name]             Remote node name configured in ~/.ssh/config (omit to view current setting)
 
 Options:
-  --unset, clear     Clear the configured default counterpart node for this workspace
+  --unset, clear     Clear the configured default node for this workspace
   -h, --help         Show this help message
 
 Examples:
-  am git node default node-a       # Set default counterpart node for current workspace to node-a
-  am git node default              # View current workspace's default counterpart node
-  am git node default --unset      # Clear default counterpart node for current workspace`
+  am git node default node-a       # Set default node for current workspace to node-a
+  am git node default              # View current workspace's default node
+  am git node default --unset      # Clear default node for current workspace`
 
 const gitNodeAddHelp = `Usage: am git node add <node...> [options]
 
@@ -153,7 +153,7 @@ Compare Git status and untracked files between current workspace and remote node
 
 Arguments:
   [target]           Remote node name configured in ~/.ssh/config (or node:path)
-                     If omitted, defaults to default counterpart node configured via 'am git node default'
+                     If omitted, defaults to default node configured via 'am git node default'
 
 Options:
   -a, --all          Compare with all associated nodes for current workspace
@@ -162,7 +162,7 @@ Options:
   -h, --help         Show this help message
 
 Examples:
-  am compare                             # Compare with default counterpart node
+  am compare                             # Compare with default node
   am compare -a                          # Compare with all associated nodes for current workspace
   am compare --all                       # Compare with all associated nodes for current workspace
   am compare node-a                      # Compare current repository with node-a
@@ -345,14 +345,14 @@ Aliases:
   'am push' and 'am pull' can be run directly as top-level shortcuts.
 
 Examples:
-  am git push                            # Push Git commits to default counterpart node
+  am git push                            # Push Git commits to default node
   am git push -u .                       # Push untracked files across entire workspace
   am git push -i target/                 # Push ignored files under 'target/'
   am git pull node-a                     # Pull Git commits from node-a
   am git compare                         # Compare workspace status with default node (or -a for all)
-  am git evac                            # Evacuate current workspace on default counterpart node
+  am git evac                            # Evacuate current workspace on default node
   am git evac node-a -f                  # Force evacuate workspace on node-a
-  am git node default node-a             # Set node-a as default counterpart node
+  am git node default node-a             # Set node-a as default node
   am git node add node-b                 # Associate node-b with current workspace
 
 Use 'am git <command> --help' for details on a specific command.`
@@ -380,7 +380,7 @@ Aliases:
   evac, evacuate
 
 Examples:
-  am git evac                            # Evacuate current workspace on default counterpart node
+  am git evac                            # Evacuate current workspace on default node
   am git evac node-a                     # Evacuate current workspace on node-a
   am git evac node-a -f                  # Force evacuate despite uncommitted changes
   am git evac node-a --dry-run           # Preview evacuation destination and metadata`
@@ -391,7 +391,7 @@ const pushHelp = `Usage: am push [node] [options]
        am git push [node] [options]
 
 Push Git commits, untracked files (-u), or ignored files (-i) to a remote node.
-If [node] is omitted, the default counterpart node for this workspace is used.
+If [node] is omitted, the default node for this workspace is used.
 
 Modes:
   (default)              Push committed Git history to remote bare repo & update remote workspace
@@ -418,7 +418,7 @@ File / Transfer Options (for -u and -i):
   --dry-run              Scan and list candidate files without actually transferring
 
 Examples:
-  am push                                # Push Git commits to default counterpart node
+  am push                                # Push Git commits to default node
   am push node-a                         # Push Git commits to node-a
   am push -u .                           # Push all untracked files in current workspace
   am push node-a -u ref/                 # Push untracked files under 'ref/' to node-a
@@ -433,7 +433,7 @@ const pullHelp = `Usage: am pull [node] [options]
        am git pull [node] [options]
 
 Pull Git commits, untracked files (-u), or ignored files (-i) from a remote node.
-If [node] is omitted, the default counterpart node for this workspace is used.
+If [node] is omitted, the default node for this workspace is used.
 
 Modes:
   (default)              Pull committed Git history from remote node into current workspace
@@ -459,7 +459,7 @@ File / Transfer Options (for -u and -i):
   --dry-run              Scan and list candidate files without transferring
 
 Examples:
-  am pull                                # Pull Git commits from default counterpart node
+  am pull                                # Pull Git commits from default node
   am pull node-a                         # Pull Git commits from node-a
   am pull -u .                           # Pull all untracked files from default node
   am pull node-a -u ref/                 # Pull untracked files under 'ref/' from node-a
@@ -572,7 +572,7 @@ Options:
   -h, --help             Show this help message
 
 Examples:
-  am file push target                    # Push 'target' folder to default counterpart node
+  am file push target                    # Push 'target' folder to default node
   am file push node-a target             # Push 'target' folder to node-a
   am file push dist/ build/app.bin       # Push multiple directories and files to default node
   am file push target -s                 # Push skipping oversized files
@@ -1138,7 +1138,7 @@ func handleCompare(r *runner.Runner, cfg *config.Manager, args []string, globalH
 				for _, n := range wsNodes {
 					colored = append(colored, ui.BoldCyan(n))
 				}
-				fmt.Fprintf(os.Stderr, "Error: no default counterpart node configured for this workspace.\n\nAssociated nodes: %s\n\n👉 Run 'am git node default <node>' to set default counterpart, or run 'am git compare -a' to compare all.\n", strings.Join(colored, ", "))
+				fmt.Fprintf(os.Stderr, "Error: no default node configured for this workspace.\n\nAssociated nodes: %s\n\n👉 Run 'am git node default <node>' to set default node, or run 'am git compare -a' to compare all.\n", strings.Join(colored, ", "))
 				os.Exit(1)
 			}
 			fmt.Fprintf(os.Stderr, "Error: %s\n", formatMissingNodeError(cfg, "git compare"))
@@ -1310,7 +1310,7 @@ func handleGitNode(r *runner.Runner, cfg *config.Manager, args []string, globalH
 			nodes, _ := cfg.GetWorkspaceNodes(ws.RelPath)
 
 			if def == "" {
-				fmt.Println("ℹ️  No default counterpart node configured for this workspace.")
+				fmt.Println("ℹ️  No default node configured for this workspace.")
 				if len(nodes) > 0 {
 					var colored []string
 					for _, n := range nodes {
@@ -1320,7 +1320,7 @@ func handleGitNode(r *runner.Runner, cfg *config.Manager, args []string, globalH
 				}
 				fmt.Println("👉 Use 'am git node default <node>' to set one.")
 			} else {
-				fmt.Printf("🎯 Default counterpart node: %s\n", ui.BoldCyan(def))
+				fmt.Printf("🎯 Default node: %s\n", ui.BoldCyan(def))
 				if len(nodes) > 0 {
 					fmt.Println("\n📋 Associated nodes:")
 					for _, n := range nodes {
@@ -1341,7 +1341,7 @@ func handleGitNode(r *runner.Runner, cfg *config.Manager, args []string, globalH
 				fmt.Fprintf(os.Stderr, "Error clearing default node for workspace: %v\n", err)
 				os.Exit(1)
 			}
-			fmt.Printf("✅ Cleared default counterpart node for workspace '%s'.\n", ws.RelPath)
+			fmt.Printf("✅ Cleared default node for workspace '%s'.\n", ws.RelPath)
 			return
 		}
 
@@ -1372,7 +1372,7 @@ func handleGitNode(r *runner.Runner, cfg *config.Manager, args []string, globalH
 			fmt.Fprintf(os.Stderr, "Error saving workspace default node: %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Printf("✅ Set default counterpart node for workspace '%s' to %s (and added to associated nodes).\n", ws.RelPath, ui.BoldCyan(target))
+		fmt.Printf("✅ Set default node for workspace '%s' to %s (and added to associated nodes).\n", ws.RelPath, ui.BoldCyan(target))
 
 	case "add":
 		if hasHelp || subCmd == "-h" || subCmd == "--help" {
@@ -1457,7 +1457,7 @@ func printWorkspaceNodes(cfg *config.Manager, relPath string) {
 
 	if len(nodes) == 0 {
 		fmt.Printf("ℹ️  No associated counterpart nodes configured for workspace '%s'.\n", relPath)
-		fmt.Println("👉 Use 'am git node default <node>' to set default counterpart, or 'am git node add <node>' to associate nodes.")
+		fmt.Println("👉 Use 'am git node default <node>' to set default node, or 'am git node add <node>' to associate nodes.")
 		return
 	}
 
@@ -1559,7 +1559,7 @@ func formatMissingNodeError(cfg *config.Manager, cmdName string) string {
 	if len(coloredNames) > 0 {
 		sb.WriteString(fmt.Sprintf("\nAvailable nodes: %s\n", strings.Join(coloredNames, ", ")))
 	}
-	sb.WriteString(fmt.Sprintf("\nRun 'am git node default <node>' to set default counterpart, or specify: 'am %s <node>'.", cmdName))
+	sb.WriteString(fmt.Sprintf("\nRun 'am git node default <node>' to set default node, or specify: 'am %s <node>'.", cmdName))
 	return sb.String()
 }
 

@@ -12,6 +12,7 @@ import (
 	"agents_management/internal/config"
 	"agents_management/internal/evac"
 	"agents_management/internal/file"
+	"agents_management/internal/nodestatus"
 	"agents_management/internal/runner"
 	"agents_management/internal/session"
 	"agents_management/internal/status"
@@ -202,6 +203,7 @@ const nodeHelp = `Usage: am node <subcommand> [arguments] [options]
 Manage managed nodes inventory and SSH authorization relationships.
 
 Subcommands:
+  status, s <node>             Display detailed status for a node (associated repos, auth, remote works)
   add <node>                   Register a node into the managed pool
   rm <node>                    Remove a node from the managed pool
   list [options]               List all managed nodes (use -a/--auth for authorization ledger)
@@ -212,6 +214,8 @@ Aliases:
   'am grant', 'am revoke', and 'am listauth' (equivalent to 'am node list -a') are top-level shortcuts.
 
 Examples:
+  am node status node-a                  # Inspect node-a (associated repos, permissions)
+  am node status node-a -r               # Inspect node-a remotely (Works projects, authorized keys)
   am node add node-a                     # Register node-a
   am node list                           # Display all managed nodes
   am node list -a                        # Display inter-node authorization relationships
@@ -220,6 +224,30 @@ Examples:
   am node revoke node-a node-b           # Revoke access
 
 Use 'am node <subcommand> --help' for details on a specific subcommand.`
+
+const nodeStatusHelp = `Usage: am node status <node> [options]
+       am node s <node> [options]
+
+Display comprehensive status for a target node, including associated workspace
+repositories, inter-node authorization permissions, and optional remote inspection.
+
+Arguments:
+  <node>             Target node name configured in ~/.ssh/config
+
+Options:
+  -r, --remote       Probe remote node via SSH to inspect Works projects and authorized keys
+  --timeout <sec>    SSH connection timeout in seconds [default: 5]
+  --json             Output results in machine-readable JSON format
+  -h, --help         Show this help message
+
+Aliases:
+  status, s
+
+Examples:
+  am node status node-a            # View local status (associated repos, auth permissions)
+  am node s node-a                 # Short alias for 'am node status'
+  am node status node-a -r         # Inspect remote Works directory and authorized keys
+  am node status node-a --json     # Output status report in JSON format`
 
 const nodeListHelp = `Usage: am node list [options]
 
@@ -707,6 +735,9 @@ func printHelp(args []string) {
 	case "node":
 		if len(subArgs) > 0 {
 			switch subArgs[0] {
+			case "status", "s":
+				fmt.Println(nodeStatusHelp)
+				return
 			case "list", "ls":
 				fmt.Println(nodeListHelp)
 				return
@@ -897,6 +928,9 @@ func handleNode(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 	}
 
 	switch action {
+	case "status", "s":
+		handleNodeStatus(r, cfg, actionArgs, hasHelp)
+		return
 	case "grant":
 		handleGrant(r, cfg, actionArgs, hasHelp)
 		return
@@ -974,6 +1008,60 @@ func handleNode(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 			os.Exit(0)
 		}
 		fmt.Fprintf(os.Stderr, "Error: unknown node action %q\n\n%s\n", action, nodeHelp)
+		os.Exit(1)
+	}
+}
+
+func handleNodeStatus(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
+	var remote bool
+	var jsonOutput bool
+	var timeoutSec int
+	var targetNode string
+	hasHelp := globalHelp
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "-h" || arg == "--help" {
+			hasHelp = true
+		} else if arg == "-r" || arg == "--remote" {
+			remote = true
+		} else if arg == "--json" {
+			jsonOutput = true
+		} else if arg == "--timeout" {
+			if i+1 < len(args) {
+				timeoutSec, _ = strconv.Atoi(args[i+1])
+				i++
+			}
+		} else if strings.HasPrefix(arg, "--timeout=") {
+			parts := strings.SplitN(arg, "=", 2)
+			timeoutSec, _ = strconv.Atoi(parts[1])
+		} else if !strings.HasPrefix(arg, "-") {
+			if targetNode == "" {
+				targetNode = arg
+			}
+		}
+	}
+
+	if hasHelp {
+		fmt.Println(nodeStatusHelp)
+		os.Exit(0)
+	}
+
+	if targetNode == "" {
+		fmt.Fprintf(os.Stderr, "Error: missing required argument <node>\n\n%s\n", nodeStatusHelp)
+		os.Exit(1)
+	}
+
+	inspector := nodestatus.New(r, cfg)
+	opts := nodestatus.Options{
+		Node:       targetNode,
+		Remote:     remote,
+		JSON:       jsonOutput,
+		TimeoutSec: timeoutSec,
+	}
+
+	if err := inspector.Inspect(opts); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
 }

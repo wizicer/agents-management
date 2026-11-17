@@ -310,15 +310,22 @@ if ($userDir) {
 	}
 }
 
-// fetchRemoteWorksRepos 扫描远端 Works 目录下的所有 Git 项目仓库
+// fetchRemoteWorksRepos 扫描远端 Works 目录下的所有 Git 项目仓库 (支持符号链接/外接硬盘挂载)
 func (i *Inspector) fetchRemoteWorksRepos(node string, env *runner.NodeEnv) []string {
 	var rawOutput string
 	if env.IsWindows {
 		psScript := `$w = if (Test-Path 'C:\Works') { 'C:\Works' } elseif ($env:USERPROFILE -and (Test-Path (Join-Path $env:USERPROFILE 'Works'))) { Join-Path $env:USERPROFILE 'Works' } else { '' }
 if ($w) {
-    Get-ChildItem -Path $w -Recurse -Depth 6 -Filter .git -Directory -Force -ErrorAction SilentlyContinue |
+    $realWorks = (Get-Item -LiteralPath $w).FullName
+    Get-ChildItem -LiteralPath $realWorks -Recurse -Depth 6 -Filter .git -Directory -Force -ErrorAction SilentlyContinue |
         Where-Object { $_.FullName -notmatch '[\\/](\.bare|\.trash|node_modules|\.cache)[\\/]' } |
-        ForEach-Object { ($_.Parent.FullName -replace '(?i)^.*?Works[\\/]', '') -replace '\\', '/' } |
+        ForEach-Object {
+            $parent = $_.Parent.FullName
+            if ($parent.StartsWith($realWorks, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $rel = $parent.Substring($realWorks.Length).TrimStart('\', '/')
+                $rel -replace '\\', '/'
+            }
+        } |
         Sort-Object -Unique
 }`
 		res, err := i.Runner.RunPowerShell(node, psScript)
@@ -326,12 +333,16 @@ if ($w) {
 			rawOutput = res.Stdout
 		}
 	} else {
+		// POSIX 平台：使用 cd 进入 $HOME/Works 以透明处理指向外接硬盘 (如 /Volumes/ExtSSD/Works) 的符号链接
+		// 配合 -name .git -prune -print 避免深层递归 .git 内部对象，大幅提升扫描效率
 		shCmd := `sh -c '
 w="$HOME/Works"
 if [ -d "$w" ]; then
-    find "$w" \( -name .bare -o -name .trash -o -name node_modules -o -name .cache \) -prune -o -name .git -type d -print 2>/dev/null | while read -r line; do
+    cd "$w" 2>/dev/null || exit 0
+    find . \( -name .bare -o -name .trash -o -name node_modules -o -name .cache \) -prune -o -name .git -prune -print 2>/dev/null | while read -r line; do
         repo="${line%/.git}"
-        echo "${repo#$w/}"
+        repo="${repo#./}"
+        [ -n "$repo" ] && [ "$repo" != "." ] && echo "$repo"
     done | sort -u
 fi
 '`

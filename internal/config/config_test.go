@@ -159,3 +159,53 @@ func TestConfigManagerNodesAndLedger(t *testing.T) {
 		t.Errorf("expected wsB nodes to be preserved, got %+v", nodesB)
 	}
 }
+
+func TestWorkspaceLegacyDefaultNodeMigration(t *testing.T) {
+	tempDir, err := os.MkdirTemp("", "am-config-legacy-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(tempDir)
+
+	mgr := &Manager{configDir: tempDir}
+	ws := "project-legacy/repo"
+
+	// 模拟老版本 settings.json 物理存储状态 (仅有 default_node，无 nodes 数组)
+	legacyJSON := `{
+  "workspaces": {
+    "project-legacy/repo": {
+      "default_node": "18835"
+    }
+  }
+}`
+	if err := os.WriteFile(mgr.settingsFilePath(), []byte(legacyJSON), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 读取老版本配置，应自动能识别出 18835 既是 default_node 也在关联 nodes 中
+	def, err := mgr.GetWorkspaceDefaultNode(ws)
+	if err != nil || def != "18835" {
+		t.Fatalf("expected default node 18835, got %q, err %v", def, err)
+	}
+	nodes, err := mgr.GetWorkspaceNodes(ws)
+	if err != nil || len(nodes) != 1 || nodes[0] != "18835" {
+		t.Fatalf("expected nodes ['18835'], got %+v, err %v", nodes, err)
+	}
+
+	// 2. 在未手动迁移的情况下，直接向该工作区执行 AddWorkspaceNode
+	if err := mgr.AddWorkspaceNode(ws, "macmini2"); err != nil {
+		t.Fatalf("AddWorkspaceNode failed: %v", err)
+	}
+
+	// 3. 验证 18835 依然是 default_node，且关联列表中同时包含 18835 和 macmini2
+	def, _ = mgr.GetWorkspaceDefaultNode(ws)
+	if def != "18835" {
+		t.Errorf("expected default node still '18835', got %q", def)
+	}
+
+	nodes, _ = mgr.GetWorkspaceNodes(ws)
+	if len(nodes) != 2 || nodes[0] != "18835" || nodes[1] != "macmini2" {
+		t.Errorf("expected nodes ['18835', 'macmini2'], got %+v", nodes)
+	}
+}
+

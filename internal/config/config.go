@@ -337,15 +337,19 @@ func (m *Manager) GetWorkspaceNodes(workspaceRelPath string) ([]string, error) {
 	}
 	if s.Workspaces != nil && workspaceRelPath != "" {
 		if ws, ok := s.Workspaces[workspaceRelPath]; ok {
-			if len(ws.Nodes) > 0 {
-				var result []string
-				result = append(result, ws.Nodes...)
-				return result, nil
+			var result []string
+			hasDefault := false
+			for _, n := range ws.Nodes {
+				result = append(result, n)
+				if ws.DefaultNode != "" && n == ws.DefaultNode {
+					hasDefault = true
+				}
 			}
-			// 平滑向前兼容：若 Nodes 为空但 DefaultNode 存在，自动作为唯一关联节点
-			if ws.DefaultNode != "" {
-				return []string{ws.DefaultNode}, nil
+			// 兜底保护：若 DefaultNode 存在但尚未在 Nodes 列表中，自动将其加入首位
+			if ws.DefaultNode != "" && !hasDefault {
+				result = append([]string{ws.DefaultNode}, result...)
 			}
+			return result, nil
 		}
 	}
 	return []string{}, nil
@@ -502,6 +506,28 @@ func (m *Manager) loadSettingsUnlocked() (*Settings, error) {
 	if err := json.Unmarshal(data, &s); err != nil {
 		return nil, fmt.Errorf("corrupted %s: %w", path, err)
 	}
+
+	// 自动数据迁移与一致性归一化：
+	// 若工作区配置了 DefaultNode，但 Nodes 中尚未包含 DefaultNode，自动将其补齐到 Nodes 中首位，
+	// 彻底杜绝从老版本升级后由于单独调用 AddWorkspaceNode 导致丢失已有 DefaultNode 关联的问题。
+	if s.Workspaces != nil {
+		for k, ws := range s.Workspaces {
+			if ws.DefaultNode != "" {
+				hasDefault := false
+				for _, n := range ws.Nodes {
+					if n == ws.DefaultNode {
+						hasDefault = true
+						break
+					}
+				}
+				if !hasDefault {
+					ws.Nodes = append([]string{ws.DefaultNode}, ws.Nodes...)
+					s.Workspaces[k] = ws
+				}
+			}
+		}
+	}
+
 	return &s, nil
 }
 

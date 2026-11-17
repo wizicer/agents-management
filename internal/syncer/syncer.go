@@ -108,10 +108,12 @@ func (s *Syncer) pushWindows(node, branch string, opts PushOptions, env *runner.
 		if !s.Runner.Quiet {
 			fmt.Printf("📂 Remote workspace not found. Automatically cloning to %s on %s...\n", psWorkDir, node)
 		}
-		cloneCmd := fmt.Sprintf("powershell -NoProfile -Command \"New-Item -ItemType Directory -Force -Path (Split-Path %s); git clone -b %s %s %s\"", psWorkDir, branch, psBarePath, psWorkDir)
+		cloneCmd := fmt.Sprintf("powershell -NoProfile -Command \"New-Item -ItemType Directory -Force -Path (Split-Path %s); git clone -b %s %s %s; if ($LASTEXITCODE -eq 0) { git -C %s remote remove origin }\"", psWorkDir, branch, psBarePath, psWorkDir, psWorkDir)
 		if _, cloneErr := s.Runner.RunSSH(node, cloneCmd); cloneErr != nil {
 			return fmt.Errorf("failed to clone remote workspace on Windows node: %w", cloneErr)
 		}
+		// 容错兜底：确保 remote origin 被完全移除
+		_, _ = s.Runner.RunSSH(node, fmt.Sprintf("powershell -NoProfile -Command \"git -C %s remote remove origin\"", psWorkDir))
 		if !s.Runner.Quiet {
 			fmt.Printf("✅ Remote workspace successfully cloned on %s at %s.\n", node, psWorkDir)
 		}
@@ -196,7 +198,7 @@ func (s *Syncer) pushPOSIX(node, branch string, opts PushOptions) error {
 		if !s.Runner.Quiet {
 			fmt.Printf("📂 Remote workspace not found. Automatically cloning to %s...\n", remoteWorkDir)
 		}
-		cloneCmd := fmt.Sprintf("mkdir -p $(dirname %s) && git clone -b %s %s %s", remoteWorkDir, branch, remoteBare, remoteWorkDir)
+		cloneCmd := fmt.Sprintf("mkdir -p $(dirname %s) && git clone -b %s %s %s && (git -C %s remote remove origin || true)", remoteWorkDir, branch, remoteBare, remoteWorkDir, remoteWorkDir)
 		if _, cloneErr := s.Runner.RunSSH(node, cloneCmd); cloneErr != nil {
 			return fmt.Errorf("failed to clone remote workspace: %w", cloneErr)
 		}
@@ -363,6 +365,9 @@ func (s *Syncer) pullColdStartClone(node string, opts PullOptions) error {
 	if cloneRes, cloneErr := s.Runner.RunLocal(s.WS.RepoRoot, "git", cloneArgs...); cloneErr != nil {
 		return fmt.Errorf("failed to clone remote workspace into %s:\n%s\n%w", s.WS.RepoRoot, cloneRes.Stderr, cloneErr)
 	}
+
+	// 移除自动生成的 origin remote，保持本地仓库 remote 状态干净
+	_, _ = s.Runner.RunLocal(s.WS.RepoRoot, "git", "remote", "remove", "origin")
 
 	// 7. 更新本地 workspace 状态
 	s.WS.IsGitRepo = true

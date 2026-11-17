@@ -108,3 +108,36 @@ func TestVerifyLocalDirCleanForClone_NonExistentDir(t *testing.T) {
 		t.Fatalf("expected targetDir to be created as directory")
 	}
 }
+
+func TestColdStartCloneRemovesOrigin(t *testing.T) {
+	sourceDir := t.TempDir()
+	r := runner.New(false, true)
+	if _, err := r.RunLocal(sourceDir, "git", "init"); err != nil {
+		t.Skip("git not available")
+	}
+	_ = os.WriteFile(filepath.Join(sourceDir, "file.txt"), []byte("hello"), 0644)
+	_, _ = r.RunLocal(sourceDir, "git", "config", "user.name", "TestUser")
+	_, _ = r.RunLocal(sourceDir, "git", "config", "user.email", "test@example.com")
+	_, _ = r.RunLocal(sourceDir, "git", "add", "file.txt")
+	_, _ = r.RunLocal(sourceDir, "git", "commit", "-m", "init")
+
+	destDir := t.TempDir()
+	if _, err := r.RunLocal(destDir, "git", "clone", sourceDir, "."); err != nil {
+		t.Fatalf("failed to clone: %v", err)
+	}
+
+	resBefore, _ := r.RunLocal(destDir, "git", "remote")
+	if !strings.Contains(resBefore.Stdout, "origin") {
+		t.Fatalf("expected origin remote before cleanup, got %q", resBefore.Stdout)
+	}
+
+	_, err := r.RunLocal(destDir, "git", "remote", "remove", "origin")
+	if err != nil {
+		t.Fatalf("failed to remove origin: %v", err)
+	}
+
+	resAfter, _ := r.RunLocal(destDir, "git", "remote")
+	if strings.TrimSpace(resAfter.Stdout) != "" {
+		t.Fatalf("expected empty remotes after cleanup, got %q", resAfter.Stdout)
+	}
+}

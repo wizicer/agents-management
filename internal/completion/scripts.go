@@ -1,0 +1,473 @@
+package completion
+
+// GenZshCompletion 返回完整的 Zsh 自动补全脚本内容
+func GenZshCompletion() string {
+	return `#compdef am
+
+# ------------------------------------------------------------------------------
+# Zsh completion script for agents-management (am)
+# Generated automatically by 'am completion zsh' or 'am install'
+# ------------------------------------------------------------------------------
+
+_am_nodes() {
+    local -a nodes
+    if command -v am >/dev/null 2>&1; then
+        nodes=(${(f)"$(am __complete nodes 2>/dev/null)"})
+    fi
+    if [[ ${#nodes} -eq 0 && -f "$HOME/.config/agents-management/nodes.json" ]]; then
+        nodes=($(grep -o '"name": "[^"]*"' "$HOME/.config/agents-management/nodes.json" 2>/dev/null | cut -d'"' -f4))
+    fi
+    _describe -t nodes 'counterpart node' nodes
+}
+
+_am_commands() {
+    local -a commands
+    commands=(
+        'status:Display relationship, upstream/downstream commits, and sync status'
+        's:Alias for status'
+        'sync:Safely synchronize workspace with remote node (pre-checks divergence)'
+        'git:Git sync, comparison, evacuation, and node management'
+        'push:Push Git commits, untracked (-u), or ignored files (-i)'
+        'pull:Pull Git commits, untracked (-u), or ignored files (-i)'
+        'node:Manage registered counterpart nodes and SSH authorization'
+        'grant:Grant node A permission to access node B'
+        'revoke:Revoke node A access to node B'
+        'session:Inspect local Agent sessions (Antigravity, Codex, Devin)'
+        'install:Install am CLI shell completions and configuration'
+        'completion:Generate shell completion script (bash or zsh)'
+        'version:Show am version'
+        'help:Show help for am or a specific command'
+    )
+    _describe -t commands 'command' commands
+}
+
+_am() {
+    local curcontext="$curcontext" state line
+    typeset -A opt_args
+
+    local -a global_opts
+    global_opts=(
+        '(-h --help)'{-h,--help}'[Show help for command]'
+        '(--version)'--version'[Show am version]'
+        '(-q --quiet)'{-q,--quiet}'[Suppress non-error output]'
+        '(-v --verbose)'{-v,--verbose}'[Show verbose execution logs]'
+    )
+
+    _arguments -C \
+        $global_opts \
+        '1: :_am_commands' \
+        '*:: :->args'
+
+    case $state in
+    args)
+        case $words[1] in
+        status|s)
+            _arguments \
+                $global_opts \
+                '(-a --all)'{-a,--all}'[Check status across all associated nodes]' \
+                '(--json)'--json'[Output status in JSON format]' \
+                '1: :_am_nodes'
+            ;;
+        sync)
+            _arguments \
+                $global_opts \
+                '(-b --branch)'{-b,--branch}'[Specify branch to sync]:branch:' \
+                '(--dry-run)'--dry-run'[Preview sync actions without transferring data]' \
+                '1: :_am_nodes'
+            ;;
+        push|pull)
+            _arguments \
+                $global_opts \
+                '(-b --branch)'{-b,--branch}'[Branch name]:branch:' \
+                '(-u --untracked)'{-u,--untracked}'[Synchronize untracked files]:path:_files' \
+                '(-i --ignored)'{-i,--ignored}'[Synchronize gitignored files]:path:_files' \
+                '(-m --max-size)'{-m,--max-size}'[Max file size limit (e.g. 50M, 0=unlimited)]:size:' \
+                '(-s --skip-large)'{-s,--skip-large}'[Skip files exceeding size limit]' \
+                '(-f --force)'{-f,--force}'[Force transfer bypassing limit or check]' \
+                '(--dry-run)'--dry-run'[Preview file transfer actions]' \
+                '1: :_am_nodes' \
+                '*: :_files'
+            ;;
+        git)
+            local -a git_cmds
+            git_cmds=(
+                'sync:Safely sync workspace with remote node'
+                'push:Push Git commits, untracked (-u), or ignored files (-i)'
+                'pull:Pull Git commits, untracked (-u), or ignored files (-i)'
+                'compare:Compare Git status and untracked files with remote node'
+                'evac:Safely evacuate remote workspace to .trash'
+                'node:Manage workspace-scoped counterpart nodes'
+            )
+            if (( CURRENT == 2 )); then
+                _describe -t git_cmds 'git subcommand' git_cmds
+            else
+                case $words[2] in
+                sync)
+                    _arguments \
+                        $global_opts \
+                        '(-b --branch)'{-b,--branch}'[Branch]:branch:' \
+                        '(--dry-run)'--dry-run'[Preview actions]' \
+                        '1: :_am_nodes'
+                    ;;
+                push|pull)
+                    _arguments \
+                        $global_opts \
+                        '(-b --branch)'{-b,--branch}'[Branch]:branch:' \
+                        '(-u --untracked)'{-u,--untracked}'[Untracked files]:path:_files' \
+                        '(-i --ignored)'{-i,--ignored}'[Ignored files]:path:_files' \
+                        '(-m --max-size)'{-m,--max-size}'[Max size limit]:size:' \
+                        '(-s --skip-large)'{-s,--skip-large}'[Skip large files]' \
+                        '(-f --force)'{-f,--force}'[Force action]' \
+                        '(--dry-run)'--dry-run'[Preview actions]' \
+                        '1: :_am_nodes' \
+                        '*: :_files'
+                    ;;
+                compare)
+                    _arguments \
+                        $global_opts \
+                        '(-a --all)'{-a,--all}'[Compare across all associated nodes]' \
+                        '(--json)'--json'[Output in JSON format]' \
+                        '1: :_am_nodes'
+                    ;;
+                evac|evacuate)
+                    _arguments \
+                        $global_opts \
+                        '(-f --force)'{-f,--force}'[Force evacuation]' \
+                        '(--dry-run)'--dry-run'[Preview evacuation]' \
+                        '1: :_am_nodes'
+                    ;;
+                node)
+                    local -a git_node_cmds
+                    git_node_cmds=(
+                        'default:View or set default counterpart node'
+                        'add:Associate counterpart node(s) with workspace'
+                        'rm:Disassociate counterpart node(s)'
+                        'list:List associated counterpart nodes'
+                    )
+                    if (( CURRENT == 3 )); then
+                        _describe -t git_node_cmds 'git node subcommand' git_node_cmds
+                    else
+                        case $words[3] in
+                        default)
+                            _arguments \
+                                $global_opts \
+                                '(--unset)'--unset'[Clear default node]' \
+                                '1: :_am_nodes'
+                            ;;
+                        add|rm|remove)
+                            _arguments \
+                                $global_opts \
+                                '*: :_am_nodes'
+                            ;;
+                        esac
+                    fi
+                    ;;
+                esac
+            fi
+            ;;
+        node)
+            local -a node_cmds
+            node_cmds=(
+                'status:Display node overview and details'
+                's:Alias for status'
+                'speed:Configure transfer size limits (fast/slow/size)'
+                'max-size:Alias for speed'
+                'slow:Set node transfer limit to 1MB'
+                'fast:Set node transfer limit to 300MB'
+                'list:List all registered nodes'
+                'ls:Alias for list'
+                'add:Register target node into managed inventory'
+                'rm:Remove node from managed inventory'
+                'grant:Authorize node A to access node B'
+                'revoke:Revoke node A access to node B'
+            )
+            if (( CURRENT == 2 )); then
+                _describe -t node_cmds 'node subcommand' node_cmds
+            else
+                case $words[2] in
+                status|s)
+                    _arguments \
+                        $global_opts \
+                        '(-r --remote)'{-r,--remote}'[Probe remote host in real-time]' \
+                        '(--json)'--json'[Output in JSON format]' \
+                        '1: :_am_nodes'
+                    ;;
+                speed|max-size|slow|fast)
+                    _arguments \
+                        $global_opts \
+                        '1: :_am_nodes'
+                    ;;
+                list|ls)
+                    _arguments \
+                        $global_opts \
+                        '(-a --auth)'{-a,--auth}'[Display SSH authorization matrix]' \
+                        '(--check)'--check'[Probe remote authorized_keys concurrently]' \
+                        '(--json)'--json'[Output in JSON format]' \
+                        '1: :_am_nodes'
+                    ;;
+                add)
+                    _arguments \
+                        $global_opts \
+                        '(--slow)'--slow'[Preset speed limit to 1MB]' \
+                        '(--fast)'--fast'[Preset speed limit to 300MB]' \
+                        '(-m --max-size)'{-m,--max-size}'[Custom size limit]:size:'
+                    ;;
+                rm|del|remove)
+                    _arguments \
+                        $global_opts \
+                        '*: :_am_nodes'
+                    ;;
+                grant|revoke)
+                    _arguments \
+                        $global_opts \
+                        '1:source node:_am_nodes' \
+                        '2:target node:_am_nodes'
+                    ;;
+                esac
+            fi
+            ;;
+        grant|revoke)
+            _arguments \
+                $global_opts \
+                '1:source node:_am_nodes' \
+                '2:target node:_am_nodes'
+            ;;
+        session|sessions)
+            _arguments \
+                $global_opts \
+                '(-d --dir)'{-d,--dir}'[Target project directory]:directory:_files -/' \
+                '(-a --all)'{-a,--all}'[Scan all active workspaces]' \
+                '(-p --product)'{-p,--product}'[Filter by product (antigravity/codex/devin)]:product:(antigravity codex devin)' \
+                '(-q --query)'{-q,--query}'[Filter sessions by keyword]:query:' \
+                '(--json)'--json'[Output in JSON format]'
+            ;;
+        completion)
+            _arguments \
+                $global_opts \
+                '1:shell:(bash zsh)'
+            ;;
+        install)
+            _arguments \
+                $global_opts \
+                '(--zsh)'--zsh'[Install Zsh completion only]' \
+                '(--bash)'--bash'[Install Bash completion only]' \
+                '(--dry-run)'--dry-run'[Preview actions without modifying files]' \
+                '(--uninstall)'--uninstall'[Remove shell completion configurations]'
+            ;;
+        esac
+        ;;
+    esac
+}
+
+if [ -n "$ZSH_VERSION" ]; then
+    if ! type compdef >/dev/null 2>&1; then
+        autoload -Uz compinit && compinit -C 2>/dev/null || compinit 2>/dev/null || true
+    fi
+    if type compdef >/dev/null 2>&1; then
+        compdef _am am
+    fi
+fi
+`
+}
+
+// GenBashCompletion 返回完整的 Bash 自动补全脚本内容
+func GenBashCompletion() string {
+	return `# ------------------------------------------------------------------------------
+# Bash completion script for agents-management (am)
+# Generated automatically by 'am completion bash' or 'am install'
+# ------------------------------------------------------------------------------
+
+_am_get_nodes() {
+    local nodes=""
+    if command -v am >/dev/null 2>&1; then
+        nodes=$(am __complete nodes 2>/dev/null)
+    fi
+    if [ -z "$nodes" ] && [ -f "$HOME/.config/agents-management/nodes.json" ]; then
+        nodes=$(grep -o '"name": "[^"]*"' "$HOME/.config/agents-management/nodes.json" 2>/dev/null | cut -d'"' -f4)
+    fi
+    echo "$nodes"
+}
+
+_am_completion() {
+    local cur prev words cword
+    if declare -F _init_completion >/dev/null 2>&1; then
+        _init_completion || return
+    else
+        COMPREPLY=()
+        cur="${COMP_WORDS[COMP_CWORD]}"
+        prev="${COMP_WORDS[COMP_CWORD-1]}"
+        words=("${COMP_WORDS[@]}")
+        cword=$COMP_CWORD
+    fi
+
+    local commands="status s sync git push pull node grant revoke session install completion version help"
+    local nodes=$(_am_get_nodes)
+
+    if [ $cword -eq 1 ]; then
+        if [[ "$cur" == -* ]]; then
+            COMPREPLY=($(compgen -W "-h --help -v --verbose -q --quiet --version" -- "$cur"))
+        else
+            COMPREPLY=($(compgen -W "$commands" -- "$cur"))
+        fi
+        return 0
+    fi
+
+    local cmd="${words[1]}"
+
+    case "$cmd" in
+    status|s)
+        if [[ "$cur" == -* ]]; then
+            COMPREPLY=($(compgen -W "-a --all --json -h --help" -- "$cur"))
+        else
+            COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+        fi
+        ;;
+    sync)
+        if [[ "$cur" == -* ]]; then
+            COMPREPLY=($(compgen -W "-b --branch --dry-run -h --help" -- "$cur"))
+        else
+            COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+        fi
+        ;;
+    push|pull)
+        if [[ "$cur" == -* ]]; then
+            COMPREPLY=($(compgen -W "-b --branch -u --untracked -i --ignored -m --max-size -s --skip-large -f --force --dry-run -h --help" -- "$cur"))
+        elif [[ "$prev" == "-u" || "$prev" == "--untracked" || "$prev" == "-i" || "$prev" == "--ignored" ]]; then
+            COMPREPLY=($(compgen -f -- "$cur"))
+        else
+            COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+        fi
+        ;;
+    git)
+        local git_cmds="sync push pull compare evac evacuate node"
+        if [ $cword -eq 2 ]; then
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "-h --help" -- "$cur"))
+            else
+                COMPREPLY=($(compgen -W "$git_cmds" -- "$cur"))
+            fi
+            return 0
+        fi
+
+        local git_subcmd="${words[2]}"
+        case "$git_subcmd" in
+        sync)
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "-b --branch --dry-run -h --help" -- "$cur"))
+            else
+                COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+            fi
+            ;;
+        push|pull)
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "-b --branch -u --untracked -i --ignored -m --max-size -s --skip-large -f --force --dry-run -h --help" -- "$cur"))
+            elif [[ "$prev" == "-u" || "$prev" == "--untracked" || "$prev" == "-i" || "$prev" == "--ignored" ]]; then
+                COMPREPLY=($(compgen -f -- "$cur"))
+            else
+                COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+            fi
+            ;;
+        compare)
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "-a --all --json -h --help" -- "$cur"))
+            else
+                COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+            fi
+            ;;
+        evac|evacuate)
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "-f --force --dry-run -h --help" -- "$cur"))
+            else
+                COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+            fi
+            ;;
+        node)
+            local git_node_cmds="default add rm remove list"
+            if [ $cword -eq 3 ]; then
+                COMPREPLY=($(compgen -W "$git_node_cmds" -- "$cur"))
+            else
+                case "${words[3]}" in
+                default)
+                    if [[ "$cur" == -* ]]; then
+                        COMPREPLY=($(compgen -W "--unset -h --help" -- "$cur"))
+                    else
+                        COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+                    fi
+                    ;;
+                add|rm|remove)
+                    COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+                    ;;
+                esac
+            fi
+            ;;
+        esac
+        ;;
+    node)
+        local node_cmds="status s speed max-size slow fast list ls add rm remove del grant revoke"
+        if [ $cword -eq 2 ]; then
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "-h --help" -- "$cur"))
+            else
+                COMPREPLY=($(compgen -W "$node_cmds" -- "$cur"))
+            fi
+            return 0
+        fi
+
+        local node_subcmd="${words[2]}"
+        case "$node_subcmd" in
+        status|s)
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "-r --remote --json -h --help" -- "$cur"))
+            else
+                COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+            fi
+            ;;
+        speed|max-size|slow|fast)
+            COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+            ;;
+        list|ls)
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "-a --auth --check --json -h --help" -- "$cur"))
+            else
+                COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+            fi
+            ;;
+        add)
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "--slow --fast -m --max-size -h --help" -- "$cur"))
+            fi
+            ;;
+        rm|remove|del)
+            COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+            ;;
+        grant|revoke)
+            COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+            ;;
+        esac
+        ;;
+    grant|revoke)
+        COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+        ;;
+    session|sessions)
+        if [[ "$cur" == -* ]]; then
+            COMPREPLY=($(compgen -W "-d --dir -a --all -p --product -q --query --json -h --help" -- "$cur"))
+        elif [[ "$prev" == "-p" || "$prev" == "--product" ]]; then
+            COMPREPLY=($(compgen -W "antigravity codex devin" -- "$cur"))
+        fi
+        ;;
+    completion)
+        COMPREPLY=($(compgen -W "bash zsh" -- "$cur"))
+        ;;
+    install)
+        COMPREPLY=($(compgen -W "--zsh --bash --dry-run --uninstall -h --help" -- "$cur"))
+        ;;
+    esac
+
+    return 0
+}
+
+if type complete >/dev/null 2>&1; then
+    complete -F _am_completion am
+fi
+`
+}

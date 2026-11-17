@@ -9,6 +9,7 @@ import (
 
 	"agents_management/internal/auth"
 	"agents_management/internal/compare"
+	"agents_management/internal/completion"
 	"agents_management/internal/config"
 	"agents_management/internal/evac"
 	"agents_management/internal/file"
@@ -42,6 +43,10 @@ Access & Node Management Commands:
   node         Manage registered target nodes and SSH authorization relationships
   grant        Grant node A permission to access node B via SSH key exchange (alias: am node grant)
   revoke       Revoke node A's permission to access node B (alias: am node revoke)
+
+System & Shell Commands:
+  install      Install am shell completions (bash/zsh) and configure environment
+  completion   Generate shell completion scripts (bash or zsh)
 
 Global Options:
   -h, --help      Show help for am or a specific command
@@ -467,6 +472,40 @@ Examples:
   am sync --dry-run                      # Preview sync actions without performing them
   am git sync node-a                     # Standard 'am git' syntax`
 
+const installHelp = `Usage: am install [options]
+
+Install shell completion scripts (Bash and Zsh) and configure shell startup files.
+Automatically generates completion definitions under ~/.config/agents-management/
+and injects idempotent source blocks into ~/.zshrc or ~/.bashrc / ~/.bash_profile.
+
+Options:
+  --zsh          Install Zsh completion only
+  --bash         Install Bash completion only
+  --dry-run      Preview actions without modifying any files
+  --uninstall    Remove completion scripts and restore shell startup files
+  -h, --help     Show this help message
+
+Examples:
+  am install                     # Automatically install and configure for both Zsh and Bash
+  am install --zsh               # Install Zsh completion only
+  am install --dry-run           # Preview configuration changes without writing
+  am install --uninstall         # Clean up installed completion scripts and shell blocks`
+
+const completionHelp = `Usage: am completion <shell>
+
+Generate shell autocompletion script for the specified shell (bash or zsh).
+
+Arguments:
+  <shell>        Target shell: 'bash' or 'zsh'
+
+Options:
+  -h, --help     Show this help message
+
+Examples:
+  am completion zsh              # Output Zsh completion script
+  am completion bash             # Output Bash completion script
+  eval "$(am completion zsh)"    # Load Zsh completion directly into current shell`
+
 const gitEvacHelp = `Usage: am git evac [node] [options]
        am git evacuate [node] [options]
 
@@ -816,6 +855,10 @@ func printHelp(args []string) {
 		fmt.Println(grantHelp)
 	case "revoke":
 		fmt.Println(revokeHelp)
+	case "install":
+		fmt.Println(installHelp)
+	case "completion":
+		fmt.Println(completionHelp)
 	case "node":
 		if len(subArgs) > 0 {
 			switch subArgs[0] {
@@ -963,6 +1006,15 @@ func main() {
 		handleGrant(r, cfgMgr, subArgs, showHelp)
 	case "revoke":
 		handleRevoke(r, cfgMgr, subArgs, showHelp)
+	case "install":
+		handleInstall(subArgs, showHelp)
+	case "completion":
+		handleCompletion(subArgs, showHelp)
+	case "__complete":
+		if len(subArgs) > 0 && subArgs[0] == "nodes" {
+			handleCompleteNodes(cfgMgr)
+			return
+		}
 	case "compare":
 		fmt.Fprintf(os.Stderr, "Error: 'am compare' has moved to 'am git compare'.\n👉 Run: am git compare %s\n", strings.Join(subArgs, " "))
 		os.Exit(1)
@@ -2505,5 +2557,147 @@ func handleFile(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 	if err := mgr.Sync(opts); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
+	}
+}
+
+func handleInstall(args []string, globalHelp bool) {
+	var installZsh bool
+	var installBash bool
+	var dryRun bool
+	var uninstall bool
+	var hasHelp = globalHelp
+
+	for _, arg := range args {
+		switch arg {
+		case "-h", "--help":
+			hasHelp = true
+		case "--zsh":
+			installZsh = true
+		case "--bash":
+			installBash = true
+		case "--dry-run":
+			dryRun = true
+		case "--uninstall":
+			uninstall = true
+		default:
+			if strings.HasPrefix(arg, "-") {
+				fmt.Fprintf(os.Stderr, "Error: unknown option %q\n\n%s\n", arg, installHelp)
+				os.Exit(1)
+			}
+		}
+	}
+
+	if hasHelp {
+		fmt.Println(installHelp)
+		os.Exit(0)
+	}
+
+	opts := completion.InstallOptions{
+		InstallZsh:  installZsh,
+		InstallBash: installBash,
+		DryRun:      dryRun,
+		Uninstall:   uninstall,
+	}
+
+	if uninstall {
+		if !dryRun {
+			fmt.Println("🗑️  Uninstalling agents-management (am) shell completions...")
+		} else {
+			fmt.Println("🔍 [DRY RUN] Previewing uninstallation of shell completions...")
+		}
+		res, err := completion.RunInstall(opts)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error uninstalling completions: %v\n", err)
+			os.Exit(1)
+		}
+		for _, cfg := range res.UninstalledConfigs {
+			fmt.Printf("   Removed from %s\n", ui.Bold(cfg))
+		}
+		fmt.Println("✅ Shell completions successfully uninstalled.")
+		return
+	}
+
+	if !dryRun {
+		fmt.Println("📦 Installing shell completions for agents-management (am)...")
+	} else {
+		fmt.Println("🔍 [DRY RUN] Previewing installation of shell completions...")
+	}
+
+	res, err := completion.RunInstall(opts)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error installing completions: %v\n", err)
+		os.Exit(1)
+	}
+
+	for _, f := range res.GeneratedFiles {
+		fmt.Printf("✅ Generated completion: %s\n", ui.Bold(f))
+	}
+	for _, c := range res.ModifiedConfigs {
+		fmt.Printf("✅ Configured shell startup: %s\n", ui.BoldCyan(c))
+	}
+	for _, w := range res.Warnings {
+		fmt.Printf("⚠️  Notice: %s\n", w)
+	}
+
+	executablePath, err := os.Executable()
+	if err == nil {
+		execDir := filepath.Dir(executablePath)
+		pathEnv := os.Getenv("PATH")
+		inPath := false
+		for _, p := range filepath.SplitList(pathEnv) {
+			if p == execDir {
+				inPath = true
+				break
+			}
+		}
+		if !inPath {
+			fmt.Printf("\n⚠️  [PATH NOTICE] The binary directory %s is not in your current $PATH.\n", ui.BoldYellow(execDir))
+			fmt.Printf("   To run 'am' from anywhere, ensure %s is added to PATH in your ~/.zshrc or ~/.bashrc:\n", execDir)
+			fmt.Printf("   export PATH=\"%s:$PATH\"\n", execDir)
+		}
+	}
+
+	if dryRun {
+		fmt.Println("\n💡 Dry-run preview complete. Run 'am install' without --dry-run to apply.")
+		return
+	}
+
+	fmt.Println("\n🎉 Shell completion installation completed successfully!")
+	fmt.Println("💡 To activate completions immediately in your current terminal session:")
+	if len(res.ModifiedConfigs) > 0 {
+		for _, c := range res.ModifiedConfigs {
+			fmt.Printf("   source %s\n", c)
+		}
+	} else {
+		fmt.Println("   source ~/.zshrc   (for Zsh)")
+		fmt.Println("   source ~/.bashrc  (for Bash)")
+	}
+}
+
+func handleCompletion(args []string, globalHelp bool) {
+	if globalHelp || len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		fmt.Println(completionHelp)
+		os.Exit(0)
+	}
+
+	shell := strings.ToLower(args[0])
+	switch shell {
+	case "zsh":
+		fmt.Print(completion.GenZshCompletion())
+	case "bash":
+		fmt.Print(completion.GenBashCompletion())
+	default:
+		fmt.Fprintf(os.Stderr, "Error: unsupported shell %q. Supported shells: 'zsh', 'bash'\n\n%s\n", shell, completionHelp)
+		os.Exit(1)
+	}
+}
+
+func handleCompleteNodes(cfg *config.Manager) {
+	nodes, err := cfg.LoadNodes()
+	if err != nil {
+		return
+	}
+	for _, n := range nodes {
+		fmt.Println(n.Name)
 	}
 }

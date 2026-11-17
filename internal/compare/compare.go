@@ -88,30 +88,28 @@ func New(r *runner.Runner, ws *workspace.Info, cfg *config.Manager) *Comparator 
 	}
 }
 
-// Compare 对比指定 target 或受控清单中的全部节点
+// Compare 对比指定 target 或关联清单中的全部节点
 func (c *Comparator) Compare(target string, jsonOutput bool) error {
 	var targets []string
 
 	if target != "" {
 		targets = append(targets, target)
 	} else {
-		nodes, err := c.Cfg.LoadNodes()
+		wsNodes, err := c.Cfg.GetWorkspaceNodes(c.WS.RelPath)
 		if err != nil {
-			return fmt.Errorf("failed to load managed nodes: %w", err)
+			return fmt.Errorf("failed to load workspace nodes: %w", err)
 		}
-		if len(nodes) == 0 {
-			return fmt.Errorf("no target node specified and no managed nodes found in ~/.config/agents-management/nodes.json\n(specify 'am compare <node>' or register with 'am node add <node>')")
+		if len(wsNodes) == 0 {
+			return fmt.Errorf("no associated counterpart nodes configured for current workspace.\n👉 Run 'am git node add <node>' or 'am git node default <node>' to associate counterpart nodes, or specify: 'am compare <node>'")
 		}
-		for _, n := range nodes {
-			targets = append(targets, n.Name)
-		}
+		targets = append(targets, wsNodes...)
 	}
 
 	if !c.Runner.Quiet && !jsonOutput {
 		if len(targets) == 1 {
 			fmt.Printf("🔍 Comparing current workspace with target: %s...\n", targets[0])
 		} else {
-			fmt.Printf("🔍 Comparing current workspace with %d managed node(s)...\n", len(targets))
+			fmt.Printf("🔍 Comparing current workspace with %d associated node(s)...\n", len(targets))
 		}
 	}
 

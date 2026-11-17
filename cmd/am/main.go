@@ -29,15 +29,12 @@ Agents Management (am) - Distributed workspace synchronization & trust managemen
 
 Status & Synchronization Commands:
   status, s    Display relationship, upstream/downstream commits, and sync status with remote node
-  git          Git synchronization and workspace comparison commands (push, pull, compare)
+  git          Git sync, comparison, evacuation, and workspace node management (push, pull, compare, evac, node)
   push         Push Git commits, untracked files (-u), or ignored files (-i) to remote node
   pull         Pull Git commits, untracked files (-u), or ignored files (-i) from remote node
 
 Agent Session Commands:
   session      Inspect which local Agent sessions (Antigravity, Codex, Devin) operated on current project
-
-Configuration & Preferences Commands:
-  config       Manage global preferences such as default counterpart node (~/.config/agents-management)
 
 Access & Node Management Commands:
   node         Manage registered target nodes and SSH authorization relationships
@@ -56,7 +53,7 @@ const statusHelp = `Usage: am status [node] [options]
        am s [node] [options]
 
 Display comprehensive relationship, upstream/downstream state, and sync status with remote node.
-If [node] is omitted, am inspects against the default counterpart node configured via 'am config node'.
+If [node] is omitted, am inspects against the default counterpart node configured via 'am git node default'.
 
 Aliases:
   status, s
@@ -65,39 +62,45 @@ Arguments:
   [node]                 Remote node name configured in ~/.ssh/config (optional if default node is set)
 
 Options:
-  --all                  Check status across all managed nodes in inventory
+  -a, --all              Check status across all associated nodes for current workspace
   --json                 Output status in machine-readable JSON format
   -h, --help             Show this help message
 
 Examples:
   am status                              # Show upstream & sync status with default counterpart node
   am status node-a                       # Show status specifically for node-a
-  am status --all                        # Show status overview across all registered nodes
+  am status -a                           # Show status overview across all associated nodes
+  am status --all                        # Show status overview across all associated nodes
   am status --json                       # Output status in JSON format`
 
-const configHelp = `Usage: am config <subcommand> [arguments] [options]
+const gitNodeHelp = `Usage: am git node <subcommand> [arguments] [options]
 
-Inspect and manage am global configuration preferences (~/.config/agents-management/settings.json).
+Manage counterpart node associations for the current workspace repository.
+Node associations are workspace-scoped (~/.config/agents-management/settings.json).
 
 Subcommands:
-  node [name]        Get or set default counterpart node (use '--unset' or 'clear' to clear)
-  list               Display all active configuration preferences
+  default [name]         View or set the default counterpart node for this workspace
+  add <node...>          Associate one or more counterpart nodes with this workspace
+  remove, rm <node...>   Remove associated counterpart node(s) from this workspace
+  list                   List all associated counterpart nodes for this workspace
+
+Options:
+  -h, --help             Show this help message
 
 Examples:
-  am config node node-a                  # Set default counterpart node to node-a
-  am config node                         # View current default counterpart node
-  am config node --unset                 # Clear default counterpart node
-  am config list                         # View all settings
+  am git node default node-a       # Set node-a as default counterpart (auto-adds to associated nodes)
+  am git node default              # View current default and associated nodes
+  am git node default --unset      # Clear default counterpart node
+  am git node add node-b node-c    # Associate node-b and node-c with this workspace
+  am git node remove node-b        # Remove node-b association from this workspace
+  am git node list                 # List all associated nodes and default node`
 
-Use 'am config <subcommand> --help' for details on a specific subcommand.`
+const gitNodeDefaultHelp = `Usage: am git node default [name] [options]
 
-const configNodeHelp = `Usage: am config node [name] [options]
-
-Get or set the default counterpart node for the current workspace directory.
+View or set the default counterpart node for the current workspace directory.
 Each project workspace under ~/Works/ maintains its own isolated default counterpart node.
-When set, commands like 'am push', 'am pull', 'am untracked', 'am file', and 'am status'
-run inside this workspace can omit the target node argument and automatically interact
-with this counterpart node.
+When setting a default node, if it is not already in the workspace's associated nodes list,
+it is automatically added.
 
 Arguments:
   [name]             Remote node name configured in ~/.ssh/config (omit to view current setting)
@@ -107,9 +110,41 @@ Options:
   -h, --help         Show this help message
 
 Examples:
-  am config node node-a                  # Set default counterpart node for current workspace to node-a
-  am config node                         # View current workspace's default counterpart node
-  am config node --unset                 # Clear default counterpart node for current workspace`
+  am git node default node-a       # Set default counterpart node for current workspace to node-a
+  am git node default              # View current workspace's default counterpart node
+  am git node default --unset      # Clear default counterpart node for current workspace`
+
+const gitNodeAddHelp = `Usage: am git node add <node...> [options]
+
+Associate one or more counterpart nodes with the current workspace directory.
+Nodes must already be registered in the managed inventory (~/.config/agents-management/nodes.json).
+
+Arguments:
+  <node...>          One or more remote node names configured in ~/.ssh/config
+
+Options:
+  -h, --help         Show this help message
+
+Examples:
+  am git node add node-a           # Associate node-a with current workspace
+  am git node add node-a node-b    # Associate multiple nodes with current workspace`
+
+const gitNodeRemoveHelp = `Usage: am git node remove <node...> [options]
+       am git node rm <node...> [options]
+
+Remove one or more counterpart node associations from the current workspace directory.
+If an associated node being removed is currently configured as the default node,
+the default node setting is also cleared.
+
+Arguments:
+  <node...>          One or more remote node names to disassociate
+
+Options:
+  -h, --help         Show this help message
+
+Examples:
+  am git node remove node-a        # Disassociate node-a from current workspace
+  am git node rm node-a node-b     # Disassociate multiple nodes`
 
 const compareHelp = `Usage: am compare [target] [options]
        am git compare [target] [options]
@@ -118,19 +153,20 @@ Compare Git status and untracked files between current workspace and remote node
 
 Arguments:
   [target]           Remote node name configured in ~/.ssh/config (or node:path)
-                     If omitted, defaults to default counterpart node (or all managed nodes)
+                     If omitted, defaults to default counterpart node configured via 'am git node default'
 
 Options:
-  --all              Compare with all registered nodes in managed inventory
+  -a, --all          Compare with all associated nodes for current workspace
   --json             Output comparison results in JSON format
   --timeout <sec>    SSH connection timeout in seconds [default: 5]
   -h, --help         Show this help message
 
 Examples:
-  am compare                             # Compare with default node (or all managed nodes)
+  am compare                             # Compare with default counterpart node
+  am compare -a                          # Compare with all associated nodes for current workspace
+  am compare --all                       # Compare with all associated nodes for current workspace
   am compare node-a                      # Compare current repository with node-a
   am git compare node-a                  # Standard 'am git' syntax
-  am compare --all                       # Compare with all registered nodes in managed inventory
   am compare node-a --json               # Output comparison in machine-readable JSON format`
 
 const sessionHelp = `Usage: am session[s] [list] [directory] [options]
@@ -303,6 +339,7 @@ Commands:
   pull [node] [options]       Pull Git commits, untracked files (-u), or ignored files (-i)
   compare [node] [options]    Compare Git status and untracked files with remote node
   evac [node] [options]       Safely evacuate remote workspace to .trash with metadata (alias: evacuate)
+  node [subcommand]           Manage workspace-scoped counterpart nodes (default, add, remove, list)
 
 Aliases:
   'am push' and 'am pull' can be run directly as top-level shortcuts.
@@ -312,9 +349,11 @@ Examples:
   am git push -u .                       # Push untracked files across entire workspace
   am git push -i target/                 # Push ignored files under 'target/'
   am git pull node-a                     # Pull Git commits from node-a
-  am git compare                         # Compare workspace status with default node
+  am git compare                         # Compare workspace status with default node (or -a for all)
   am git evac                            # Evacuate current workspace on default counterpart node
   am git evac node-a -f                  # Force evacuate workspace on node-a
+  am git node default node-a             # Set node-a as default counterpart node
+  am git node add node-b                 # Associate node-b with current workspace
 
 Use 'am git <command> --help' for details on a specific command.`
 
@@ -330,7 +369,7 @@ Pre-flight Safety Gatekeeper:
   commits (remote ahead/diverged), evacuation is strictly blocked unless '-f' is provided.
 
 Arguments:
-  [node]                 Remote node name (optional if default node configured via 'am config node')
+  [node]                 Remote node name (optional if default node configured via 'am git node default')
 
 Options:
   -f, --force            Force evacuation even if remote has uncommitted changes or ahead commits
@@ -360,7 +399,7 @@ Modes:
   -i, --ignored          Push ignored files (e.g. build artifacts, target/) bypassing .gitignore
 
 Arguments:
-  [node]                 Remote node name (optional if default node configured via 'am config node')
+  [node]                 Remote node name (optional if default node configured via 'am git node default')
                          NOTE: When using -u/-i, the node must be placed BEFORE the flag.
   <path...>              One or more file or directory paths to synchronize (required for -u and -i)
                          (Specify '.' to synchronize the entire workspace)
@@ -402,7 +441,7 @@ Modes:
   -i, --ignored          Pull ignored files (e.g. build artifacts, target/) bypassing .gitignore
 
 Arguments:
-  [node]                 Remote node name (optional if default node configured via 'am config node')
+  [node]                 Remote node name (optional if default node configured via 'am git node default')
                          NOTE: When using -u/-i, the node must be placed BEFORE the flag.
   <path...>              One or more file or directory paths to synchronize (required for -u and -i)
                          (Specify '.' to synchronize the entire workspace)
@@ -437,7 +476,7 @@ All candidate files must pass the large-file pre-flight gate before transfer.
 
 Arguments:
   <direction>            Transfer direction: 'push' (local -> remote) or 'pull' (remote -> local)
-  [node]                 Remote node name (optional if default node configured via 'am config node')
+  [node]                 Remote node name (optional if default node configured via 'am git node default')
 
 Options:
   --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
@@ -467,7 +506,7 @@ Files tracked by Git or matched by .gitignore are excluded automatically.
 All candidate files must pass the large-file pre-flight gate before transfer.
 
 Arguments:
-  [node]                 Remote node name (optional if default node configured via 'am config node')
+  [node]                 Remote node name (optional if default node configured via 'am git node default')
 
 Options:
   --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
@@ -494,7 +533,7 @@ Files tracked by Git or matched by .gitignore are excluded automatically.
 All candidate files must pass the large-file pre-flight gate before transfer.
 
 Arguments:
-  [node]                 Remote node name (optional if default node configured via 'am config node')
+  [node]                 Remote node name (optional if default node configured via 'am git node default')
 
 Options:
   --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
@@ -521,7 +560,7 @@ Shares the large-file pre-flight gatekeeper and dual-protocol transfer mechanism
 
 Arguments:
   <direction>            Transfer direction: 'push' (local -> remote) or 'pull' (remote -> local)
-  [node]                 Remote node name (optional if default node configured via 'am config node')
+  [node]                 Remote node name (optional if default node configured via 'am git node default')
   <path...>              One or more file or directory paths to transfer (relative or absolute)
 
 Options:
@@ -554,7 +593,7 @@ Ignores .gitignore so build directories (like target/) can be fully transferred.
 Candidate files must pass the large-file pre-flight gate before transfer.
 
 Arguments:
-  [node]                 Remote node name (optional if default node configured via 'am config node')
+  [node]                 Remote node name (optional if default node configured via 'am git node default')
   <path...>              One or more file or directory paths to transfer
 
 Options:
@@ -581,7 +620,7 @@ Ignores .gitignore so build directories (like target/) can be retrieved.
 Candidate files must pass the large-file pre-flight gate before transfer.
 
 Arguments:
-  [node]                 Remote node name (optional if default node configured via 'am config node')
+  [node]                 Remote node name (optional if default node configured via 'am git node default')
   <path...>              One or more file or directory paths to transfer
 
 Options:
@@ -628,15 +667,28 @@ func printHelp(args []string) {
 			case "evac", "evacuate":
 				fmt.Println(gitEvacHelp)
 				return
+			case "node":
+				if len(subArgs) > 1 {
+					switch subArgs[1] {
+					case "default":
+						fmt.Println(gitNodeDefaultHelp)
+						return
+					case "add":
+						fmt.Println(gitNodeAddHelp)
+						return
+					case "remove", "rm":
+						fmt.Println(gitNodeRemoveHelp)
+						return
+					}
+				}
+				fmt.Println(gitNodeHelp)
+				return
 			}
 		}
 		fmt.Println(gitHelp)
 	case "config":
-		if len(subArgs) > 0 && (subArgs[0] == "node") {
-			fmt.Println(configNodeHelp)
-			return
-		}
-		fmt.Println(configHelp)
+		fmt.Fprintf(os.Stderr, "Error: 'am config' has been removed.\n👉 Use 'am git node' to manage workspace counterpart nodes (e.g. 'am git node default [node]').\n")
+		os.Exit(1)
 	case "push":
 		fmt.Println(pushHelp)
 	case "pull":
@@ -759,6 +811,8 @@ func main() {
 			handleCompare(r, cfgMgr, gitArgs, showHelp)
 		case "evac", "evacuate":
 			handleEvac(r, cfgMgr, gitArgs, showHelp)
+		case "node":
+			handleGitNode(r, cfgMgr, gitArgs, showHelp)
 		default:
 			if gitSubCmd == "-h" || gitSubCmd == "--help" || showHelp {
 				fmt.Println(gitHelp)
@@ -768,7 +822,8 @@ func main() {
 			os.Exit(1)
 		}
 	case "config":
-		handleConfig(r, cfgMgr, subArgs, showHelp)
+		fmt.Fprintf(os.Stderr, "Error: 'am config' has been removed.\n👉 Use 'am git node' to manage workspace counterpart nodes (e.g. 'am git node default [node]').\n")
+		os.Exit(1)
 	case "push":
 		handlePush(r, cfgMgr, subArgs, showHelp)
 	case "pull":
@@ -1036,7 +1091,7 @@ func handleCompare(r *runner.Runner, cfg *config.Manager, args []string, globalH
 		if arg == "-h" || arg == "--help" || globalHelp {
 			fmt.Println(compareHelp)
 			os.Exit(0)
-		} else if arg == "--all" {
+		} else if arg == "--all" || arg == "-a" {
 			allNodes = true
 		} else if arg == "--json" {
 			jsonOutput = true
@@ -1076,6 +1131,18 @@ func handleCompare(r *runner.Runner, cfg *config.Manager, args []string, globalH
 		defaultNode, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
 		if defaultNode != "" {
 			target = defaultNode
+		} else {
+			wsNodes, _ := cfg.GetWorkspaceNodes(ws.RelPath)
+			if len(wsNodes) > 0 {
+				var colored []string
+				for _, n := range wsNodes {
+					colored = append(colored, ui.BoldCyan(n))
+				}
+				fmt.Fprintf(os.Stderr, "Error: no default counterpart node configured for this workspace.\n\nAssociated nodes: %s\n\n👉 Run 'am git node default <node>' to set default counterpart, or run 'am git compare -a' to compare all.\n", strings.Join(colored, ", "))
+				os.Exit(1)
+			}
+			fmt.Fprintf(os.Stderr, "Error: %s\n", formatMissingNodeError(cfg, "git compare"))
+			os.Exit(1)
 		}
 	}
 
@@ -1149,7 +1216,7 @@ func handleStatus(r *runner.Runner, cfg *config.Manager, args []string, globalHe
 		if arg == "-h" || arg == "--help" || globalHelp {
 			fmt.Println(statusHelp)
 			os.Exit(0)
-		} else if arg == "--all" {
+		} else if arg == "--all" || arg == "-a" {
 			allNodes = true
 		} else if arg == "--json" {
 			jsonOutput = true
@@ -1200,10 +1267,20 @@ func handleStatus(r *runner.Runner, cfg *config.Manager, args []string, globalHe
 	}
 }
 
-func handleConfig(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
+func handleGitNode(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
+	ws, wsErr := workspace.DetectContext()
+	if wsErr != nil {
+		fmt.Fprintf(os.Stderr, "Error: 'am git node' operates on a workspace under ~/Works/.\n%v\n", wsErr)
+		os.Exit(1)
+	}
+
 	if len(args) == 0 {
-		fmt.Println(configHelp)
-		os.Exit(0)
+		if globalHelp {
+			fmt.Println(gitNodeHelp)
+			os.Exit(0)
+		}
+		printWorkspaceNodes(cfg, ws.RelPath)
+		return
 	}
 
 	subCmd := args[0]
@@ -1218,16 +1295,10 @@ func handleConfig(r *runner.Runner, cfg *config.Manager, args []string, globalHe
 	}
 
 	switch subCmd {
-	case "node":
-		if hasHelp {
-			fmt.Println(configNodeHelp)
+	case "default":
+		if hasHelp || subCmd == "-h" || subCmd == "--help" {
+			fmt.Println(gitNodeDefaultHelp)
 			os.Exit(0)
-		}
-
-		ws, wsErr := workspace.DetectContext()
-		if wsErr != nil {
-			fmt.Fprintf(os.Stderr, "Error: 'am config node' operates on the current workspace repository.\n%v\n", wsErr)
-			os.Exit(1)
 		}
 
 		if len(subArgs) == 0 {
@@ -1236,25 +1307,36 @@ func handleConfig(r *runner.Runner, cfg *config.Manager, args []string, globalHe
 				fmt.Fprintf(os.Stderr, "Error loading configuration: %v\n", err)
 				os.Exit(1)
 			}
+			nodes, _ := cfg.GetWorkspaceNodes(ws.RelPath)
+
 			if def == "" {
-				nodes, _ := cfg.LoadNodes()
-				var coloredNames []string
-				for _, n := range nodes {
-					coloredNames = append(coloredNames, ui.BoldCyan(n.Name))
+				fmt.Println("ℹ️  No default counterpart node configured for this workspace.")
+				if len(nodes) > 0 {
+					var colored []string
+					for _, n := range nodes {
+						colored = append(colored, ui.BoldCyan(n))
+					}
+					fmt.Printf("Associated nodes: %s\n\n", strings.Join(colored, ", "))
 				}
-				fmt.Println("ℹ️  No default counterpart node configured for this directory.")
-				if len(coloredNames) > 0 {
-					fmt.Printf("\nAvailable nodes: %s\n\n", strings.Join(coloredNames, ", "))
-				}
-				fmt.Println("Use 'am config node <node>' to set one.")
+				fmt.Println("👉 Use 'am git node default <node>' to set one.")
 			} else {
 				fmt.Printf("🎯 Default counterpart node: %s\n", ui.BoldCyan(def))
+				if len(nodes) > 0 {
+					fmt.Println("\n📋 Associated nodes:")
+					for _, n := range nodes {
+						if n == def {
+							fmt.Printf("  * %s (default)\n", ui.BoldCyan(n))
+						} else {
+							fmt.Printf("    %s\n", n)
+						}
+					}
+				}
 			}
 			return
 		}
 
 		target := subArgs[0]
-		if target == "--clear" || target == "--unset" || target == "clear" || target == "unset" || target == "rm" {
+		if target == "--clear" || target == "--unset" || target == "clear" || target == "unset" {
 			if err := cfg.ClearWorkspaceDefaultNode(ws.RelPath); err != nil {
 				fmt.Fprintf(os.Stderr, "Error clearing default node for workspace: %v\n", err)
 				os.Exit(1)
@@ -1263,34 +1345,131 @@ func handleConfig(r *runner.Runner, cfg *config.Manager, args []string, globalHe
 			return
 		}
 
+		// 检查 target 是否在全局托管清单中，若不存在则拦截提示
+		managedNodes, _ := cfg.LoadNodes()
+		isRegistered := false
+		for _, n := range managedNodes {
+			if n.Name == target {
+				isRegistered = true
+				break
+			}
+		}
+		if !isRegistered {
+			var avail []string
+			for _, n := range managedNodes {
+				avail = append(avail, ui.BoldCyan(n.Name))
+			}
+			errMsg := fmt.Sprintf("Error: node %q is not registered in the managed nodes inventory (~/.config/agents-management/nodes.json).", target)
+			if len(avail) > 0 {
+				errMsg += fmt.Sprintf("\nRegistered nodes: %s", strings.Join(avail, ", "))
+			}
+			errMsg += fmt.Sprintf("\n👉 Run 'am node add %s' first to register it globally, then set as default.", target)
+			fmt.Fprintln(os.Stderr, errMsg)
+			os.Exit(1)
+		}
+
 		if err := cfg.SetWorkspaceDefaultNode(ws.RelPath, target); err != nil {
 			fmt.Fprintf(os.Stderr, "Error saving workspace default node: %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Printf("✅ Default counterpart node for workspace '%s' set to %s.\n", ws.RelPath, target)
+		fmt.Printf("✅ Set default counterpart node for workspace '%s' to %s (and added to associated nodes).\n", ws.RelPath, ui.BoldCyan(target))
 
-		// 检查该节点是否已在托管清单中；若不存在则顺便登记
-		nodes, _ := cfg.LoadNodes()
-		found := false
-		for _, n := range nodes {
-			if n.Name == target {
-				found = true
-				break
-			}
-		}
-		if !found {
-			if err := cfg.AddNode(target); err == nil {
-				fmt.Printf("ℹ️  Also registered %s into managed nodes pool.\n", target)
-			}
-		}
-	default:
+	case "add":
 		if hasHelp || subCmd == "-h" || subCmd == "--help" {
-			fmt.Println(configHelp)
+			fmt.Println(gitNodeAddHelp)
 			os.Exit(0)
 		}
-		fmt.Fprintf(os.Stderr, "Error: unknown config subcommand %q\n\n%s\n", subCmd, configHelp)
+
+		if len(subArgs) == 0 {
+			fmt.Fprintf(os.Stderr, "Error: missing node argument.\n\n%s\n", gitNodeAddHelp)
+			os.Exit(1)
+		}
+
+		managedNodes, _ := cfg.LoadNodes()
+		for _, target := range subArgs {
+			isRegistered := false
+			for _, n := range managedNodes {
+				if n.Name == target {
+					isRegistered = true
+					break
+				}
+			}
+			if !isRegistered {
+				var avail []string
+				for _, n := range managedNodes {
+					avail = append(avail, ui.BoldCyan(n.Name))
+				}
+				errMsg := fmt.Sprintf("Error: node %q is not registered in the managed nodes inventory (~/.config/agents-management/nodes.json).", target)
+				if len(avail) > 0 {
+					errMsg += fmt.Sprintf("\nRegistered nodes: %s", strings.Join(avail, ", "))
+				}
+				errMsg += fmt.Sprintf("\n👉 Run 'am node add %s' first to register it globally, then associate it.", target)
+				fmt.Fprintln(os.Stderr, errMsg)
+				os.Exit(1)
+			}
+
+			if err := cfg.AddWorkspaceNode(ws.RelPath, target); err != nil {
+				fmt.Fprintf(os.Stderr, "Error adding node %q to workspace: %v\n", target, err)
+				os.Exit(1)
+			}
+			fmt.Printf("✅ Associated node %s with workspace '%s'.\n", ui.BoldCyan(target), ws.RelPath)
+		}
+
+	case "remove", "rm":
+		if hasHelp || subCmd == "-h" || subCmd == "--help" {
+			fmt.Println(gitNodeRemoveHelp)
+			os.Exit(0)
+		}
+
+		if len(subArgs) == 0 {
+			fmt.Fprintf(os.Stderr, "Error: missing node argument.\n\n%s\n", gitNodeRemoveHelp)
+			os.Exit(1)
+		}
+
+		for _, target := range subArgs {
+			if err := cfg.RemoveWorkspaceNode(ws.RelPath, target); err != nil {
+				fmt.Fprintf(os.Stderr, "Error removing node %q from workspace: %v\n", target, err)
+				os.Exit(1)
+			}
+			fmt.Printf("✅ Removed node association %s from workspace '%s'.\n", ui.BoldCyan(target), ws.RelPath)
+		}
+
+	case "list", "ls":
+		if hasHelp {
+			fmt.Println(gitNodeHelp)
+			os.Exit(0)
+		}
+		printWorkspaceNodes(cfg, ws.RelPath)
+
+	default:
+		if hasHelp || subCmd == "-h" || subCmd == "--help" {
+			fmt.Println(gitNodeHelp)
+			os.Exit(0)
+		}
+		fmt.Fprintf(os.Stderr, "Error: unknown git node subcommand %q\n\n%s\n", subCmd, gitNodeHelp)
 		os.Exit(1)
 	}
+}
+
+func printWorkspaceNodes(cfg *config.Manager, relPath string) {
+	def, _ := cfg.GetWorkspaceDefaultNode(relPath)
+	nodes, _ := cfg.GetWorkspaceNodes(relPath)
+
+	if len(nodes) == 0 {
+		fmt.Printf("ℹ️  No associated counterpart nodes configured for workspace '%s'.\n", relPath)
+		fmt.Println("👉 Use 'am git node default <node>' to set default counterpart, or 'am git node add <node>' to associate nodes.")
+		return
+	}
+
+	fmt.Printf("📋 Associated Counterpart Nodes for workspace '%s':\n\n", relPath)
+	for _, n := range nodes {
+		if n == def {
+			fmt.Printf("  * %s (default)\n", ui.BoldCyan(n))
+		} else {
+			fmt.Printf("    %s\n", n)
+		}
+	}
+	fmt.Println("\n💡 Tip: Run 'am status -a' or 'am git compare -a' to inspect all associated nodes.")
 }
 
 func handleSession(r *runner.Runner, args []string, globalHelp bool) {
@@ -1380,7 +1559,7 @@ func formatMissingNodeError(cfg *config.Manager, cmdName string) string {
 	if len(coloredNames) > 0 {
 		sb.WriteString(fmt.Sprintf("\nAvailable nodes: %s\n", strings.Join(coloredNames, ", ")))
 	}
-	sb.WriteString(fmt.Sprintf("\nRun 'am config node <node>' to set counterpart, or specify: 'am %s <node>'.", cmdName))
+	sb.WriteString(fmt.Sprintf("\nRun 'am git node default <node>' to set default counterpart, or specify: 'am %s <node>'.", cmdName))
 	return sb.String()
 }
 

@@ -68,29 +68,35 @@ func (m *StatusManager) Inspect(opts StatusOptions) error {
 	var targetNodes []string
 
 	if opts.AllNodes {
-		nodes, err := m.Cfg.LoadNodes()
+		wsNodes, err := m.Cfg.GetWorkspaceNodes(m.WS.RelPath)
 		if err != nil {
-			return fmt.Errorf("failed to load managed nodes: %w", err)
+			return fmt.Errorf("failed to load workspace nodes: %w", err)
 		}
-		if len(nodes) == 0 {
-			return fmt.Errorf("no managed nodes registered yet (use 'am node add <node>' or 'am config node <node>')")
+		if len(wsNodes) == 0 {
+			return fmt.Errorf("no associated counterpart nodes configured for current workspace.\n👉 Run 'am git node add <node>' or 'am git node default <node>' to associate counterpart nodes")
 		}
-		for _, n := range nodes {
-			targetNodes = append(targetNodes, n.Name)
-		}
+		targetNodes = append(targetNodes, wsNodes...)
 	} else if opts.TargetNode != "" {
 		targetNodes = append(targetNodes, opts.TargetNode)
 	} else if defaultNode != "" {
 		targetNodes = append(targetNodes, defaultNode)
 	} else {
 		// 未指定节点且当前工作区未配置默认对手节点
+		wsNodes, _ := m.Cfg.GetWorkspaceNodes(m.WS.RelPath)
+		if len(wsNodes) > 0 {
+			var coloredNames []string
+			for _, n := range wsNodes {
+				coloredNames = append(coloredNames, ui.BoldCyan(n))
+			}
+			return fmt.Errorf("no default counterpart node configured for this directory.\n\nAssociated nodes: %s\n\n👉 Run 'am git node default <node>' to set default counterpart, or run 'am status -a' to inspect all associated nodes.", strings.Join(coloredNames, ", "))
+		}
 		nodes, _ := m.Cfg.LoadNodes()
 		if len(nodes) > 0 {
 			var coloredNames []string
 			for _, n := range nodes {
 				coloredNames = append(coloredNames, ui.BoldCyan(n.Name))
 			}
-			return fmt.Errorf("no counterpart node configured for this directory.\n\nAvailable nodes: %s\n\nRun 'am config node <node>' to set counterpart, or specify: 'am status <node>' (or 'am status --all')", strings.Join(coloredNames, ", "))
+			return fmt.Errorf("no counterpart node configured for this directory.\n\nAvailable nodes: %s\n\n👉 Run 'am git node default <node>' to set default counterpart, or specify: 'am status <node>' (or 'am status -a')", strings.Join(coloredNames, ", "))
 		}
 		return fmt.Errorf("no counterpart node configured for this directory.\n\n(No managed nodes registered yet. Use 'am node add <node>' to register one.)")
 	}
@@ -270,7 +276,7 @@ func (m *StatusManager) printDashboard(reports []*NodeStatusReport, defaultNode 
 	if defaultNode != "" {
 		fmt.Printf("🎯 Workspace Node:   %s (configured for %s)\n", ui.Cyan(defaultNode), m.WS.RelPath)
 	} else {
-		fmt.Printf("🎯 Workspace Node:   (not set for %s, configure with 'am config node <name>')\n", m.WS.RelPath)
+		fmt.Printf("🎯 Workspace Node:   (not set for %s, configure with 'am git node default <name>')\n", m.WS.RelPath)
 	}
 	fmt.Println()
 

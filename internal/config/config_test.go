@@ -74,7 +74,7 @@ func TestConfigManagerNodesAndLedger(t *testing.T) {
 		t.Errorf("expected 0 grants after remove, got %d", len(ledger.Grants))
 	}
 
-	// 5. 测试按工作区目录隔离的默认对手节点 (Workspace / Per-Directory)
+	// 5. 测试按工作区目录隔离的默认对手节点与关联节点列表
 	wsA := "project-a/repo"
 	wsB := "project-b/repo"
 
@@ -83,10 +83,15 @@ func TestConfigManagerNodesAndLedger(t *testing.T) {
 		t.Errorf("expected empty default node for wsA, got %q, err %v", nodeA, err)
 	}
 
-	// 为目录 A 设置 node-a，为目录 B 设置 node-b
+	// 为目录 A 设置默认 node-a (自动将其纳入关联列表)
 	if err := mgr.SetWorkspaceDefaultNode(wsA, "node-a"); err != nil {
 		t.Fatalf("SetWorkspaceDefaultNode wsA failed: %v", err)
 	}
+	// 为目录 A 额外关联 node-c
+	if err := mgr.AddWorkspaceNode(wsA, "node-c"); err != nil {
+		t.Fatalf("AddWorkspaceNode wsA failed: %v", err)
+	}
+	// 为目录 B 设置默认 node-b
 	if err := mgr.SetWorkspaceDefaultNode(wsB, "node-b"); err != nil {
 		t.Fatalf("SetWorkspaceDefaultNode wsB failed: %v", err)
 	}
@@ -96,21 +101,61 @@ func TestConfigManagerNodesAndLedger(t *testing.T) {
 		t.Errorf("expected wsA default node 'node-a', got %q", nodeA)
 	}
 
+	nodesA, _ := mgr.GetWorkspaceNodes(wsA)
+	if len(nodesA) != 2 || nodesA[0] != "node-a" || nodesA[1] != "node-c" {
+		t.Errorf("expected wsA nodes ['node-a', 'node-c'], got %+v", nodesA)
+	}
+
 	nodeB, _ := mgr.GetWorkspaceDefaultNode(wsB)
 	if nodeB != "node-b" {
 		t.Errorf("expected wsB default node 'node-b', got %q", nodeB)
 	}
 
-	// 清除目录 A 的配置，不应影响目录 B
-	if err := mgr.ClearWorkspaceDefaultNode(wsA); err != nil {
-		t.Fatalf("ClearWorkspaceDefaultNode wsA failed: %v", err)
+	// 移除目录 A 的非默认关联节点 node-c
+	if err := mgr.RemoveWorkspaceNode(wsA, "node-c"); err != nil {
+		t.Fatalf("RemoveWorkspaceNode node-c failed: %v", err)
+	}
+	nodesA, _ = mgr.GetWorkspaceNodes(wsA)
+	if len(nodesA) != 1 || nodesA[0] != "node-a" {
+		t.Errorf("expected wsA nodes ['node-a'], got %+v", nodesA)
+	}
+	nodeA, _ = mgr.GetWorkspaceDefaultNode(wsA)
+	if nodeA != "node-a" {
+		t.Errorf("expected wsA default node still 'node-a', got %q", nodeA)
+	}
+
+	// 移除目录 A 的默认节点 node-a，默认节点应同时被置空
+	if err := mgr.RemoveWorkspaceNode(wsA, "node-a"); err != nil {
+		t.Fatalf("RemoveWorkspaceNode node-a failed: %v", err)
 	}
 	nodeA, _ = mgr.GetWorkspaceDefaultNode(wsA)
 	if nodeA != "" {
-		t.Errorf("expected empty nodeA after clear, got %q", nodeA)
+		t.Errorf("expected empty nodeA after removing default node, got %q", nodeA)
 	}
+	nodesA, _ = mgr.GetWorkspaceNodes(wsA)
+	if len(nodesA) != 0 {
+		t.Errorf("expected 0 nodes in wsA, got %+v", nodesA)
+	}
+
+	// 目录 B 不受影响
 	nodeB, _ = mgr.GetWorkspaceDefaultNode(wsB)
 	if nodeB != "node-b" {
 		t.Errorf("expected wsB to remain 'node-b', got %q", nodeB)
+	}
+
+	// 测试 ClearWorkspaceDefaultNode (保留关联节点，只清除 default)
+	if err := mgr.AddWorkspaceNode(wsB, "node-d"); err != nil {
+		t.Fatalf("AddWorkspaceNode wsB failed: %v", err)
+	}
+	if err := mgr.ClearWorkspaceDefaultNode(wsB); err != nil {
+		t.Fatalf("ClearWorkspaceDefaultNode wsB failed: %v", err)
+	}
+	nodeB, _ = mgr.GetWorkspaceDefaultNode(wsB)
+	if nodeB != "" {
+		t.Errorf("expected empty nodeB after ClearWorkspaceDefaultNode, got %q", nodeB)
+	}
+	nodesB, _ := mgr.GetWorkspaceNodes(wsB)
+	if len(nodesB) != 2 {
+		t.Errorf("expected wsB nodes to be preserved, got %+v", nodesB)
 	}
 }

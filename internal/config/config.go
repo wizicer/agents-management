@@ -36,10 +36,11 @@ type AuthLedger struct {
 	Grants    []GrantRecord `json:"grants"`
 }
 
-// WorkspaceSettings 记录指定工作区目录的首选项配置 (如默认对手节点)
+// WorkspaceSettings 记录指定工作区目录的首选项配置 (如默认对手节点及关联节点列表)
 type WorkspaceSettings struct {
-	DefaultNode string `json:"default_node,omitempty"`
-	UpdatedAt   string `json:"updated_at,omitempty"`
+	DefaultNode string   `json:"default_node,omitempty"`
+	Nodes       []string `json:"nodes,omitempty"`
+	UpdatedAt   string   `json:"updated_at,omitempty"`
 }
 
 // Settings 记录客户端首选项配置 (按工作区目录隔离)
@@ -300,7 +301,21 @@ func (m *Manager) LoadSettings() (*Settings, error) {
 	return m.loadSettingsUnlocked()
 }
 
-// GetWorkspaceDefaultNode 获取指定工作区路径（如 "2-scripts/ops/agents_management"）配置的默认对手节点 (未配置返回空字符串，严格各目录隔离)
+// GetWorkspaceSettings 获取指定工作区路径配置
+func (m *Manager) GetWorkspaceSettings(workspaceRelPath string) (*WorkspaceSettings, error) {
+	s, err := m.LoadSettings()
+	if err != nil {
+		return nil, err
+	}
+	if s.Workspaces != nil && workspaceRelPath != "" {
+		if ws, ok := s.Workspaces[workspaceRelPath]; ok {
+			return &ws, nil
+		}
+	}
+	return &WorkspaceSettings{}, nil
+}
+
+// GetWorkspaceDefaultNode 获取指定工作区路径配置的默认对手节点 (未配置返回空字符串)
 func (m *Manager) GetWorkspaceDefaultNode(workspaceRelPath string) (string, error) {
 	s, err := m.LoadSettings()
 	if err != nil {
@@ -314,7 +329,30 @@ func (m *Manager) GetWorkspaceDefaultNode(workspaceRelPath string) (string, erro
 	return "", nil
 }
 
+// GetWorkspaceNodes 获取指定工作区路径配置的所有关联节点列表
+func (m *Manager) GetWorkspaceNodes(workspaceRelPath string) ([]string, error) {
+	s, err := m.LoadSettings()
+	if err != nil {
+		return nil, err
+	}
+	if s.Workspaces != nil && workspaceRelPath != "" {
+		if ws, ok := s.Workspaces[workspaceRelPath]; ok {
+			if len(ws.Nodes) > 0 {
+				var result []string
+				result = append(result, ws.Nodes...)
+				return result, nil
+			}
+			// 平滑向前兼容：若 Nodes 为空但 DefaultNode 存在，自动作为唯一关联节点
+			if ws.DefaultNode != "" {
+				return []string{ws.DefaultNode}, nil
+			}
+		}
+	}
+	return []string{}, nil
+}
+
 // SetWorkspaceDefaultNode 为指定工作区目录设置默认对手节点
+// 如果该节点尚未在关联节点列表 (Nodes) 中，自动将其添加
 func (m *Manager) SetWorkspaceDefaultNode(workspaceRelPath, nodeName string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -327,15 +365,105 @@ func (m *Manager) SetWorkspaceDefaultNode(workspaceRelPath, nodeName string) err
 		s.Workspaces = make(map[string]WorkspaceSettings)
 	}
 
-	s.Workspaces[workspaceRelPath] = WorkspaceSettings{
-		DefaultNode: nodeName,
-		UpdatedAt:   time.Now().UTC().Format(time.RFC3339),
+	ws := s.Workspaces[workspaceRelPath]
+	ws.DefaultNode = nodeName
+
+	// 自动同步加入 Nodes 关联列表
+	if nodeName != "" {
+		exists := false
+		for _, n := range ws.Nodes {
+			if n == nodeName {
+				exists = true
+				break
+			}
+		}
+		if !exists {
+			ws.Nodes = append(ws.Nodes, nodeName)
+		}
 	}
+
+	ws.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	s.Workspaces[workspaceRelPath] = ws
 	s.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	return m.saveSettingsUnlocked(s)
 }
 
-// ClearWorkspaceDefaultNode 清除指定工作区目录的默认对手节点配置
+// AddWorkspaceNode 为指定工作区目录添加关联节点 (幂等)
+func (m *Manager) AddWorkspaceNode(workspaceRelPath, nodeName string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	s, err := m.loadSettingsUnlocked()
+	if err != nil {
+		return err
+	}
+	if s.Workspaces == nil {
+		s.Workspaces = make(map[string]WorkspaceSettings)
+	}
+
+	ws := s.Workspaces[workspaceRelPath]
+	exists := false
+	for _, n := range ws.Nodes {
+		if n == nodeName {
+			exists = true
+			break
+		}
+	}
+
+	if !exists {
+		ws.Nodes = append(ws.Nodes, nodeName)
+		ws.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		s.Workspaces[workspaceRelPath] = ws
+		s.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		return m.saveSettingsUnlocked(s)
+	}
+
+	return nil
+}
+
+// RemoveWorkspaceNode 从指定工作区目录移除关联节点
+// 若移除的节点恰好是当前的 DefaultNode，则一并清空 DefaultNode
+func (m *Manager) RemoveWorkspaceNode(workspaceRelPath, nodeName string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	s, err := m.loadSettingsUnlocked()
+	if err != nil {
+		return err
+	}
+	if s.Workspaces == nil {
+		return nil
+	}
+
+	ws, ok := s.Workspaces[workspaceRelPath]
+	if !ok {
+		return nil
+	}
+
+	var updatedNodes []string
+	for _, n := range ws.Nodes {
+		if n != nodeName {
+			updatedNodes = append(updatedNodes, n)
+		}
+	}
+	ws.Nodes = updatedNodes
+
+	if ws.DefaultNode == nodeName {
+		ws.DefaultNode = ""
+	}
+
+	if ws.DefaultNode == "" && len(ws.Nodes) == 0 {
+		delete(s.Workspaces, workspaceRelPath)
+	} else {
+		ws.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		s.Workspaces[workspaceRelPath] = ws
+	}
+
+	s.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	return m.saveSettingsUnlocked(s)
+}
+
+// ClearWorkspaceDefaultNode 清除指定工作区目录的默认对手节点配置 (保留其他关联节点)
 func (m *Manager) ClearWorkspaceDefaultNode(workspaceRelPath string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -345,7 +473,15 @@ func (m *Manager) ClearWorkspaceDefaultNode(workspaceRelPath string) error {
 		return err
 	}
 	if s.Workspaces != nil {
-		delete(s.Workspaces, workspaceRelPath)
+		if ws, ok := s.Workspaces[workspaceRelPath]; ok {
+			ws.DefaultNode = ""
+			if len(ws.Nodes) == 0 {
+				delete(s.Workspaces, workspaceRelPath)
+			} else {
+				ws.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+				s.Workspaces[workspaceRelPath] = ws
+			}
+		}
 	}
 	s.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	return m.saveSettingsUnlocked(s)

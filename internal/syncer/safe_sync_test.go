@@ -1,0 +1,296 @@
+package syncer
+
+import (
+	"strings"
+	"testing"
+
+	"agents_management/internal/compare"
+	"agents_management/internal/config"
+	"agents_management/internal/runner"
+	"agents_management/internal/workspace"
+)
+
+func TestEvaluateSyncDecision_ColdStart(t *testing.T) {
+	// 1. 冷启动且本地 Clean
+	resClean := &compare.NodeCompareResult{
+		Node:            "node-a",
+		WorkspaceExists: false,
+		Git: &compare.GitComparison{
+			Local: compare.GitStatusInfo{
+				Branch:  "main",
+				IsClean: true,
+			},
+		},
+	}
+	action, branch, err := EvaluateSyncDecision(resClean, "")
+	if err != nil {
+		t.Fatalf("expected nil error for cold start clean, got %v", err)
+	}
+	if action != SyncActionColdPush || branch != "main" {
+		t.Fatalf("expected SyncActionColdPush and branch main, got %s, %s", action, branch)
+	}
+
+	// 2. 冷启动且本地 Dirty
+	resDirty := &compare.NodeCompareResult{
+		Node:            "node-a",
+		WorkspaceExists: false,
+		Git: &compare.GitComparison{
+			Local: compare.GitStatusInfo{
+				Branch:        "main",
+				IsClean:       false,
+				ModifiedFiles: []string{"dirty.txt"},
+			},
+		},
+	}
+	_, _, err = EvaluateSyncDecision(resDirty, "")
+	if err == nil || !strings.Contains(err.Error(), "local uncommitted changes") {
+		t.Fatalf("expected error for cold start with dirty local, got %v", err)
+	}
+}
+
+func TestEvaluateSyncDecision_BranchMismatch(t *testing.T) {
+	// 远端分支与本地不一致
+	res := &compare.NodeCompareResult{
+		Node:            "node-a",
+		WorkspaceExists: true,
+		Git: &compare.GitComparison{
+			BranchMatch: false,
+			Local: compare.GitStatusInfo{
+				Branch:  "main",
+				IsClean: true,
+			},
+			Remote: compare.GitStatusInfo{
+				Branch:  "feature",
+				IsClean: true,
+			},
+		},
+	}
+	_, _, err := EvaluateSyncDecision(res, "")
+	if err == nil || !strings.Contains(err.Error(), "branch mismatch") {
+		t.Fatalf("expected branch mismatch error, got %v", err)
+	}
+
+	// 用户指定分支与本地活动分支不一致
+	resMatch := &compare.NodeCompareResult{
+		Node:            "node-a",
+		WorkspaceExists: true,
+		Git: &compare.GitComparison{
+			BranchMatch: true,
+			Local: compare.GitStatusInfo{
+				Branch:  "main",
+				IsClean: true,
+			},
+			Remote: compare.GitStatusInfo{
+				Branch:  "main",
+				IsClean: true,
+			},
+		},
+	}
+	_, _, err = EvaluateSyncDecision(resMatch, "dev")
+	if err == nil || !strings.Contains(err.Error(), "does not match current local branch") {
+		t.Fatalf("expected requested branch mismatch error, got %v", err)
+	}
+}
+
+func TestEvaluateSyncDecision_DirtyTree(t *testing.T) {
+	// 1. 本地 Dirty
+	resLocalDirty := &compare.NodeCompareResult{
+		Node:            "node-a",
+		WorkspaceExists: true,
+		Git: &compare.GitComparison{
+			BranchMatch: true,
+			Local: compare.GitStatusInfo{
+				Branch:        "main",
+				IsClean:       false,
+				ModifiedFiles: []string{"app.go"},
+			},
+			Remote: compare.GitStatusInfo{
+				Branch:  "main",
+				IsClean: true,
+			},
+		},
+	}
+	_, _, err := EvaluateSyncDecision(resLocalDirty, "")
+	if err == nil || !strings.Contains(err.Error(), "local uncommitted changes") {
+		t.Fatalf("expected local dirty error, got %v", err)
+	}
+
+	// 2. 远端 Dirty
+	resRemoteDirty := &compare.NodeCompareResult{
+		Node:            "node-a",
+		WorkspaceExists: true,
+		Git: &compare.GitComparison{
+			BranchMatch: true,
+			Local: compare.GitStatusInfo{
+				Branch:  "main",
+				IsClean: true,
+			},
+			Remote: compare.GitStatusInfo{
+				Branch:        "main",
+				IsClean:       false,
+				ModifiedFiles: []string{"remote.go"},
+			},
+		},
+	}
+	_, _, err = EvaluateSyncDecision(resRemoteDirty, "")
+	if err == nil || !strings.Contains(err.Error(), "remote uncommitted changes") {
+		t.Fatalf("expected remote dirty error, got %v", err)
+	}
+}
+
+func TestEvaluateSyncDecision_DivergenceProtection(t *testing.T) {
+	// 1. CommitStatus == "diverged"
+	resDiverged := &compare.NodeCompareResult{
+		Node:            "node-a",
+		WorkspaceExists: true,
+		Git: &compare.GitComparison{
+			BranchMatch:  true,
+			CommitStatus: "diverged",
+			AheadCount:   2,
+			BehindCount:  1,
+			Summary:      "Branches have diverged",
+			Local: compare.GitStatusInfo{
+				Branch:  "main",
+				IsClean: true,
+			},
+			Remote: compare.GitStatusInfo{
+				Branch:  "main",
+				IsClean: true,
+			},
+		},
+	}
+	_, _, err := EvaluateSyncDecision(resDiverged, "")
+	if err == nil || !strings.Contains(err.Error(), "diverged") {
+		t.Fatalf("expected divergence protection error, got %v", err)
+	}
+
+	// 2. AheadCount > 0 && BehindCount > 0
+	resBothAhead := &compare.NodeCompareResult{
+		Node:            "node-a",
+		WorkspaceExists: true,
+		Git: &compare.GitComparison{
+			BranchMatch:  true,
+			CommitStatus: "ahead",
+			AheadCount:   1,
+			BehindCount:  1,
+			Local: compare.GitStatusInfo{
+				Branch:  "main",
+				IsClean: true,
+			},
+			Remote: compare.GitStatusInfo{
+				Branch:  "main",
+				IsClean: true,
+			},
+		},
+	}
+	_, _, err = EvaluateSyncDecision(resBothAhead, "")
+	if err == nil || !strings.Contains(err.Error(), "diverged") {
+		t.Fatalf("expected divergence protection error when both ahead and behind > 0, got %v", err)
+	}
+}
+
+func TestEvaluateSyncDecision_SafeActions(t *testing.T) {
+	// 1. 已同步 (in_sync)
+	resInSync := &compare.NodeCompareResult{
+		Node:            "node-a",
+		WorkspaceExists: true,
+		Git: &compare.GitComparison{
+			BranchMatch:  true,
+			CommitStatus: "in_sync",
+			AheadCount:   0,
+			BehindCount:  0,
+			Local: compare.GitStatusInfo{
+				Branch:          "main",
+				IsClean:         true,
+				HeadCommitShort: "a1b2c3d",
+				HeadCommitMsg:   "fix: bug",
+			},
+			Remote: compare.GitStatusInfo{
+				Branch:          "main",
+				IsClean:         true,
+				HeadCommitShort: "a1b2c3d",
+				HeadCommitMsg:   "fix: bug",
+			},
+		},
+	}
+	action, branch, err := EvaluateSyncDecision(resInSync, "")
+	if err != nil {
+		t.Fatalf("expected nil error for in_sync, got %v", err)
+	}
+	if action != SyncActionNone || branch != "main" {
+		t.Fatalf("expected SyncActionNone, got %s", action)
+	}
+
+	// 2. 本地落后远端 (behind): 应该安全 pull
+	resBehind := &compare.NodeCompareResult{
+		Node:            "node-a",
+		WorkspaceExists: true,
+		Git: &compare.GitComparison{
+			BranchMatch:  true,
+			CommitStatus: "behind",
+			AheadCount:   0,
+			BehindCount:  3,
+			Local: compare.GitStatusInfo{
+				Branch:  "main",
+				IsClean: true,
+			},
+			Remote: compare.GitStatusInfo{
+				Branch:  "main",
+				IsClean: true,
+			},
+		},
+	}
+	action, branch, err = EvaluateSyncDecision(resBehind, "")
+	if err != nil {
+		t.Fatalf("expected nil error for behind, got %v", err)
+	}
+	if action != SyncActionPull || branch != "main" {
+		t.Fatalf("expected SyncActionPull, got %s", action)
+	}
+
+	// 3. 本地领先远端 (ahead): 应该安全 push
+	resAhead := &compare.NodeCompareResult{
+		Node:            "node-a",
+		WorkspaceExists: true,
+		Git: &compare.GitComparison{
+			BranchMatch:  true,
+			CommitStatus: "ahead",
+			AheadCount:   2,
+			BehindCount:  0,
+			Local: compare.GitStatusInfo{
+				Branch:  "main",
+				IsClean: true,
+			},
+			Remote: compare.GitStatusInfo{
+				Branch:  "main",
+				IsClean: true,
+			},
+		},
+	}
+	action, branch, err = EvaluateSyncDecision(resAhead, "")
+	if err != nil {
+		t.Fatalf("expected nil error for ahead, got %v", err)
+	}
+	if action != SyncActionPush || branch != "main" {
+		t.Fatalf("expected SyncActionPush, got %s", action)
+	}
+}
+
+func TestSafeSync_NotGitRepo(t *testing.T) {
+	nonRepoDir := t.TempDir()
+	r := runner.New(false, true)
+	ws := &workspace.Info{
+		RepoRoot:  nonRepoDir,
+		RelPath:   "test/rel",
+		Branch:    "main",
+		IsGitRepo: false,
+	}
+	s := New(r, ws)
+	cfg := &config.Manager{}
+	comp := compare.New(r, ws, cfg)
+
+	err := s.SafeSync("dummy-node", comp, SafeSyncOptions{})
+	if err == nil {
+		t.Fatalf("expected error for non-git workspace, got nil")
+	}
+}

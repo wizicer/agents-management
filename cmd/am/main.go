@@ -30,7 +30,8 @@ Agents Management (am) - Distributed workspace synchronization & trust managemen
 
 Status & Synchronization Commands:
   status, s    Display relationship, upstream/downstream commits, and sync status with remote node
-  git          Git sync, comparison, evacuation, and workspace node management (push, pull, compare, evac, node)
+  sync         Safely synchronize workspace with remote node (pre-checks divergence & conflicts)
+  git          Git sync, comparison, evacuation, and workspace node management (push, pull, sync, compare, evac, node)
   push         Push Git commits, untracked files (-u), or ignored files (-i) to remote node
   pull         Pull Git commits, untracked files (-u), or ignored files (-i) from remote node
 
@@ -415,6 +416,7 @@ const gitHelp = `Usage: am git <command> [arguments] [options]
 Git distributed repository synchronization and comparison commands.
 
 Commands:
+  sync [node] [options]       Safely sync workspace with remote node (no-divergence pull/push)
   push [node] [options]       Push Git commits, untracked files (-u), or ignored files (-i)
   pull [node] [options]       Pull Git commits, untracked files (-u), or ignored files (-i)
   compare [node] [options]    Compare Git status and untracked files with remote node
@@ -422,9 +424,11 @@ Commands:
   node [subcommand]           Manage workspace-scoped counterpart nodes (default, add, rm, list)
 
 Aliases:
-  'am push' and 'am pull' can be run directly as top-level shortcuts.
+  'am sync', 'am push' and 'am pull' can be run directly as top-level shortcuts.
 
 Examples:
+  am git sync                            # Safely sync with default node
+  am git sync node-a                     # Safely sync with node-a
   am git push                            # Push Git commits to default node
   am git push -u .                       # Push untracked files across entire workspace
   am git push -i target/                 # Push ignored files under 'target/'
@@ -436,6 +440,32 @@ Examples:
   am git node add node-b                 # Associate node-b with current workspace
 
 Use 'am git <command> --help' for details on a specific command.`
+
+const syncHelp = `Usage: am sync [node] [options]
+       am git sync [node] [options]
+
+Safely synchronize current workspace with a counterpart node.
+Performs pre-flight divergence and dirty-tree safety checks before syncing:
+strictly aborts if branches have diverged, working trees are dirty, or branch names mismatch.
+When clean and linear, fast-forwards by pulling updates or pushing commits.
+
+Arguments:
+  [node]                 Target node name (optional if default node configured via 'am git node default')
+
+Options:
+  -b, --branch <name>    Specify branch to sync (defaults to current active branch)
+  --dry-run              Inspect and preview sync actions without transferring data
+  -h, --help             Show this help message
+
+Aliases:
+  am sync [node]
+  am git sync [node]
+
+Examples:
+  am sync                                # Safely sync with default node
+  am sync node-a                         # Safely sync with node-a
+  am sync --dry-run                      # Preview sync actions without performing them
+  am git sync node-a                     # Standard 'am git' syntax`
 
 const gitEvacHelp = `Usage: am git evac [node] [options]
        am git evacuate [node] [options]
@@ -735,6 +765,9 @@ func printHelp(args []string) {
 	case "git":
 		if len(subArgs) > 0 {
 			switch subArgs[0] {
+			case "sync":
+				fmt.Println(syncHelp)
+				return
 			case "push":
 				fmt.Println(pushHelp)
 				return
@@ -769,6 +802,8 @@ func printHelp(args []string) {
 	case "config":
 		fmt.Fprintf(os.Stderr, "Error: 'am config' has been removed.\n👉 Use 'am git node' to manage workspace counterpart nodes (e.g. 'am git node default [node]').\n")
 		os.Exit(1)
+	case "sync":
+		fmt.Println(syncHelp)
 	case "push":
 		fmt.Println(pushHelp)
 	case "pull":
@@ -889,6 +924,8 @@ func main() {
 		gitSubCmd := subArgs[0]
 		gitArgs := subArgs[1:]
 		switch gitSubCmd {
+		case "sync":
+			handleGitSync(r, cfgMgr, gitArgs, showHelp)
 		case "push":
 			handlePush(r, cfgMgr, gitArgs, showHelp)
 		case "pull":
@@ -910,6 +947,8 @@ func main() {
 	case "config":
 		fmt.Fprintf(os.Stderr, "Error: 'am config' has been removed.\n👉 Use 'am git node' to manage workspace counterpart nodes (e.g. 'am git node default [node]').\n")
 		os.Exit(1)
+	case "sync":
+		handleGitSync(r, cfgMgr, subArgs, showHelp)
 	case "push":
 		handlePush(r, cfgMgr, subArgs, showHelp)
 	case "pull":
@@ -1830,15 +1869,104 @@ func formatMissingNodeError(cfg *config.Manager, cmdName string) string {
 	return sb.String()
 }
 
+func handleGitSync(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
+	var branch string
+	var dryRun bool
+	var hasHelp = globalHelp
+	var positional []string
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "-h" || arg == "--help" {
+			hasHelp = true
+		} else if arg == "-b" || arg == "--branch" {
+			if i+1 < len(args) {
+				branch = args[i+1]
+				i++
+			}
+		} else if strings.HasPrefix(arg, "-b=") || strings.HasPrefix(arg, "--branch=") {
+			parts := strings.SplitN(arg, "=", 2)
+			branch = parts[1]
+		} else if arg == "--dry-run" {
+			dryRun = true
+		} else if !strings.HasPrefix(arg, "-") {
+			positional = append(positional, arg)
+		}
+	}
+
+	if hasHelp {
+		fmt.Println(syncHelp)
+		os.Exit(0)
+	}
+
+	ws, err := workspace.DetectContext()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if !ws.IsGitRepo {
+		fmt.Fprintf(os.Stderr, "Error: current workspace %q is not a Git repository.\nCannot sync an uninitialized directory.\n👉 Run: am pull [node] (to clone repository first), or run 'git init'\n", ws.RepoRoot)
+		os.Exit(1)
+	}
+
+	defaultNode, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
+	var targetNode string
+
+	if len(positional) == 0 {
+		if defaultNode == "" {
+			fmt.Fprintf(os.Stderr, "Error: %s\n", formatMissingNodeError(cfg, "sync"))
+			os.Exit(1)
+		}
+		targetNode = defaultNode
+	} else if len(positional) == 1 {
+		candidate := positional[0]
+		isRegistered := false
+		nodes, _ := cfg.LoadNodes()
+		for _, n := range nodes {
+			if n.Name == candidate {
+				isRegistered = true
+				break
+			}
+		}
+
+		if !isRegistered {
+			localTarget := filepath.Join(ws.RepoRoot, candidate)
+			if _, err := os.Stat(localTarget); err == nil || candidate == "." || strings.Contains(candidate, "/") || strings.Contains(candidate, "\\") {
+				fmt.Fprintf(os.Stderr, "Error: %q is a local path, but 'am sync' only synchronizes Git branch commits.\n👉 Did you mean: am push -i %s or am push -u %s?\n",
+					candidate, candidate, candidate)
+				os.Exit(1)
+			}
+		}
+		targetNode = candidate
+	} else {
+		fmt.Fprintf(os.Stderr, "Error: 'am sync' only accepts [node], got multiple arguments: %v\nUsage: am sync [node] [options]\n", positional)
+		os.Exit(1)
+	}
+
+	s := syncer.New(r, ws)
+	comp := compare.New(r, ws, cfg)
+
+	opts := syncer.SafeSyncOptions{
+		Branch: branch,
+		DryRun: dryRun,
+	}
+
+	if err := s.SafeSync(targetNode, comp, opts); err != nil {
+		fmt.Fprintf(os.Stderr, "Error during sync: %v\n", err)
+		os.Exit(1)
+	}
+}
+
 func handlePush(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
-	handleSync(r, cfg, "push", args, globalHelp)
+	handleTransfer(r, cfg, "push", args, globalHelp)
 }
 
 func handlePull(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
-	handleSync(r, cfg, "pull", args, globalHelp)
+	handleTransfer(r, cfg, "pull", args, globalHelp)
 }
 
-func handleSync(r *runner.Runner, cfg *config.Manager, direction string, args []string, globalHelp bool) {
+func handleTransfer(r *runner.Runner, cfg *config.Manager, direction string, args []string, globalHelp bool) {
 	var branch string
 	var noCheckout bool
 	var rebase bool

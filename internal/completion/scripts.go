@@ -155,6 +155,13 @@ _am() {
                         'add:Associate counterpart node(s) with workspace'
                         'rm:Disassociate counterpart node(s)'
                         'list:List associated counterpart nodes'
+                        'status:Inspect status for default or specified node'
+                        's:Alias for status'
+                        'speed:Configure or view transfer size limits'
+                        'slow:Set node to slow mode (1MB limit)'
+                        'fast:Set node to fast mode (300MB limit)'
+                        'grant:Grant SSH access from default node'
+                        'revoke:Revoke SSH access from default node'
                     )
                     if (( CURRENT == 3 )); then
                         _describe -t git_node_cmds 'git node subcommand' git_node_cmds
@@ -170,6 +177,25 @@ _am() {
                             _arguments \
                                 $global_opts \
                                 '*: :_am_nodes'
+                            ;;
+                        status|s)
+                            _arguments \
+                                $global_opts \
+                                '(-r --remote)'{-r,--remote}'[Probe remote host in real-time]' \
+                                '(-t --trash)'{-t,--trash}'[List all trash contents in .trash]' \
+                                '(--json)'--json'[Output in JSON format]' \
+                                '1: :_am_nodes'
+                            ;;
+                        slow|fast|speed|max-size)
+                            _arguments \
+                                $global_opts \
+                                '1: :_am_nodes'
+                            ;;
+                        grant|revoke)
+                            _arguments \
+                                $global_opts \
+                                '1:target node:_am_nodes' \
+                                '2:optional to node:_am_nodes'
                             ;;
                         esac
                     fi
@@ -418,7 +444,7 @@ _am_completion() {
             fi
             ;;
         node)
-            local git_node_cmds="default add rm remove list"
+            local git_node_cmds="default add rm remove list ls status s speed max-size slow fast grant revoke"
             if [ $cword -eq 3 ]; then
                 COMPREPLY=($(compgen -W "$git_node_cmds" -- "$cur"))
             else
@@ -431,6 +457,16 @@ _am_completion() {
                     fi
                     ;;
                 add|rm|remove)
+                    COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+                    ;;
+                status|s)
+                    if [[ "$cur" == -* ]]; then
+                        COMPREPLY=($(compgen -W "-r --remote -t --trash --json -h --help" -- "$cur"))
+                    else
+                        COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+                    fi
+                    ;;
+                speed|max-size|slow|fast|grant|revoke)
                     COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
                     ;;
                 esac

@@ -83,24 +83,41 @@ Examples:
   am status --json                       # Output status in JSON format`
 
 const gitNodeHelp = `Usage: am git node <subcommand> [arguments] [options]
+       am git node [options]
 
-Manage counterpart node associations for the current workspace repository.
-Node associations are workspace-scoped (~/.config/agents-management/settings.json).
+Manage counterpart node associations for current workspace and operate directly on the default node.
 
-Subcommands:
-  default [name]         View or set the default node for this workspace
-  add <node...>          Associate one or more counterpart nodes with this workspace
-  rm, remove <node...>   Disassociate counterpart node(s) from this workspace
-  list                   List all associated counterpart nodes for this workspace
+Workspace Association Subcommands:
+  default [name]         View or set the default counterpart node for this workspace
+  add <node...>          Associate counterpart node(s) with THIS workspace
+                         (Note: Differs from global 'am node add', which registers nodes into inventory)
+  rm, remove <node...>   Disassociate counterpart node(s) from THIS workspace
+                         (Note: Differs from global 'am node rm', which unregisters nodes from inventory)
+  list, ls               List counterpart nodes associated with this workspace
+
+Default Node Proxy Subcommands (Operates on this workspace's default node if omitted):
+  status, s [node]       Inspect status for default node (or specified node), e.g. -r, -t/--trash, --json
+  speed [node] [limit]   View or configure file limit / profile for default node (or specified node)
+  slow [node...]         Set default node (or specified node) to cautious slow mode (1MB limit)
+  fast [node...]         Set default node (or specified node) to fast mode (300MB limit)
+  grant [from] <to>      Grant SSH access from default node to target node (or between specified nodes)
+  revoke [from] <to>     Revoke SSH access from default node to target node (or between specified nodes)
 
 Options:
   -h, --help             Show this help message
 
 Examples:
-  am git node default node-a       # Set node-a as default (auto-adds to associated nodes)
-  am git node default              # View current default and associated nodes
-  am git node default --unset      # Clear default node
-  am git node add node-b node-c    # Associate node-b and node-c with this workspace
+  am git node                      # Show usage, subcommands, and associated counterpart nodes
+  am git node status               # Inspect status of current workspace's default node
+  am git node status -t            # Inspect trash contents on default node
+  am git node status -r            # Inspect remote repositories on default node
+  am git node slow                 # Set default node to slow mode (1MB limit)
+  am git node fast                 # Set default node to fast mode (300MB limit)
+  am git node speed                # View default node's file limit
+  am git node grant node-b         # Grant default node access to node-b
+  am git node revoke node-b        # Revoke default node access to node-b
+  am git node default node-a       # Set node-a as default node
+  am git node add node-b           # Associate node-b with this workspace
   am git node rm node-b            # Disassociate node-b from this workspace
   am git node list                 # List all associated nodes and default node`
 
@@ -877,6 +894,18 @@ func printHelp(args []string) {
 						return
 					case "rm", "remove":
 						fmt.Println(gitNodeRemoveHelp)
+						return
+					case "status", "s":
+						fmt.Println(nodeStatusHelp)
+						return
+					case "speed", "max-size", "slow", "fast":
+						fmt.Println(nodeSpeedHelp)
+						return
+					case "grant":
+						fmt.Println(grantHelp)
+						return
+					case "revoke":
+						fmt.Println(revokeHelp)
 						return
 					}
 				}
@@ -1756,10 +1785,8 @@ func handleGitNode(r *runner.Runner, cfg *config.Manager, args []string, globalH
 	}
 
 	if len(args) == 0 {
-		if globalHelp {
-			fmt.Println(gitNodeHelp)
-			os.Exit(0)
-		}
+		fmt.Println(gitNodeHelp)
+		fmt.Println()
 		printWorkspaceNodes(cfg, ws.RelPath)
 		return
 	}
@@ -1767,7 +1794,14 @@ func handleGitNode(r *runner.Runner, cfg *config.Manager, args []string, globalH
 	subCmd := args[0]
 	subArgs := args[1:]
 
-	hasHelp := globalHelp
+	if subCmd == "-h" || subCmd == "--help" || globalHelp {
+		fmt.Println(gitNodeHelp)
+		fmt.Println()
+		printWorkspaceNodes(cfg, ws.RelPath)
+		return
+	}
+
+	hasHelp := false
 	for _, a := range subArgs {
 		if a == "-h" || a == "--help" {
 			hasHelp = true
@@ -1922,6 +1956,152 @@ func handleGitNode(r *runner.Runner, cfg *config.Manager, args []string, globalH
 		}
 		printWorkspaceNodes(cfg, ws.RelPath)
 
+	case "status", "s":
+		if hasHelp {
+			fmt.Println(nodeStatusHelp)
+			os.Exit(0)
+		}
+		hasPositional := false
+		for _, a := range subArgs {
+			if !strings.HasPrefix(a, "-") {
+				hasPositional = true
+				break
+			}
+		}
+		if !hasPositional {
+			def, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
+			if def == "" {
+				fmt.Fprintf(os.Stderr, "Error: no default node configured for workspace '%s'.\n👉 Specify a node or set default: am git node default <node>\n", ws.RelPath)
+				os.Exit(1)
+			}
+			subArgs = append(subArgs, def)
+		}
+		handleNodeStatus(r, cfg, subArgs, false)
+
+	case "slow", "fast":
+		if hasHelp {
+			fmt.Println(nodeSpeedHelp)
+			os.Exit(0)
+		}
+		hasPositional := false
+		for _, a := range subArgs {
+			if !strings.HasPrefix(a, "-") {
+				hasPositional = true
+				break
+			}
+		}
+		if !hasPositional {
+			def, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
+			if def == "" {
+				fmt.Fprintf(os.Stderr, "Error: no default node configured for workspace '%s'.\n👉 Specify target node(s) or set default: am git node default <node>\n", ws.RelPath)
+				os.Exit(1)
+			}
+			subArgs = append(subArgs, def)
+		}
+		handleNodeShortcutSpeed(cfg, subArgs, subCmd, false)
+
+	case "speed", "max-size":
+		if hasHelp {
+			fmt.Println(nodeSpeedHelp)
+			os.Exit(0)
+		}
+		var positional []string
+		for _, a := range subArgs {
+			if !strings.HasPrefix(a, "-") {
+				positional = append(positional, a)
+			}
+		}
+		if len(positional) == 0 {
+			def, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
+			if def == "" {
+				fmt.Fprintf(os.Stderr, "Error: no default node configured for workspace '%s'.\n👉 Specify <node> or set default: am git node default <node>\n", ws.RelPath)
+				os.Exit(1)
+			}
+			handleNodeSpeed(cfg, []string{def}, false)
+		} else if len(positional) == 1 {
+			val := positional[0]
+			managedNodes, _ := cfg.LoadNodes()
+			isNodeName := false
+			for _, n := range managedNodes {
+				if n.Name == val {
+					isNodeName = true
+					break
+				}
+			}
+			if !isNodeName {
+				if _, err := config.ResolveSizePreset(val); err == nil {
+					def, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
+					if def == "" {
+						fmt.Fprintf(os.Stderr, "Error: no default node configured for workspace '%s'.\n👉 Specify <node> <limit> or set default: am git node default <node>\n", ws.RelPath)
+						os.Exit(1)
+					}
+					handleNodeSpeed(cfg, []string{def, val}, false)
+					return
+				}
+			}
+			handleNodeSpeed(cfg, subArgs, false)
+		} else {
+			handleNodeSpeed(cfg, subArgs, false)
+		}
+
+	case "grant":
+		if hasHelp {
+			fmt.Println(grantHelp)
+			os.Exit(0)
+		}
+		var positional []string
+		var flags []string
+		for _, a := range subArgs {
+			if !strings.HasPrefix(a, "-") {
+				positional = append(positional, a)
+			} else {
+				flags = append(flags, a)
+			}
+		}
+		if len(positional) == 0 {
+			fmt.Println(grantHelp)
+			os.Exit(0)
+		} else if len(positional) == 1 {
+			def, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
+			if def == "" {
+				fmt.Fprintf(os.Stderr, "Error: no default node configured for workspace '%s'.\n👉 Please specify both <from-node> and <to-node>\n", ws.RelPath)
+				os.Exit(1)
+			}
+			grantArgs := append([]string{def, positional[0]}, flags...)
+			handleGrant(r, cfg, grantArgs, false)
+		} else {
+			handleGrant(r, cfg, subArgs, false)
+		}
+
+	case "revoke":
+		if hasHelp {
+			fmt.Println(revokeHelp)
+			os.Exit(0)
+		}
+		var positional []string
+		var flags []string
+		for _, a := range subArgs {
+			if !strings.HasPrefix(a, "-") {
+				positional = append(positional, a)
+			} else {
+				flags = append(flags, a)
+			}
+		}
+		if len(positional) == 0 {
+			fmt.Println(revokeHelp)
+			os.Exit(0)
+		} else if len(positional) == 1 {
+			def, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
+			if def == "" {
+				fmt.Fprintf(os.Stderr, "Error: no default node configured for workspace '%s'.\n👉 Please specify both <from-node> and <to-node>\n", ws.RelPath)
+				os.Exit(1)
+			}
+			revokeArgs := append([]string{def, positional[0]}, flags...)
+			handleRevoke(r, cfg, revokeArgs, false)
+		} else {
+			handleRevoke(r, cfg, subArgs, false)
+		}
+
 	default:
 		if hasHelp || subCmd == "-h" || subCmd == "--help" {
 			fmt.Println(gitNodeHelp)
@@ -1950,10 +2130,6 @@ func printWorkspaceNodes(cfg *config.Manager, relPath string) {
 			fmt.Printf("    %s\n", n)
 		}
 	}
-	fmt.Println("\n👉 Available commands:")
-	fmt.Println("   • am git node add <node...>       Associate counterpart node(s)")
-	fmt.Println("   • am git node rm <node...>        Disassociate counterpart node(s)")
-	fmt.Println("   • am git node default [node]      View or set default counterpart node")
 	fmt.Println("\n💡 Tip: Run 'am status -a' or 'am git compare -a' to inspect all associated nodes.")
 }
 

@@ -17,6 +17,7 @@ import (
 type SafeSyncOptions struct {
 	Branch string
 	DryRun bool
+	Quiet  bool // 静默 pre-flight 检查提示 (用于 watch 循环心跳，避免终端刷屏)
 }
 
 // SyncAction 定义经过安全评估后允许执行的动作
@@ -38,13 +39,7 @@ func EvaluateSyncDecision(res *compare.NodeCompareResult, requestedBranch string
 	// 1. 冷启动场景 (远端工作区尚未建立)
 	if !res.WorkspaceExists {
 		if res.Git != nil && !res.Git.Local.IsClean {
-			fmt.Printf("\n⚠️  [LOCAL DIRTY WORKING TREE] Local workspace has uncommitted changes:\n")
-			for _, f := range res.Git.Local.ModifiedFiles {
-				fmt.Printf("   %s\n", f)
-			}
-			fmt.Println("\n   Sync aborted: Cannot cold-start sync to remote while local workspace is dirty.")
-			fmt.Println("   Please commit or stash your changes first.")
-			return "", "", fmt.Errorf("sync aborted due to local uncommitted changes")
+			return "", "", fmt.Errorf("local uncommitted changes (%d file(s)), cannot cold-start sync", len(res.Git.Local.ModifiedFiles))
 		}
 
 		branch := requestedBranch
@@ -66,43 +61,22 @@ func EvaluateSyncDecision(res *compare.NodeCompareResult, requestedBranch string
 
 	// 3. 分支一致性检查 (Branch Mismatch Protection)
 	if !res.Git.BranchMatch {
-		fmt.Printf("\n⚠️  [BRANCH MISMATCH] Current local branch is %q, but remote branch on %s is %q.\n",
-			ui.BoldYellow(res.Git.Local.Branch), ui.BoldCyan(node), ui.BoldYellow(res.Git.Remote.Branch))
-		fmt.Println("   Sync aborted to prevent cross-branch collision.")
-		fmt.Println("   Please checkout the same branch on both sides before syncing.")
-		return "", "", fmt.Errorf("sync aborted due to branch mismatch (%s vs %s)", res.Git.Local.Branch, res.Git.Remote.Branch)
+		return "", "", fmt.Errorf("branch mismatch (local %q vs %s %q)", res.Git.Local.Branch, node, res.Git.Remote.Branch)
 	}
 
 	// 4. 本地未提交变更检查 (Local Dirty Tree Protection)
 	if !res.Git.Local.IsClean {
-		fmt.Printf("\n⚠️  [LOCAL DIRTY WORKING TREE] Local workspace has uncommitted changes (%d file(s)):\n", len(res.Git.Local.ModifiedFiles))
-		for _, f := range res.Git.Local.ModifiedFiles {
-			fmt.Printf("   %s\n", f)
-		}
-		fmt.Println("\n   Sync aborted to prevent merge conflicts or accidental overwrite.")
-		fmt.Println("   Please commit ('git commit'), stash, or evacuate your local changes before syncing.")
-		return "", "", fmt.Errorf("sync aborted due to local uncommitted changes")
+		return "", "", fmt.Errorf("local uncommitted changes (%d file(s)), sync paused", len(res.Git.Local.ModifiedFiles))
 	}
 
 	// 5. 远端未提交变更检查 (Remote Dirty Tree Protection)
 	if !res.Git.Remote.IsClean {
-		fmt.Printf("\n⚠️  [REMOTE DIRTY WORKING TREE] Remote workspace on %s has uncommitted changes (%d file(s)):\n", ui.BoldCyan(node), len(res.Git.Remote.ModifiedFiles))
-		for _, f := range res.Git.Remote.ModifiedFiles {
-			fmt.Printf("   %s\n", f)
-		}
-		fmt.Println("\n   Sync aborted to prevent overwriting uncommitted work on remote node.")
-		fmt.Printf("   Please commit or stash changes on %s before syncing.\n", node)
-		return "", "", fmt.Errorf("sync aborted due to remote uncommitted changes on %s", node)
+		return "", "", fmt.Errorf("remote uncommitted changes on %s (%d file(s)), sync paused", node, len(res.Git.Remote.ModifiedFiles))
 	}
 
 	// 6. 分叉检测 (Divergence Protection - 绝对安全防线)
 	if res.Git.CommitStatus == "diverged" || (res.Git.AheadCount > 0 && res.Git.BehindCount > 0) {
-		fmt.Printf("\n🚨 [BRANCH DIVERGENCE DETECTED] Branches have diverged between local and %s:\n", ui.BoldCyan(node))
-		fmt.Printf("   Local has +%d commit(s), and Remote has +%d commit(s).\n", res.Git.AheadCount, res.Git.BehindCount)
-		fmt.Printf("   %s\n\n", res.Git.Summary)
-		fmt.Println("   Sync aborted: Automatic sync is disabled when branches have diverged to avoid merge conflicts.")
-		fmt.Printf("💡 Recommended action: Run 'am git compare %s' to review the divergence, then manually pull or rebase.\n", node)
-		return "", "", fmt.Errorf("sync aborted: branches have diverged (local ahead %d, behind %d)", res.Git.AheadCount, res.Git.BehindCount)
+		return "", "", fmt.Errorf("branches have diverged with %s (local ahead %d, behind %d), automatic sync disabled", node, res.Git.AheadCount, res.Git.BehindCount)
 	}
 
 	// 7. 双方已处于完全同步状态
@@ -135,7 +109,7 @@ func (s *Syncer) SafeSyncDetailed(node string, comp *compare.Comparator, opts Sa
 		return "", fmt.Errorf("workspace %q is not a Git repository", s.WS.RepoRoot)
 	}
 
-	if !s.Runner.Quiet {
+	if !s.Runner.Quiet && !opts.Quiet {
 		fmt.Printf("🔍 Checking sync status with counterpart node %s...\n", ui.BoldCyan(node))
 	}
 
@@ -254,8 +228,8 @@ func (s *Syncer) WatchSync(node string, comp *compare.Comparator, opts WatchSync
 		fmt.Println("   Press Ctrl+C to stop.")
 	}
 
-	runCycle := func() (SyncAction, error) {
-		action, err := s.SafeSyncDetailed(node, comp, SafeSyncOptions{Branch: opts.Branch, DryRun: opts.DryRun})
+	runCycle := func(quiet bool) (SyncAction, error) {
+		action, err := s.SafeSyncDetailed(node, comp, SafeSyncOptions{Branch: opts.Branch, DryRun: opts.DryRun, Quiet: quiet})
 		if err != nil {
 			return action, err
 		}
@@ -313,9 +287,9 @@ func (s *Syncer) WatchSync(node string, comp *compare.Comparator, opts WatchSync
 
 	// 启动时立即执行一次同步检查
 	nowStr := time.Now().Format("15:04:05")
-	action, err := runCycle()
+	action, err := runCycle(false)
 	if err != nil {
-		fmt.Printf("[%s] ⚠️  Initial sync warning: %v\n", nowStr, err)
+		fmt.Printf("[%s] ⚠️  %v\n", nowStr, err)
 	} else if action != SyncActionNone {
 		fmt.Printf("[%s] ✨ Initial sync completed (%s).\n", nowStr, action)
 	}
@@ -330,9 +304,9 @@ func (s *Syncer) WatchSync(node string, comp *compare.Comparator, opts WatchSync
 			return nil
 		case t := <-ticker.C:
 			ts := t.Format("15:04:05")
-			action, err := runCycle()
+			action, err := runCycle(true)
 			if err != nil {
-				fmt.Printf("[%s] ⚠️  Sync check warning: %v\n", ts, err)
+				fmt.Printf("[%s] ⚠️  %v\n", ts, err)
 			} else if action != SyncActionNone {
 				fmt.Printf("[%s] ✨ Auto-sync completed (%s).\n", ts, action)
 			}

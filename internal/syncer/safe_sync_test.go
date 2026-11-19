@@ -3,6 +3,7 @@ package syncer
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"agents_management/internal/compare"
 	"agents_management/internal/config"
@@ -319,5 +320,37 @@ func TestSafeSyncDetailed_NotGitRepo(t *testing.T) {
 	}
 	if action != "" {
 		t.Fatalf("expected empty action on error, got %q", action)
+	}
+}
+
+func TestFormatRelativeTime(t *testing.T) {
+	now := time.Now().Unix()
+
+	tests := []struct {
+		epoch    int64
+		expected string
+	}{
+		{0, ""},
+		{now - 5, "just now"},
+		{now - 30, "30 seconds ago"},
+		{now - 90, "1 minute ago"},
+		{now - 300, "5 minutes ago"},
+		{now - 3600, "1 hour ago"},
+		{now - 7200, "2 hours ago"},
+		{now - 90000, "yesterday"},
+		{now - 86400*3, "3 days ago"},
+		{now - 86400*10, "1 week ago"},
+		{now - 86400*21, "3 weeks ago"},
+		{now - 86400*45, "1 month ago"},
+		{now - 86400*180, "6 months ago"},
+		{now - 86400*400, "1 year ago"},
+		{now - 86400*800, "2 years ago"},
+	}
+
+	for _, tt := range tests {
+		actual := formatRelativeTime(tt.epoch)
+		if actual != tt.expected {
+			t.Errorf("formatRelativeTime(%d) = %q, expected %q", tt.epoch, actual, tt.expected)
+		}
 	}
 }

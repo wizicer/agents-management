@@ -134,8 +134,14 @@ func (s *Syncer) SafeSyncDetailed(node string, comp *compare.Comparator, opts Sa
 			if len(commitDesc) > 7 {
 				commitDesc = commitDesc[:7]
 			}
-			fmt.Printf("✨ Already in sync! Local and %s are both at commit %s.\n",
-				ui.BoldCyan(node), ui.BoldGreen(commitDesc))
+			relTime := formatRelativeTime(res.Git.Local.HeadCommitTime)
+			if relTime != "" {
+				fmt.Printf("✨ Already in sync! Local and %s are both at commit %s (%s).\n",
+					ui.BoldCyan(node), ui.BoldGreen(commitDesc), relTime)
+			} else {
+				fmt.Printf("✨ Already in sync! Local and %s are both at commit %s.\n",
+					ui.BoldCyan(node), ui.BoldGreen(commitDesc))
+			}
 		}
 		return SyncActionNone, nil
 
@@ -311,5 +317,47 @@ func (s *Syncer) WatchSync(node string, comp *compare.Comparator, opts WatchSync
 				fmt.Printf("[%s] ✨ Auto-sync completed (%s).\n", ts, action)
 			}
 		}
+	}
+}
+
+// formatRelativeTime 将 Unix 秒级时间戳转换为类似 Git 的简短相对时间 (如 "5 minutes ago", "2 hours ago")
+func formatRelativeTime(epochSec int64) string {
+	if epochSec <= 0 {
+		return ""
+	}
+	now := time.Now().Unix()
+	diff := now - epochSec
+	if diff < 0 {
+		return "just now"
+	}
+	switch {
+	case diff < 10:
+		return "just now"
+	case diff < 60:
+		return fmt.Sprintf("%d seconds ago", diff)
+	case diff < 120:
+		return "1 minute ago"
+	case diff < 3600:
+		return fmt.Sprintf("%d minutes ago", diff/60)
+	case diff < 7200:
+		return "1 hour ago"
+	case diff < 86400:
+		return fmt.Sprintf("%d hours ago", diff/3600)
+	case diff < 172800:
+		return "yesterday"
+	case diff < 86400*7:
+		return fmt.Sprintf("%d days ago", diff/86400)
+	case diff < 86400*14:
+		return "1 week ago"
+	case diff < 86400*30:
+		return fmt.Sprintf("%d weeks ago", diff/(86400*7))
+	case diff < 86400*60:
+		return "1 month ago"
+	case diff < 86400*365:
+		return fmt.Sprintf("%d months ago", diff/(86400*30))
+	case diff < 86400*365*2:
+		return "1 year ago"
+	default:
+		return fmt.Sprintf("%d years ago", diff/(86400*365))
 	}
 }

@@ -31,6 +31,7 @@ _am_commands() {
         'pull:Pull Git commits, untracked (-u), or ignored files (-i)'
         'restore:Restore evacuated workspace from remote .trash'
         'evac:Safely evacuate remote workspace to .trash'
+        'ssh:SSH into remote node and land inside workspace directory'
         'node:Manage registered counterpart nodes and SSH authorization'
         'grant:Grant node A permission to access node B'
         'revoke:Revoke node A access to node B'
@@ -203,6 +204,12 @@ _am() {
                 esac
             fi
             ;;
+        ssh)
+            _arguments \
+                $global_opts \
+                '(-c --command)'{-c,--command}'[Execute command inside remote workspace]:command:' \
+                '1: :_am_nodes'
+            ;;
         node)
             local -a node_cmds
             node_cmds=(
@@ -355,7 +362,7 @@ _am_completion() {
         cword=$COMP_CWORD
     fi
 
-    local commands="status s sync git push pull evac restore node grant revoke session install completion version help"
+    local commands="status s sync git push pull evac restore ssh node grant revoke session install completion version help"
     local nodes=$(_am_get_nodes)
 
     if [ $cword -eq 1 ]; then
@@ -527,6 +534,13 @@ _am_completion() {
     restore)
         if [[ "$cur" == -* ]]; then
             COMPREPLY=($(compgen -W "-f --force -l --list --dry-run --from -h --help" -- "$cur"))
+        else
+            COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+        fi
+        ;;
+    ssh)
+        if [[ "$cur" == -* ]]; then
+            COMPREPLY=($(compgen -W "-c --command -h --help" -- "$cur"))
         else
             COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
         fi

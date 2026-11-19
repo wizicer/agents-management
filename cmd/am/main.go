@@ -14,6 +14,7 @@ import (
 	"agents_management/internal/evac"
 	"agents_management/internal/file"
 	"agents_management/internal/nodestatus"
+	"agents_management/internal/remotessh"
 	"agents_management/internal/runner"
 	"agents_management/internal/session"
 	"agents_management/internal/status"
@@ -42,6 +43,7 @@ Agent Session Commands:
   session      Inspect which local Agent sessions (Antigravity, Codex, Devin) operated on current project
 
 Access & Node Management Commands:
+  ssh          SSH into remote node and land directly inside the workspace directory
   node         Manage registered target nodes and SSH authorization relationships
   grant        Grant node A permission to access node B via SSH key exchange (alias: am node grant)
   revoke       Revoke node A's permission to access node B (alias: am node revoke)
@@ -78,6 +80,24 @@ Options:
 Examples:
   am status                              # Show upstream & sync status with default node
   am status -a                           # Show status overview across all associated nodes`
+
+const sshHelp = `Usage: am ssh [node] [-c "command"] [options]
+
+SSH directly into remote counterpart node and land inside the workspace directory.
+If [node] is omitted, targets the default node configured for this workspace.
+
+Arguments:
+  [node]                 Target node in ~/.ssh/config (optional if default node is set)
+
+Options:
+  -c, --command <cmd>    Execute command inside remote workspace directory instead of opening interactive shell
+  -h, --help             Show this help message
+
+Examples:
+  am ssh                         # Open interactive shell in workspace on default node
+  am ssh node-a                  # Open interactive shell in workspace on node-a
+  am ssh -c "git status"         # Run command inside workspace on default node
+  am ssh node-a -c "make test"   # Run command inside workspace on node-a`
 
 const gitNodeHelp = `Usage: am git node <subcommand> [arguments] [options]
        am git node [options]
@@ -834,6 +854,8 @@ func printHelp(args []string) {
 		fmt.Println(gitRestoreHelp)
 	case "session", "sessions":
 		fmt.Println(sessionHelp)
+	case "ssh":
+		fmt.Println(sshHelp)
 	case "grant":
 		fmt.Println(grantHelp)
 	case "revoke":
@@ -987,6 +1009,8 @@ func main() {
 		handleRestore(r, cfgMgr, subArgs, showHelp)
 	case "session", "sessions":
 		handleSession(r, subArgs, showHelp)
+	case "ssh":
+		handleSSH(r, cfgMgr, subArgs, showHelp)
 	case "node":
 		handleNode(r, cfgMgr, subArgs, showHelp)
 	case "grant":
@@ -2907,5 +2931,91 @@ func handleCompleteNodes(cfg *config.Manager) {
 	}
 	for _, n := range nodes {
 		fmt.Println(n.Name)
+	}
+}
+
+func handleSSH(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
+	var remoteCmd string
+	var hasHelp = globalHelp
+	var positional []string
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "-h" || arg == "--help" {
+			hasHelp = true
+		} else if arg == "-c" || arg == "--command" {
+			if i+1 < len(args) {
+				remoteCmd = args[i+1]
+				i++
+			} else {
+				fmt.Fprintf(os.Stderr, "Error: flag '%s' requires a command string argument.\n\n%s\n", arg, sshHelp)
+				os.Exit(1)
+			}
+		} else if strings.HasPrefix(arg, "-c=") || strings.HasPrefix(arg, "--command=") {
+			parts := strings.SplitN(arg, "=", 2)
+			remoteCmd = parts[1]
+		} else if strings.HasPrefix(arg, "-") {
+			fmt.Fprintf(os.Stderr, "Error: unknown option %q\n\n%s\n", arg, sshHelp)
+			os.Exit(1)
+		} else {
+			positional = append(positional, arg)
+		}
+	}
+
+	if hasHelp {
+		fmt.Println(sshHelp)
+		os.Exit(0)
+	}
+
+	if len(positional) > 1 {
+		fmt.Fprintf(os.Stderr, "Error: 'am ssh' only accepts [node], got multiple arguments: %v\n👉 Did you mean: am ssh %s -c %q?\n\n%s\n",
+			positional, positional[0], strings.Join(positional[1:], " "), sshHelp)
+		os.Exit(1)
+	}
+
+	ws, wsErr := workspace.DetectContext()
+	var relPath string
+	var defaultNode string
+	if wsErr == nil {
+		relPath = ws.RelPath
+		defaultNode, _ = cfg.GetWorkspaceDefaultNode(ws.RelPath)
+	}
+
+	var targetNode string
+	if len(positional) == 1 {
+		targetNode = positional[0]
+	} else {
+		if defaultNode == "" {
+			if wsErr != nil {
+				fmt.Fprintf(os.Stderr, "Error: cannot detect workspace context: %v\n👉 To SSH to a node directly, specify the node: am ssh <node>\n", wsErr)
+			} else {
+				fmt.Fprintf(os.Stderr, "Error: %s\n", formatMissingNodeError(cfg, "ssh"))
+			}
+			os.Exit(1)
+		}
+		targetNode = defaultNode
+	}
+
+	// 探测远端操作系统环境 (Linux/macOS vs Windows)
+	// 若探测因网络或认证暂时受阻，回退至默认 POSIX 并由原生 ssh 接管展示交互提示
+	isWindows := false
+	env, err := r.DetectNodeEnv(targetNode)
+	if err == nil && env != nil {
+		isWindows = env.IsWindows
+	}
+
+	sshBin, sshArgs, err := remotessh.BuildSSHArgs(targetNode, relPath, isWindows, remoteCmd)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error building SSH command: %v\n", err)
+		os.Exit(1)
+	}
+
+	if r.Verbose {
+		fmt.Fprintf(os.Stderr, "➜ [exec] %s %s\n", sshBin, strings.Join(sshArgs[1:], " "))
+	}
+
+	if err := remotessh.ExecuteProcess(sshBin, sshArgs); err != nil {
+		fmt.Fprintf(os.Stderr, "Error executing SSH: %v\n", err)
+		os.Exit(1)
 	}
 }

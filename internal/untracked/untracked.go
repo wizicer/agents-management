@@ -264,7 +264,7 @@ func (m *UntrackedManager) syncPull(opts SyncOptions, proto string, maxBytes int
 		if !m.Runner.Quiet {
 			fmt.Printf("🔍 Scanning remote untracked files on Windows node %s:%s...\n", opts.Node, remoteWorkDir)
 		}
-		scanCmd := fmt.Sprintf("powershell -NoProfile -Command \"cd %s; git status --porcelain -uall | Select-String '^\\?\\? ' | ForEach-Object { \\$p = \\$_.Line.Substring(3).Trim('\\\"'); if (Test-Path \\$p) { \\$len = (Get-Item \\$p).Length; \\\"\\$len \\$p\\\" } }\"", remoteWorkDir)
+		scanCmd := fmt.Sprintf("powershell -NoProfile -Command \"cd '%s'; git -c core.quotepath=false status --porcelain -uall | Select-String '^\\?\\? ' | ForEach-Object { \\$p = \\$_.Line.Substring(3).Trim('\"'); if (Test-Path -LiteralPath \\$p) { \\$len = (Get-Item -LiteralPath \\$p).Length; \\\"\\$len \\$p\\\" } }\"", remoteWorkDir)
 		res, err := m.Runner.RunSSH(opts.Node, scanCmd)
 		if err != nil {
 			return fmt.Errorf("failed to scan remote untracked files on Windows node %s: %w", opts.Node, err)
@@ -275,7 +275,7 @@ func (m *UntrackedManager) syncPull(opts SyncOptions, proto string, maxBytes int
 		if !m.Runner.Quiet {
 			fmt.Printf("🔍 Scanning remote untracked files on %s:%s...\n", opts.Node, remoteWorkDir)
 		}
-		scanCmd := fmt.Sprintf("cd %s && git status --porcelain -uall | grep '^?? ' | cut -c4- | while IFS= read -r f; do [ -f \"$f\" ] && wc -c < \"$f\" | tr -d ' ' | tr '\\n' ' ' && echo \"$f\"; done", remoteWorkDir)
+		scanCmd := fmt.Sprintf("cd %s && git -c core.quotepath=false status --porcelain -uall | grep '^?? ' | cut -c4- | sed -e 's/^\"//' -e 's/\"$//' | while IFS= read -r f; do [ -f \"$f\" ] && wc -c < \"$f\" | tr -d ' ' | tr '\\n' ' ' && echo \"$f\"; done", remoteWorkDir)
 		res, err := m.Runner.RunSSH(opts.Node, scanCmd)
 		if err != nil {
 			return fmt.Errorf("failed to scan remote untracked files on %s: %w", opts.Node, err)
@@ -368,15 +368,26 @@ func (m *UntrackedManager) syncPull(opts SyncOptions, proto string, maxBytes int
 	}
 
 	// 执行实际传输 (F1: 无论 rsync 还是 tar 均精准只传输未跟踪文件，绝不拉取 .git 或已跟踪文件)
+	tmpList, err := os.CreateTemp("", "am-untracked-pull-*.txt")
+	if err != nil {
+		return fmt.Errorf("failed to create temporary file list for pull: %w", err)
+	}
+	defer os.Remove(tmpList.Name())
+
+	for _, fi := range candidateFiles {
+		tmpList.WriteString(fi.RelPath + "\n")
+	}
+	tmpList.Close()
+
 	if env.IsWindows || proto == "tar" {
 		if env.IsWindows {
-			tarPullCmd := fmt.Sprintf("ssh %s \"powershell -NoProfile -Command \\\"cd %s; git status --porcelain -uall | Select-String '^\\?\\? ' | ForEach-Object { \\$_.Line.Substring(3).Trim('\\\\\"') } | tar -cf - -T -\\\"\" | tar -xf - -C %s/", opts.Node, remoteWorkDir, m.WS.RepoRoot)
+			tarPullCmd := fmt.Sprintf("cat %s | ssh %s \"powershell -NoProfile -Command \\\"cd '%s'; tar.exe -cf - -T -\\\"\" | tar -xf - -C %s/", tmpList.Name(), opts.Node, remoteWorkDir, m.WS.RepoRoot)
 			_, err := m.Runner.RunLocal(m.WS.RepoRoot, "bash", "-c", tarPullCmd)
 			if err != nil {
 				return fmt.Errorf("tar stream pull from Windows node failed: %w", err)
 			}
 		} else {
-			tarPullCmd := fmt.Sprintf("ssh %s \"cd %s && git status --porcelain -uall | grep '^?? ' | cut -c4- | tar -cf - -T -\" | tar -xf - -C %s/", opts.Node, remoteWorkDir, m.WS.RepoRoot)
+			tarPullCmd := fmt.Sprintf("cat %s | ssh %s \"cd %s && tar -cf - -T -\" | tar -xf - -C %s/", tmpList.Name(), opts.Node, remoteWorkDir, m.WS.RepoRoot)
 			_, err := m.Runner.RunLocal(m.WS.RepoRoot, "bash", "-c", tarPullCmd)
 			if err != nil {
 				return fmt.Errorf("tar stream pull failed: %w", err)
@@ -384,17 +395,6 @@ func (m *UntrackedManager) syncPull(opts SyncOptions, proto string, maxBytes int
 		}
 	} else {
 		// POSIX rsync 分支：使用本地临时文件作为 --files-from 清单
-		tmpList, err := os.CreateTemp("", "am-untracked-pull-*.txt")
-		if err != nil {
-			return fmt.Errorf("failed to create temporary file list for pull: %w", err)
-		}
-		defer os.Remove(tmpList.Name())
-
-		for _, fi := range candidateFiles {
-			tmpList.WriteString(fi.RelPath + "\n")
-		}
-		tmpList.Close()
-
 		rsyncArgs := []string{
 			"-avz",
 			"--files-from=" + tmpList.Name(),
@@ -415,7 +415,7 @@ func (m *UntrackedManager) syncPull(opts SyncOptions, proto string, maxBytes int
 
 // getLocalUntrackedFiles 扫描本地 Git 工作区获取 ?? 标记且未被 ignore 的文件
 func (m *UntrackedManager) getLocalUntrackedFiles() ([]string, error) {
-	res, err := m.Runner.RunLocal(m.WS.RepoRoot, "git", "status", "--porcelain", "-uall")
+	res, err := m.Runner.RunLocal(m.WS.RepoRoot, "git", "-c", "core.quotepath=false", "status", "--porcelain", "-uall")
 	if err != nil {
 		return nil, err
 	}

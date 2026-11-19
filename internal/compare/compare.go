@@ -262,7 +262,7 @@ func (c *Comparator) getLocalGitStatus() (*GitStatusInfo, error) {
 }
 
 func (c *Comparator) getLocalUntrackedFiles() (map[string]int64, error) {
-	res, err := c.Runner.RunLocal(c.WS.RepoRoot, "git", "status", "--porcelain", "-uall")
+	res, err := c.Runner.RunLocal(c.WS.RepoRoot, "git", "-c", "core.quotepath=false", "status", "--porcelain", "-uall")
 	if err != nil {
 		return nil, err
 	}
@@ -301,12 +301,12 @@ Write-Output $c
 Write-Output "---AM_RECENT_COMMITS---"
 git log -50 --format="%%H" HEAD
 Write-Output "---AM_MODIFIED---"
-git status --porcelain | Where-Object { $_ -notmatch '^\?\? ' }
+git -c core.quotepath=false status --porcelain | Where-Object { $_ -notmatch '^\?\? ' }
 Write-Output "---AM_UNTRACKED---"
-git status --porcelain -uall | Select-String '^\?\? ' | ForEach-Object {
+git -c core.quotepath=false status --porcelain -uall | Select-String '^\?\? ' | ForEach-Object {
 	$f = $_.Line.Substring(3).Trim('\"')
-	if (Test-Path $f) {
-		$len = (Get-Item $f).Length
+	if (Test-Path -LiteralPath $f) {
+		$len = (Get-Item -LiteralPath $f).Length
 		"$len $f"
 	}
 }
@@ -338,9 +338,9 @@ echo "$c"
 echo "---AM_RECENT_COMMITS---"
 git log -50 --format="%%H" HEAD 2>/dev/null || true
 echo "---AM_MODIFIED---"
-git status --porcelain 2>/dev/null | grep -v "^\?\? " || true
+git -c core.quotepath=false status --porcelain 2>/dev/null | grep -v "^?? " || true
 echo "---AM_UNTRACKED---"
-git status --porcelain -uall 2>/dev/null | grep "^\?\? " | cut -c4- | while IFS= read -r f; do [ -f "$f" ] && wc -c < "$f" | tr -d " " | tr "\n" " " && echo "$f"; done || true
+git -c core.quotepath=false status --porcelain -uall 2>/dev/null | grep "^?? " | cut -c4- | sed -e 's/^"//' -e 's/"$//' | while IFS= read -r f; do [ -f "$f" ] && wc -c < "$f" | tr -d " " | tr "\n" " " && echo "$f"; done || true
 '`, remoteWorkDir)
 
 	res, err := c.Runner.RunSSH(node, shScript)

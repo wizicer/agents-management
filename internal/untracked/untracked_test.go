@@ -1,7 +1,12 @@
 package untracked
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
+
+	"agents_management/internal/runner"
+	"agents_management/internal/workspace"
 )
 
 func TestParseByteSize(t *testing.T) {
@@ -45,10 +50,13 @@ func TestParseRemoteFileList(t *testing.T) {
 1048576 file1.bin
 2048 notes.txt
 52428800 "nested/big_data.csv"
+1024 "space name.json"
+2048 nested/path with space/report.pdf
+4096 "中文 报告.txt"
 `
 	files := parseRemoteFileList(raw)
-	if len(files) != 3 {
-		t.Fatalf("expected 3 files, got %d", len(files))
+	if len(files) != 6 {
+		t.Fatalf("expected 6 files, got %d", len(files))
 	}
 	if files[0].RelPath != "file1.bin" || files[0].SizeBytes != 1048576 {
 		t.Errorf("unexpected file 0: %+v", files[0])
@@ -58,6 +66,15 @@ func TestParseRemoteFileList(t *testing.T) {
 	}
 	if files[2].RelPath != "nested/big_data.csv" || files[2].SizeBytes != 52428800 {
 		t.Errorf("unexpected file 2: %+v", files[2])
+	}
+	if files[3].RelPath != "space name.json" || files[3].SizeBytes != 1024 {
+		t.Errorf("unexpected file 3: %+v", files[3])
+	}
+	if files[4].RelPath != "nested/path with space/report.pdf" || files[4].SizeBytes != 2048 {
+		t.Errorf("unexpected file 4: %+v", files[4])
+	}
+	if files[5].RelPath != "中文 报告.txt" || files[5].SizeBytes != 4096 {
+		t.Errorf("unexpected file 5: %+v", files[5])
 	}
 }
 
@@ -115,5 +132,56 @@ func TestFilterFilesByPaths_Wildcards(t *testing.T) {
 	f3 := FilterFilesByPaths(files, []string{"*.png", "*.json"})
 	if len(f3) != 2 {
 		t.Fatalf("expected 2 files for png and json, got %d: %v", len(f3), f3)
+	}
+}
+
+func TestGetLocalUntrackedFiles_SpacesAndUnicode(t *testing.T) {
+	tempDir := t.TempDir()
+	r := runner.New(false, true)
+	_, err := r.RunLocal(tempDir, "git", "init")
+	if err != nil {
+		t.Fatalf("git init failed: %v", err)
+	}
+
+	f1 := filepath.Join(tempDir, "space file.txt")
+	f2 := filepath.Join(tempDir, "中文 测试.txt")
+	if err := os.WriteFile(f1, []byte("123"), 0644); err != nil {
+		t.Fatalf("write f1 failed: %v", err)
+	}
+	if err := os.WriteFile(f2, []byte("456"), 0644); err != nil {
+		t.Fatalf("write f2 failed: %v", err)
+	}
+
+	mgr := &UntrackedManager{
+		Runner: r,
+		WS: &workspace.Info{
+			RepoRoot: tempDir,
+		},
+	}
+	files, err := mgr.getLocalUntrackedFiles()
+	if err != nil {
+		t.Fatalf("getLocalUntrackedFiles failed: %v", err)
+	}
+
+	if len(files) != 2 {
+		t.Fatalf("expected 2 files, got %d: %v", len(files), files)
+	}
+
+	hasSpace := false
+	hasChinese := false
+	for _, f := range files {
+		if f == "space file.txt" {
+			hasSpace = true
+		}
+		if f == "中文 测试.txt" {
+			hasChinese = true
+		}
+	}
+
+	if !hasSpace {
+		t.Errorf("expected 'space file.txt' in untracked files: %v", files)
+	}
+	if !hasChinese {
+		t.Errorf("expected '中文 测试.txt' in untracked files: %v", files)
 	}
 }

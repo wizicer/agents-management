@@ -15,6 +15,8 @@ func TestParseRemoteData(t *testing.T) {
 ---AM_UNTRACKED---
 1024 data/sample.json
 204800 scratch/test.py
+512 "data/space name.json"
+10240 "中文 测试 报告.pdf"
 `
 
 	gitInfo, untrackedFiles := parseRemoteData(raw)
@@ -35,14 +37,20 @@ func TestParseRemoteData(t *testing.T) {
 		t.Fatalf("expected 2 modified files, got %d", len(gitInfo.ModifiedFiles))
 	}
 
-	if len(untrackedFiles) != 2 {
-		t.Fatalf("expected 2 untracked files, got %d", len(untrackedFiles))
+	if len(untrackedFiles) != 4 {
+		t.Fatalf("expected 4 untracked files, got %d", len(untrackedFiles))
 	}
 	if untrackedFiles["data/sample.json"] != 1024 {
 		t.Errorf("expected 1024 bytes, got %d", untrackedFiles["data/sample.json"])
 	}
 	if untrackedFiles["scratch/test.py"] != 204800 {
 		t.Errorf("expected 204800 bytes, got %d", untrackedFiles["scratch/test.py"])
+	}
+	if untrackedFiles["data/space name.json"] != 512 {
+		t.Errorf("expected 512 bytes for data/space name.json, got %d", untrackedFiles["data/space name.json"])
+	}
+	if untrackedFiles["中文 测试 报告.pdf"] != 10240 {
+		t.Errorf("expected 10240 bytes for 中文 测试 报告.pdf, got %d", untrackedFiles["中文 测试 报告.pdf"])
 	}
 }
 

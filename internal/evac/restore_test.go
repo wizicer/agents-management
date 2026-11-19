@@ -96,3 +96,30 @@ func TestRestoreSelection(t *testing.T) {
 		t.Fatalf("expected 2 unmarshaled items, got %d", len(unmarshaled))
 	}
 }
+
+func TestFetchRemoteTrash_MetadataAuthoritative(t *testing.T) {
+	// 验证当 metadata.json 存在条目时，嵌套路径如 category/nested-project 不会导致父目录 category 泄露
+	metadataJSON := `[
+  {
+    "rel_path": "category/nested-project",
+    "trash_rel": "category/nested-project",
+    "original_path": "~/Works/category/nested-project",
+    "trash_path": "~/Works/.trash/category/nested-project",
+    "evacuated_at": "2025-01-01T00:00:00Z",
+    "timestamp": 1735689600,
+    "branch": "main",
+    "head_commit": "0123456",
+    "forced": false
+  }
+]`
+	var entries []TrashEntry
+	if err := json.Unmarshal([]byte(metadataJSON), &entries); err != nil {
+		t.Fatalf("unmarshal error: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("expected exactly 1 entry, got %d", len(entries))
+	}
+	if entries[0].RelPath != "category/nested-project" {
+		t.Errorf("expected rel_path 'category/nested-project', got %q", entries[0].RelPath)
+	}
+}

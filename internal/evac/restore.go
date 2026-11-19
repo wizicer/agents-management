@@ -51,42 +51,62 @@ func FetchRemoteTrash(r *runner.Runner, node string) ([]TrashEntry, error) {
 		}
 	}
 
-	// 补充扫描 .trash 目录，确保未在 metadata.json 中记录的手动目录也能被发现
-	foundPaths := make(map[string]bool)
-	for _, entry := range metadata {
-		foundPaths[entry.TrashRel] = true
+	if len(metadata) > 0 {
+		return metadata, nil
 	}
 
+	// 仅当 metadata.json 不存在或为空时，fallback 探测 .trash 下的 Git 仓库 (基于 .git 判定，避免将父目录误判为仓库)
 	if env.IsWindows {
-		listCmd := fmt.Sprintf("if (Test-Path '%s') { Get-ChildItem -Directory '%s' | Select-Object -ExpandProperty Name }", trashBase, trashBase)
-		resList, err := r.RunPowerShell(node, listCmd)
+		psCmd := fmt.Sprintf(`if (Test-Path '%s') {
+    Get-ChildItem -LiteralPath '%s' -Recurse -Depth 5 -Directory -Filter '.git' -Force -ErrorAction SilentlyContinue | ForEach-Object {
+        $repoDir = $_.Parent.FullName.Replace('\', '/')
+        $trashPrefix = '%s/'.Replace('\', '/')
+        if ($repoDir.StartsWith($trashPrefix)) {
+            $rel = $repoDir.Substring($trashPrefix.Length)
+            $rel
+        }
+    }
+}`, trashBase, trashBase, trashBase)
+		resList, err := r.RunPowerShell(node, psCmd)
 		if err == nil {
 			lines := strings.Split(strings.ReplaceAll(resList.Stdout, "\r\n", "\n"), "\n")
 			for _, line := range lines {
-				dirName := strings.TrimSpace(line)
-				if dirName != "" && dirName != "metadata.json" && !foundPaths[dirName] {
+				rel := strings.TrimSpace(line)
+				if rel != "" {
 					metadata = append(metadata, TrashEntry{
-						RelPath:      dirName,
-						TrashRel:     dirName,
-						OriginalPath: fmt.Sprintf("C:/Works/%s", dirName),
-						TrashPath:    fmt.Sprintf("C:/Works/.trash/%s", dirName),
+						RelPath:      rel,
+						TrashRel:     rel,
+						OriginalPath: fmt.Sprintf("C:/Works/%s", rel),
+						TrashPath:    fmt.Sprintf("C:/Works/.trash/%s", rel),
 					})
 				}
 			}
 		}
 	} else {
-		listCmd := fmt.Sprintf("ls -1 %s 2>/dev/null || true", trashBase)
-		resList, err := r.RunSSH(node, listCmd)
+		shCmd := fmt.Sprintf(`sh -c '
+d="%s"
+case "$d" in
+  "~"/*) d="$HOME/${d#\~/}" ;;
+  "~") d="$HOME" ;;
+esac
+if [ -d "$d" ]; then
+    find "$d" -mindepth 2 -maxdepth 6 -name ".git" -type d 2>/dev/null | while IFS= read -r g; do
+        repoDir=$(dirname "$g")
+        echo "${repoDir#$d/}"
+    done
+fi
+'`, trashBase)
+		resList, err := r.RunSSH(node, shCmd)
 		if err == nil {
 			lines := strings.Split(resList.Stdout, "\n")
 			for _, line := range lines {
-				dirName := strings.TrimSpace(line)
-				if dirName != "" && dirName != "metadata.json" && !foundPaths[dirName] {
+				rel := strings.TrimSpace(line)
+				if rel != "" {
 					metadata = append(metadata, TrashEntry{
-						RelPath:      dirName,
-						TrashRel:     dirName,
-						OriginalPath: fmt.Sprintf("~/Works/%s", dirName),
-						TrashPath:    fmt.Sprintf("~/Works/.trash/%s", dirName),
+						RelPath:      rel,
+						TrashRel:     rel,
+						OriginalPath: fmt.Sprintf("~/Works/%s", rel),
+						TrashPath:    fmt.Sprintf("~/Works/.trash/%s", rel),
 					})
 				}
 			}

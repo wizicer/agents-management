@@ -157,12 +157,8 @@ func (s *Syncer) SafeSyncDetailed(node string, comp *compare.Comparator, opts Sa
 			if commitDesc == "" {
 				commitDesc = res.Git.Local.HeadCommitHash
 			}
-			if len(commitDesc) > 8 {
-				commitDesc = commitDesc[:8]
-			}
-			msg := res.Git.Local.HeadCommitMsg
-			if msg != "" {
-				commitDesc += fmt.Sprintf(" (%s)", msg)
+			if len(commitDesc) > 7 {
+				commitDesc = commitDesc[:7]
 			}
 			fmt.Printf("✨ Already in sync! Local and %s are both at commit %s.\n",
 				ui.BoldCyan(node), ui.BoldGreen(commitDesc))

@@ -120,21 +120,7 @@ func (s *Syncer) pushWindows(node, branch string, opts PushOptions, env *runner.
 		return nil
 	}
 
-	// 4. 远端工作区已存在：执行 Dirty 保护检测
-	dirtyCheckCmd := fmt.Sprintf("powershell -NoProfile -Command \"cd %s; git status --porcelain\"", psWorkDir)
-	statusRes, err := s.Runner.RunSSH(node, dirtyCheckCmd)
-	if err == nil && len(strings.TrimSpace(statusRes.Stdout)) > 0 {
-		fmt.Printf("\n⚠️  [DIRTY TREE PROTECTION] Remote workspace at %s on %s has uncommitted changes:\n", psWorkDir, node)
-		lines := strings.Split(strings.TrimSpace(statusRes.Stdout), "\n")
-		for _, line := range lines {
-			fmt.Printf("   %s\n", line)
-		}
-		fmt.Println("\n💡 Notice: Latest commits are safely stored in remote bare repo.")
-		fmt.Println("   Workspace update was aborted to prevent overwriting your remote uncommitted work.")
-		return nil
-	}
-
-	// 5. 远端工作区 Clean：触发远端本地 fast-forward pull
+	// 4. 远端工作区已存在：触发远端本地 fast-forward pull
 	if !s.Runner.Quiet {
 		fmt.Printf("🔄 Updating remote workspace at %s...\n", psWorkDir)
 	}
@@ -142,7 +128,10 @@ func (s *Syncer) pushWindows(node, branch string, opts PushOptions, env *runner.
 	pullRemoteCmd := fmt.Sprintf("powershell -NoProfile -Command \"cd %s; git checkout %s; git pull --ff-only %s %s\"", psWorkDir, branch, psBarePath, branch)
 	pullRes, pullErr := s.Runner.RunSSH(node, pullRemoteCmd)
 	if pullErr != nil {
-		return fmt.Errorf("failed to update remote workspace on Windows node %s (possible conflicts):\n%s\n%w", node, pullRes.Stderr, pullErr)
+		fmt.Printf("\n⚠️  Remote workspace update at %s on %s skipped due to conflict:\n%s\n", psWorkDir, node, pullRes.Stderr)
+		fmt.Println("💡 Notice: Latest commits are safely stored in remote bare repo.")
+		fmt.Println("   Git aborted fast-forward to prevent overwriting conflicting local work.")
+		return nil
 	}
 
 	if !s.Runner.Quiet {
@@ -208,21 +197,7 @@ func (s *Syncer) pushPOSIX(node, branch string, opts PushOptions) error {
 		return nil
 	}
 
-	// 4. 远端工作区存在：执行 Dirty 树检测
-	dirtyCheckCmd := fmt.Sprintf("cd %s && git status --porcelain", remoteWorkDir)
-	statusRes, err := s.Runner.RunSSH(node, dirtyCheckCmd)
-	if err == nil && len(strings.TrimSpace(statusRes.Stdout)) > 0 {
-		fmt.Printf("\n⚠️  [DIRTY TREE PROTECTION] Remote workspace at %s on %s has uncommitted changes:\n", remoteWorkDir, node)
-		lines := strings.Split(strings.TrimSpace(statusRes.Stdout), "\n")
-		for _, line := range lines {
-			fmt.Printf("   %s\n", line)
-		}
-		fmt.Println("\n💡 Notice: Latest commits are safely stored in remote bare repo.")
-		fmt.Println("   Workspace update was aborted to prevent overwriting your remote uncommitted work.")
-		return nil
-	}
-
-	// 5. 远端工作区 Clean：触发远端本地 fast-forward pull
+	// 4. 远端工作区存在：触发远端本地 fast-forward pull
 	if !s.Runner.Quiet {
 		fmt.Printf("🔄 Updating remote workspace at %s...\n", remoteWorkDir)
 	}
@@ -230,7 +205,10 @@ func (s *Syncer) pushPOSIX(node, branch string, opts PushOptions) error {
 	pullRemoteCmd := fmt.Sprintf("cd %s && git checkout %s && git pull --ff-only %s %s", remoteWorkDir, branch, remoteBare, branch)
 	pullRes, pullErr := s.Runner.RunSSH(node, pullRemoteCmd)
 	if pullErr != nil {
-		return fmt.Errorf("failed to update remote workspace (possible conflicts):\n%s\n%w", pullRes.Stderr, pullErr)
+		fmt.Printf("\n⚠️  Remote workspace update at %s on %s skipped due to conflict:\n%s\n", remoteWorkDir, node, pullRes.Stderr)
+		fmt.Println("💡 Notice: Latest commits are safely stored in remote bare repo.")
+		fmt.Println("   Git aborted fast-forward to prevent overwriting conflicting local work.")
+		return nil
 	}
 
 	if !s.Runner.Quiet {

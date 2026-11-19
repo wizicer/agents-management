@@ -2,9 +2,15 @@ package syncer
 
 import (
 	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"agents_management/internal/compare"
+	"agents_management/internal/file"
 	"agents_management/internal/ui"
+	"agents_management/internal/untracked"
 )
 
 // SafeSyncOptions 定义双向安全同步选项
@@ -119,8 +125,14 @@ func EvaluateSyncDecision(res *compare.NodeCompareResult, requestedBranch string
 
 // SafeSync 在确保无分叉、无冲突、两端干净的前提下执行安全同步 (先 pull 再 push)
 func (s *Syncer) SafeSync(node string, comp *compare.Comparator, opts SafeSyncOptions) error {
+	_, err := s.SafeSyncDetailed(node, comp, opts)
+	return err
+}
+
+// SafeSyncDetailed 在确保无分叉、无冲突、两端干净的前提下执行安全同步并返回实际执行的动作
+func (s *Syncer) SafeSyncDetailed(node string, comp *compare.Comparator, opts SafeSyncOptions) (SyncAction, error) {
 	if !s.WS.IsGitRepo {
-		return fmt.Errorf("workspace %q is not a Git repository", s.WS.RepoRoot)
+		return "", fmt.Errorf("workspace %q is not a Git repository", s.WS.RepoRoot)
 	}
 
 	if !s.Runner.Quiet {
@@ -130,12 +142,12 @@ func (s *Syncer) SafeSync(node string, comp *compare.Comparator, opts SafeSyncOp
 	// 1. 探测本地与远端完整比对状态
 	res := comp.CompareNode(node)
 	if res.ErrorMessage != "" && res.WorkspaceExists {
-		return fmt.Errorf("pre-flight check failed on node %s: %s", node, res.ErrorMessage)
+		return "", fmt.Errorf("pre-flight check failed on node %s: %s", node, res.ErrorMessage)
 	}
 
 	action, branch, err := EvaluateSyncDecision(res, opts.Branch)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	switch action {
@@ -155,52 +167,179 @@ func (s *Syncer) SafeSync(node string, comp *compare.Comparator, opts SafeSyncOp
 			fmt.Printf("✨ Already in sync! Local and %s are both at commit %s.\n",
 				ui.BoldCyan(node), ui.BoldGreen(commitDesc))
 		}
-		return nil
+		return SyncActionNone, nil
 
 	case SyncActionColdPush:
 		if opts.DryRun {
 			fmt.Printf("🔍 [DRY RUN] Remote workspace does not exist at %s on %s.\n   Would cold-start initialize remote workspace via push.\n", res.RemotePath, node)
-			return nil
+			return SyncActionColdPush, nil
 		}
 		if !s.Runner.Quiet {
 			fmt.Printf("📂 Remote workspace does not exist at %s on %s.\n   Initializing remote workspace via cold-start push...\n", res.RemotePath, node)
 		}
-		return s.Push(node, PushOptions{Branch: branch})
+		if err := s.Push(node, PushOptions{Branch: branch}); err != nil {
+			return SyncActionColdPush, err
+		}
+		return SyncActionColdPush, nil
 
 	case SyncActionPull:
 		if opts.DryRun {
 			fmt.Printf("🔍 [DRY RUN] Local is behind %s by %d commit(s).\n   Would fast-forward pull updates from %s.\n",
 				node, res.Git.BehindCount, node)
-			return nil
+			return SyncActionPull, nil
 		}
 		if !s.Runner.Quiet {
 			fmt.Printf("📥 Local is behind %s by %d commit(s). Pulling updates...\n", ui.BoldCyan(node), res.Git.BehindCount)
 		}
 		if err := s.Pull(node, PullOptions{Branch: branch}); err != nil {
-			return fmt.Errorf("failed to pull updates from %s: %w", node, err)
+			return SyncActionPull, fmt.Errorf("failed to pull updates from %s: %w", node, err)
 		}
 		if !s.Runner.Quiet {
 			fmt.Printf("🎉 Sync complete: Local workspace is now up to date with %s.\n", ui.BoldCyan(node))
 		}
-		return nil
+		return SyncActionPull, nil
 
 	case SyncActionPush:
 		if opts.DryRun {
 			fmt.Printf("🔍 [DRY RUN] Local is ahead of %s by %d commit(s).\n   Would push %d commit(s) to %s.\n",
 				node, res.Git.AheadCount, res.Git.AheadCount, node)
-			return nil
+			return SyncActionPush, nil
 		}
 		if !s.Runner.Quiet {
 			fmt.Printf("📤 Local is ahead of %s by %d commit(s). Pushing updates...\n", ui.BoldCyan(node), res.Git.AheadCount)
 		}
 		if err := s.Push(node, PushOptions{Branch: branch}); err != nil {
-			return fmt.Errorf("failed to push updates to %s: %w", node, err)
+			return SyncActionPush, fmt.Errorf("failed to push updates to %s: %w", node, err)
 		}
 		if !s.Runner.Quiet {
 			fmt.Printf("🎉 Sync complete: Remote workspace on %s is now up to date with local workspace.\n", ui.BoldCyan(node))
 		}
-		return nil
+		return SyncActionPush, nil
 	}
 
-	return nil
+	return SyncActionNone, nil
+}
+
+// WatchSyncOptions 保存定时轮询自动同步的选项
+type WatchSyncOptions struct {
+	Interval       time.Duration // 轮询周期 (默认 30s)
+	Branch         string        // 同步分支 (空则为当前活动分支)
+	DryRun         bool          // 仅预览变更
+	UntrackedPaths []string      // 若非空，同时双向同步指定路径的 untracked 文件
+	IgnoredPaths   []string      // 若非空，同时双向同步指定路径的 ignored 文件
+	Proto          string        // rsync / tar
+	MaxSize        string
+	SkipLarge      bool
+	Force          bool
+}
+
+// WatchSync 启动定时轮询同步监控循环，按指定间隔检测更新并高效自动同步 (支持优雅退出与连接复用)
+func (s *Syncer) WatchSync(node string, comp *compare.Comparator, opts WatchSyncOptions) error {
+	if !s.WS.IsGitRepo {
+		return fmt.Errorf("workspace %q is not a Git repository", s.WS.RepoRoot)
+	}
+
+	interval := opts.Interval
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+
+	// 启用 SSH ControlMaster 连接复用，避免每次心跳反复建立 SSH 握手开销
+	socketPath := fmt.Sprintf("/tmp/am-ssh-watch-%d.sock", os.Getpid())
+	s.Runner.ControlPath = socketPath
+	defer s.Runner.CloseControlMaster(node)
+
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigChan)
+
+	if !s.Runner.Quiet {
+		fmt.Printf("👀 Watching for updates between local and %s (every %v)...\n", ui.BoldCyan(node), interval)
+		fmt.Println("   Press Ctrl+C to stop.")
+	}
+
+	runCycle := func() (SyncAction, error) {
+		action, err := s.SafeSyncDetailed(node, comp, SafeSyncOptions{Branch: opts.Branch, DryRun: opts.DryRun})
+		if err != nil {
+			return action, err
+		}
+
+		if len(opts.UntrackedPaths) > 0 {
+			uMgr := untracked.New(s.Runner, s.WS)
+			_ = uMgr.Sync(untracked.SyncOptions{
+				Direction: "push",
+				Node:      node,
+				Paths:     opts.UntrackedPaths,
+				Proto:     opts.Proto,
+				MaxSize:   opts.MaxSize,
+				SkipLarge: opts.SkipLarge,
+				Force:     opts.Force,
+				DryRun:    opts.DryRun,
+			})
+			_ = uMgr.Sync(untracked.SyncOptions{
+				Direction: "pull",
+				Node:      node,
+				Paths:     opts.UntrackedPaths,
+				Proto:     opts.Proto,
+				MaxSize:   opts.MaxSize,
+				SkipLarge: opts.SkipLarge,
+				Force:     opts.Force,
+				DryRun:    opts.DryRun,
+			})
+		}
+
+		if len(opts.IgnoredPaths) > 0 {
+			fMgr := file.New(s.Runner, s.WS)
+			_ = fMgr.Sync(file.SyncOptions{
+				Direction: "push",
+				Node:      node,
+				Paths:     opts.IgnoredPaths,
+				Proto:     opts.Proto,
+				MaxSize:   opts.MaxSize,
+				SkipLarge: opts.SkipLarge,
+				Force:     opts.Force,
+				DryRun:    opts.DryRun,
+			})
+			_ = fMgr.Sync(file.SyncOptions{
+				Direction: "pull",
+				Node:      node,
+				Paths:     opts.IgnoredPaths,
+				Proto:     opts.Proto,
+				MaxSize:   opts.MaxSize,
+				SkipLarge: opts.SkipLarge,
+				Force:     opts.Force,
+				DryRun:    opts.DryRun,
+			})
+		}
+
+		return action, nil
+	}
+
+	// 启动时立即执行一次同步检查
+	nowStr := time.Now().Format("15:04:05")
+	action, err := runCycle()
+	if err != nil {
+		fmt.Printf("[%s] ⚠️  Initial sync warning: %v\n", nowStr, err)
+	} else if action != SyncActionNone {
+		fmt.Printf("[%s] ✨ Initial sync completed (%s).\n", nowStr, action)
+	}
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-sigChan:
+			fmt.Println("\n👋 Stopping sync watch.")
+			return nil
+		case t := <-ticker.C:
+			ts := t.Format("15:04:05")
+			action, err := runCycle()
+			if err != nil {
+				fmt.Printf("[%s] ⚠️  Sync check warning: %v\n", ts, err)
+			} else if action != SyncActionNone {
+				fmt.Printf("[%s] ✨ Auto-sync completed (%s).\n", ts, action)
+			}
+		}
+	}
 }

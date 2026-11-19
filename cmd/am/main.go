@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"agents_management/internal/auth"
 	"agents_management/internal/compare"
@@ -446,6 +447,9 @@ Examples:
 Use 'am git <command> --help' for details on a specific command.`
 
 const syncHelp = `Usage: am sync [node] [options]
+       am sync [node] -w [seconds] [options]
+       am sync [node] -u <path...> [options]
+       am sync [node] -i <path...> [options]
        am git sync [node] [options]
 
 Safely synchronize current workspace with a counterpart node.
@@ -453,10 +457,18 @@ Performs pre-flight divergence and dirty-tree safety checks before syncing:
 strictly aborts if branches have diverged, working trees are dirty, or branch names mismatch.
 When clean and linear, fast-forwards by pulling updates or pushing commits.
 
+Modes:
+  (default)              One-shot bidirectional safe synchronization
+  -w, --watch [sec]      Watch mode: periodically check for updates and auto-sync (default: 30s)
+  -u, --untracked        Sync untracked files bidirectionally (specify paths or '.')
+  -i, --ignored          Sync ignored files bidirectionally (bypassing .gitignore)
+
 Arguments:
   [node]                 Target node name (optional if default node configured via 'am git node default')
+  <path...>              Target file or directory paths (required when -u or -i is used)
 
 Options:
+  -w, --watch [sec]      Watch mode with periodic auto-sync (default: 30s, e.g. -w 10)
   -b, --branch <name>    Specify branch to sync (defaults to current active branch)
   --dry-run              Inspect and preview sync actions without transferring data
   -h, --help             Show this help message
@@ -467,9 +479,10 @@ Aliases:
 
 Examples:
   am sync                                # Safely sync with default node
-  am sync node-a                         # Safely sync with node-a
-  am sync --dry-run                      # Preview sync actions without performing them
-  am git sync node-a                     # Standard 'am git' syntax`
+  am sync -w                             # Auto-sync with default node every 30s
+  am sync -w 10                          # Auto-sync with default node every 10s
+  am sync -u .                           # Sync commits and untracked files
+  am sync --dry-run                      # Preview sync actions without performing them`
 
 const installHelp = `Usage: am install [options]
 
@@ -2157,12 +2170,58 @@ func handleGitSync(r *runner.Runner, cfg *config.Manager, args []string, globalH
 	var branch string
 	var dryRun bool
 	var hasHelp = globalHelp
-	var positional []string
+
+	var isWatch bool
+	var watchInterval time.Duration = 30 * time.Second
+
+	var isUntracked bool
+	var isIgnored bool
+	var hasModeFlag bool
+	var activeModeFlag string
+
+	proto := "rsync"
+	var customMaxSize string
+	var hasCustomMaxSize bool
+	var skipLarge bool
+	var forceFile bool
+
+	var positionalBefore []string
+	var positionalAfter []string
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "-h" || arg == "--help" {
 			hasHelp = true
+		} else if arg == "-w" || arg == "--watch" {
+			isWatch = true
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				if secs, err := strconv.Atoi(args[i+1]); err == nil && secs > 0 {
+					watchInterval = time.Duration(secs) * time.Second
+					i++
+				}
+			}
+		} else if strings.HasPrefix(arg, "-w=") || strings.HasPrefix(arg, "--watch=") {
+			isWatch = true
+			parts := strings.SplitN(arg, "=", 2)
+			if secs, err := strconv.Atoi(parts[1]); err == nil && secs > 0 {
+				watchInterval = time.Duration(secs) * time.Second
+			}
+		} else if arg == "-u" || arg == "--untracked" {
+			if isIgnored {
+				fmt.Fprintf(os.Stderr, "Error: cannot specify both '-u' (--untracked) and '-i' (--ignored) in the same command.\n")
+				os.Exit(1)
+			}
+			isUntracked = true
+			hasModeFlag = true
+			activeModeFlag = arg
+		} else if arg == "-i" || arg == "--ignored" {
+			if isUntracked {
+				fmt.Fprintf(os.Stderr, "Error: cannot specify both '-u' (--untracked) and '-i' (--ignored) in the same command.\n")
+				os.Exit(1)
+			}
+			isIgnored = true
+			hasModeFlag = true
+			activeModeFlag = arg
 		} else if arg == "-b" || arg == "--branch" {
 			if i+1 < len(args) {
 				branch = args[i+1]
@@ -2173,8 +2232,44 @@ func handleGitSync(r *runner.Runner, cfg *config.Manager, args []string, globalH
 			branch = parts[1]
 		} else if arg == "--dry-run" {
 			dryRun = true
+		} else if arg == "-f" || arg == "--force" {
+			forceFile = true
+		} else if arg == "-m0" || arg == "-m=0" || arg == "--max-size=0" {
+			customMaxSize = "0"
+			hasCustomMaxSize = true
+			forceFile = true
+		} else if arg == "-m" || arg == "--max-size" {
+			if i+1 < len(args) {
+				customMaxSize = args[i+1]
+				hasCustomMaxSize = true
+				if customMaxSize == "0" {
+					forceFile = true
+				}
+				i++
+			}
+		} else if strings.HasPrefix(arg, "-m=") || strings.HasPrefix(arg, "--max-size=") {
+			parts := strings.SplitN(arg, "=", 2)
+			customMaxSize = parts[1]
+			hasCustomMaxSize = true
+			if customMaxSize == "0" {
+				forceFile = true
+			}
+		} else if arg == "-s" || arg == "--skip-large" {
+			skipLarge = true
+		} else if arg == "--proto" {
+			if i+1 < len(args) {
+				proto = args[i+1]
+				i++
+			}
+		} else if strings.HasPrefix(arg, "--proto=") {
+			parts := strings.SplitN(arg, "=", 2)
+			proto = parts[1]
 		} else if !strings.HasPrefix(arg, "-") {
-			positional = append(positional, arg)
+			if !hasModeFlag {
+				positionalBefore = append(positionalBefore, arg)
+			} else {
+				positionalAfter = append(positionalAfter, arg)
+			}
 		}
 	}
 
@@ -2197,14 +2292,14 @@ func handleGitSync(r *runner.Runner, cfg *config.Manager, args []string, globalH
 	defaultNode, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
 	var targetNode string
 
-	if len(positional) == 0 {
+	if len(positionalBefore) == 0 {
 		if defaultNode == "" {
 			fmt.Fprintf(os.Stderr, "Error: %s\n", formatMissingNodeError(cfg, "sync"))
 			os.Exit(1)
 		}
 		targetNode = defaultNode
-	} else if len(positional) == 1 {
-		candidate := positional[0]
+	} else if len(positionalBefore) == 1 {
+		candidate := positionalBefore[0]
 		isRegistered := false
 		nodes, _ := cfg.LoadNodes()
 		for _, n := range nodes {
@@ -2214,23 +2309,59 @@ func handleGitSync(r *runner.Runner, cfg *config.Manager, args []string, globalH
 			}
 		}
 
-		if !isRegistered {
+		if !isRegistered && !hasModeFlag {
 			localTarget := filepath.Join(ws.RepoRoot, candidate)
 			if _, err := os.Stat(localTarget); err == nil || candidate == "." || strings.Contains(candidate, "/") || strings.Contains(candidate, "\\") {
-				fmt.Fprintf(os.Stderr, "Error: %q is a local path, but 'am sync' only synchronizes Git branch commits.\n👉 Did you mean: am push -i %s or am push -u %s?\n",
+				fmt.Fprintf(os.Stderr, "Error: %q is a local path, but 'am sync' only synchronizes Git branch commits.\n👉 Did you mean: am sync -u %s or am sync -i %s?\n",
 					candidate, candidate, candidate)
 				os.Exit(1)
 			}
 		}
 		targetNode = candidate
 	} else {
-		fmt.Fprintf(os.Stderr, "Error: 'am sync' only accepts [node], got multiple arguments: %v\nUsage: am sync [node] [options]\n", positional)
+		fmt.Fprintf(os.Stderr, "Error: unexpected argument before mode flag. Usage: am sync [node] [options]\n")
 		os.Exit(1)
+	}
+
+	if hasModeFlag && len(positionalAfter) == 0 {
+		fmt.Fprintf(os.Stderr, "Error: missing required path for flag '%s'.\nUsage: am sync [node] %s <path...>\n(To synchronize all files in workspace, specify '.')\n",
+			activeModeFlag, activeModeFlag)
+		os.Exit(1)
+	}
+
+	maxSize := customMaxSize
+	if !hasCustomMaxSize {
+		maxSize = cfg.GetNodeMaxSize(targetNode)
 	}
 
 	s := syncer.New(r, ws)
 	comp := compare.New(r, ws, cfg)
 
+	if isWatch {
+		watchOpts := syncer.WatchSyncOptions{
+			Interval:  watchInterval,
+			Branch:    branch,
+			DryRun:    dryRun,
+			Proto:     proto,
+			MaxSize:   maxSize,
+			SkipLarge: skipLarge,
+			Force:     forceFile,
+		}
+		if isUntracked {
+			watchOpts.UntrackedPaths = positionalAfter
+		}
+		if isIgnored {
+			watchOpts.IgnoredPaths = positionalAfter
+		}
+
+		if err := s.WatchSync(targetNode, comp, watchOpts); err != nil {
+			fmt.Fprintf(os.Stderr, "Error during sync watch: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
+
+	// 单次执行模式 (One-shot safe sync)
 	opts := syncer.SafeSyncOptions{
 		Branch: branch,
 		DryRun: dryRun,
@@ -2239,6 +2370,56 @@ func handleGitSync(r *runner.Runner, cfg *config.Manager, args []string, globalH
 	if err := s.SafeSync(targetNode, comp, opts); err != nil {
 		fmt.Fprintf(os.Stderr, "Error during sync: %v\n", err)
 		os.Exit(1)
+	}
+
+	if isUntracked {
+		uMgr := untracked.New(r, ws)
+		syncOptsPush := untracked.SyncOptions{
+			Direction: "push",
+			Node:      targetNode,
+			Paths:     positionalAfter,
+			Proto:     proto,
+			MaxSize:   maxSize,
+			SkipLarge: skipLarge,
+			Force:     forceFile,
+			DryRun:    dryRun,
+		}
+		if err := uMgr.Sync(syncOptsPush); err != nil {
+			fmt.Fprintf(os.Stderr, "Error syncing untracked files (push): %v\n", err)
+			os.Exit(1)
+		}
+
+		syncOptsPull := syncOptsPush
+		syncOptsPull.Direction = "pull"
+		if err := uMgr.Sync(syncOptsPull); err != nil {
+			fmt.Fprintf(os.Stderr, "Error syncing untracked files (pull): %v\n", err)
+			os.Exit(1)
+		}
+	}
+
+	if isIgnored {
+		fMgr := file.New(r, ws)
+		syncOptsPush := file.SyncOptions{
+			Direction: "push",
+			Node:      targetNode,
+			Paths:     positionalAfter,
+			Proto:     proto,
+			MaxSize:   maxSize,
+			SkipLarge: skipLarge,
+			Force:     forceFile,
+			DryRun:    dryRun,
+		}
+		if err := fMgr.Sync(syncOptsPush); err != nil {
+			fmt.Fprintf(os.Stderr, "Error syncing ignored files (push): %v\n", err)
+			os.Exit(1)
+		}
+
+		syncOptsPull := syncOptsPush
+		syncOptsPull.Direction = "pull"
+		if err := fMgr.Sync(syncOptsPull); err != nil {
+			fmt.Fprintf(os.Stderr, "Error syncing ignored files (pull): %v\n", err)
+			os.Exit(1)
+		}
 	}
 }
 

@@ -293,4 +293,31 @@ func TestSafeSync_NotGitRepo(t *testing.T) {
 	if err == nil {
 		t.Fatalf("expected error for non-git workspace, got nil")
 	}
+
+	watchErr := s.WatchSync("dummy-node", comp, WatchSyncOptions{})
+	if watchErr == nil {
+		t.Fatalf("expected error for watch on non-git workspace, got nil")
+	}
+}
+
+func TestSafeSyncDetailed_NotGitRepo(t *testing.T) {
+	nonRepoDir := t.TempDir()
+	r := runner.New(false, true)
+	ws := &workspace.Info{
+		RepoRoot:  nonRepoDir,
+		RelPath:   "test/rel",
+		Branch:    "main",
+		IsGitRepo: false,
+	}
+	s := New(r, ws)
+	cfg := &config.Manager{}
+	comp := compare.New(r, ws, cfg)
+
+	action, err := s.SafeSyncDetailed("dummy-node", comp, SafeSyncOptions{})
+	if err == nil {
+		t.Fatalf("expected error for non-git workspace, got nil")
+	}
+	if action != "" {
+		t.Fatalf("expected empty action on error, got %q", action)
+	}
 }

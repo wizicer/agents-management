@@ -74,9 +74,13 @@ _am() {
         sync)
             _arguments \
                 $global_opts \
+                '(-w --watch)'{-w,--watch}'[Watch mode: periodically check and auto-sync]:seconds:' \
+                '(-u --untracked)'{-u,--untracked}'[Synchronize untracked files]:path:_files' \
+                '(-i --ignored)'{-i,--ignored}'[Synchronize gitignored files]:path:_files' \
                 '(-b --branch)'{-b,--branch}'[Specify branch to sync]:branch:' \
                 '(--dry-run)'--dry-run'[Preview sync actions without transferring data]' \
-                '1: :_am_nodes'
+                '1: :_am_nodes' \
+                '*: :_files'
             ;;
         push|pull)
             _arguments \
@@ -109,9 +113,13 @@ _am() {
                 sync)
                     _arguments \
                         $global_opts \
+                        '(-w --watch)'{-w,--watch}'[Watch mode: periodically check and auto-sync]:seconds:' \
+                        '(-u --untracked)'{-u,--untracked}'[Untracked files]:path:_files' \
+                        '(-i --ignored)'{-i,--ignored}'[Ignored files]:path:_files' \
                         '(-b --branch)'{-b,--branch}'[Branch]:branch:' \
                         '(--dry-run)'--dry-run'[Preview actions]' \
-                        '1: :_am_nodes'
+                        '1: :_am_nodes' \
+                        '*: :_files'
                     ;;
                 push|pull)
                     _arguments \
@@ -386,7 +394,9 @@ _am_completion() {
         ;;
     sync)
         if [[ "$cur" == -* ]]; then
-            COMPREPLY=($(compgen -W "-b --branch --dry-run -h --help" -- "$cur"))
+            COMPREPLY=($(compgen -W "-w --watch -u --untracked -i --ignored -b --branch --dry-run -h --help" -- "$cur"))
+        elif [[ "$prev" == "-u" || "$prev" == "--untracked" || "$prev" == "-i" || "$prev" == "--ignored" ]]; then
+            COMPREPLY=($(compgen -f -- "$cur"))
         else
             COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
         fi
@@ -415,7 +425,9 @@ _am_completion() {
         case "$git_subcmd" in
         sync)
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=($(compgen -W "-b --branch --dry-run -h --help" -- "$cur"))
+                COMPREPLY=($(compgen -W "-w --watch -u --untracked -i --ignored -b --branch --dry-run -h --help" -- "$cur"))
+            elif [[ "$prev" == "-u" || "$prev" == "--untracked" || "$prev" == "-i" || "$prev" == "--ignored" ]]; then
+                COMPREPLY=($(compgen -f -- "$cur"))
             else
                 COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
             fi

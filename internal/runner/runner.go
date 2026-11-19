@@ -13,9 +13,10 @@ import (
 
 // Runner 提供本地与远程命令调用的统一执行器
 type Runner struct {
-	Verbose        bool // 是否在执行时打印底层调用的命令行
-	Quiet          bool // 是否静默非错误输出
-	ConnectTimeout int  // SSH 连接超时秒数 (0 表示使用系统默认)
+	Verbose        bool   // 是否在执行时打印底层调用的命令行
+	Quiet          bool   // 是否静默非错误输出
+	ConnectTimeout int    // SSH 连接超时秒数 (0 表示使用系统默认)
+	ControlPath    string // SSH ControlMaster 套接字路径 (用于多轮 SSH 命令高效率复用长连接)
 }
 
 // Result 保存命令执行结果
@@ -84,6 +85,9 @@ func (r *Runner) RunSSH(node, remoteCmd string) (*Result, error) {
 	if r.ConnectTimeout > 0 {
 		sshArgs = append(sshArgs, "-o", fmt.Sprintf("ConnectTimeout=%d", r.ConnectTimeout), "-o", "BatchMode=yes")
 	}
+	if r.ControlPath != "" {
+		sshArgs = append(sshArgs, "-o", "ControlMaster=auto", "-o", fmt.Sprintf("ControlPath=%s", r.ControlPath), "-o", "ControlPersist=60s")
+	}
 	sshArgs = append(sshArgs, node, remoteCmd)
 
 	cmd := exec.Command("ssh", sshArgs...)
@@ -108,6 +112,14 @@ func (r *Runner) RunSSH(node, remoteCmd string) (*Result, error) {
 	}
 
 	return res, nil
+}
+
+// CloseControlMaster 主动退出并关闭用于连接复用的 SSH ControlMaster socket
+func (r *Runner) CloseControlMaster(node string) {
+	if r.ControlPath != "" {
+		_ = exec.Command("ssh", "-O", "exit", "-o", fmt.Sprintf("ControlPath=%s", r.ControlPath), node).Run()
+		_ = os.Remove(r.ControlPath)
+	}
 }
 
 // RunLocalStreamInPipe 支持将 Reader 数据通过 stdin 管道灌入本地命令（用于 tar 流式传输）

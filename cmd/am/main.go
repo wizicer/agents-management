@@ -77,10 +77,7 @@ Options:
 
 Examples:
   am status                              # Show upstream & sync status with default node
-  am status node-a                       # Show status specifically for node-a
-  am status -a                           # Show status overview across all associated nodes
-  am status --all                        # Show status overview across all associated nodes
-  am status --json                       # Output status in JSON format`
+  am status -a                           # Show status overview across all associated nodes`
 
 const gitNodeHelp = `Usage: am git node <subcommand> [arguments] [options]
        am git node [options]
@@ -107,19 +104,9 @@ Options:
   -h, --help             Show this help message
 
 Examples:
-  am git node                      # Show usage, subcommands, and associated counterpart nodes
-  am git node status               # Inspect status of current workspace's default node
-  am git node status -t            # Inspect trash contents on default node
-  am git node status -r            # Inspect remote repositories on default node
-  am git node slow                 # Set default node to slow mode (1MB limit)
-  am git node fast                 # Set default node to fast mode (300MB limit)
-  am git node speed                # View default node's file limit
-  am git node grant node-b         # Grant default node access to node-b
-  am git node revoke node-b        # Revoke default node access to node-b
-  am git node default node-a       # Set node-a as default node
+  am git node default node-a       # Set default node for current workspace
   am git node add node-b           # Associate node-b with this workspace
-  am git node rm node-b            # Disassociate node-b from this workspace
-  am git node list                 # List all associated nodes and default node`
+  am git node status -t            # Inspect trash contents on default node`
 
 const gitNodeDefaultHelp = `Usage: am git node default [name] [options]
 
@@ -191,12 +178,8 @@ Options:
   -h, --help         Show this help message
 
 Examples:
-  am compare                             # Compare with default node
-  am compare -a                          # Compare with all associated nodes for current workspace
-  am compare --all                       # Compare with all associated nodes for current workspace
-  am compare node-a                      # Compare current repository with node-a
-  am git compare node-a                  # Standard 'am git' syntax
-  am compare node-a --json               # Output comparison in machine-readable JSON format`
+  am compare                             # Compare workspace with default node
+  am compare -a                          # Compare with all associated nodes`
 
 const sessionHelp = `Usage: am session[s] [list] [directory] [options]
 
@@ -217,11 +200,7 @@ Options:
 
 Examples:
   am session                             # Show AI Agent sessions for current workspace
-  am sessions                            # Alias for 'am session'
-  am session list                        # Explicit list subcommand
-  am sessions --all                      # Show system-wide directory mapping
-  am session --agent Antigravity         # Filter to Antigravity sessions only
-  am session --json                      # Output in JSON format`
+  am session --all --agent Antigravity   # Filter system-wide sessions by Agent product`
 
 const nodeHelp = `Usage: am node <subcommand> [arguments] [options]
 
@@ -242,19 +221,10 @@ Aliases:
   'am grant', 'am revoke', and 'am listauth' (equivalent to 'am node list -a') are top-level shortcuts.
 
 Examples:
-  am node status node-a                  # Inspect node-a (associated repos, permissions)
-  am node speed node-a slow              # Set node-a to 1M (cautious slow link)
-  am node speed node-a fast              # Set node-a to 300M (fast link)
-  am node speed node-a 50M               # Custom limit of 50 MB
-  am node speed node-a                   # View current limit for node-a
-  am node slow node-a node-b             # Set multiple nodes to slow
-  am node fast node-a                    # Set node to fast
-  am node add node-a                     # Register node-a (default: 300M)
-  am node add node-a --slow              # Register node-a as slow (1M)
-  am node list                           # Display all managed nodes with limits
-  am node list -a                        # Display inter-node authorization relationships
+  am node list -a                        # Display managed nodes and authorization ledger
+  am node status node-a                  # Inspect node-a status and associated repositories
+  am node add node-a --slow              # Register node-a with cautious transfer limit
   am node grant node-a node-b            # Grant node-a SSH access to node-b
-  am node revoke node-a node-b           # Revoke access
 
 Use 'am node <subcommand> --help' for details on a specific subcommand.`
 
@@ -285,12 +255,9 @@ Aliases:
   am node fast <node...>  (shortcut for 'am node speed <node> fast')
 
 Examples:
-  am node speed node-a slow        # Set node-a to 1M (slow link)
-  am node speed node-a fast        # Set node-a to 300M (fast link)
-  am node speed node-a 50M         # Custom limit of 50 MB
-  am node speed node-a             # View current limit
-  am node slow node-a node-b       # Shortcut to set multiple nodes to slow
-  am node fast node-a              # Shortcut to set node to fast`
+  am node speed node-a             # View current limit for node-a
+  am node speed node-a slow        # Set node-a to cautious slow profile (1M)
+  am node speed node-a 50M         # Set custom limit of 50 MB`
 
 const nodeStatusHelp = `Usage: am node status <node> [options]
        am node s <node> [options]
@@ -313,11 +280,8 @@ Aliases:
 
 Examples:
   am node status node-a            # View local status (associated repos, auth permissions)
-  am node s node-a                 # Short alias for 'am node status'
   am node status node-a -r         # Inspect remote Works directory and authorized keys
-  am node status node-a -t         # List all trash contents (.trash) on node-a
-  am node status node-a --trash    # List all trash contents (.trash) on node-a
-  am node status node-a --json     # Output status report in JSON format`
+  am node status node-a -t         # List trash contents (.trash) on target node`
 
 const nodeListHelp = `Usage: am node list [options]
 
@@ -456,18 +420,8 @@ Aliases:
 
 Examples:
   am git sync                            # Safely sync with default node
-  am git sync node-a                     # Safely sync with node-a
-  am git push                            # Push Git commits to default node
-  am git push -u .                       # Push untracked files across entire workspace
-  am git push -i target/                 # Push ignored files under 'target/'
-  am git pull node-a                     # Pull Git commits from node-a
-  am git compare                         # Compare workspace status with default node (or -a for all)
-  am git evac                            # Evacuate current workspace on default node
-  am git evac node-a -f                  # Force evacuate workspace on node-a
-  am git restore                         # Restore latest backup of current workspace from default node
-  am git restore node-a -l               # List restorable trash backups on node-a
-  am git node default node-a             # Set node-a as default node
-  am git node add node-b                 # Associate node-b with current workspace
+  am git push -u .                       # Push untracked files across workspace
+  am git status                          # Show status overview with default node
 
 Use 'am git <command> --help' for details on a specific command.`
 
@@ -555,9 +509,7 @@ Aliases:
 
 Examples:
   am git evac                            # Evacuate current workspace on default node
-  am git evac node-a                     # Evacuate current workspace on node-a
-  am git evac node-a -f                  # Force evacuate despite uncommitted changes
-  am git evac node-a --dry-run           # Preview evacuation destination and metadata`
+  am git evac -f                         # Force evacuate despite uncommitted changes`
 
 const gitRestoreHelp = `Usage: am git restore [node] [options]
        am restore [node] [options]
@@ -580,10 +532,7 @@ Aliases:
 
 Examples:
   am git restore                         # Restore latest backup of current workspace from default node
-  am git restore node-a                  # Restore current workspace on node-a
-  am git restore node-a -f               # Force restore, overwriting remote workspace if already present
-  am git restore node-a -l               # List restorable trash backups on node-a
-  am git restore node-a --dry-run        # Preview restore actions without moving files`
+  am git restore -l                      # List restorable trash backups on default node`
 
 const pushHelp = `Usage: am push [node] [options]
        am push [node] -u <path...> [options]
@@ -623,14 +572,8 @@ Wildcard Note:
 
 Examples:
   am push                                # Push Git commits to default node
-  am push node-a                         # Push Git commits to node-a
-  am push -u .                           # Push all untracked files in current workspace
-  am push node-a -u ref/                 # Push untracked files under 'ref/' to node-a
-  am push -i target/                     # Push ignored 'target/' directory to default node
-  am push -i "*.zip"                     # Push all ignored .zip files across workspace
-  am push node-a -i dist/ -m0            # Push 'dist/' to node-a with unlimited size
-  am push -u . -s                        # Push untracked files skipping oversized files
-  am git push                            # Standard 'am git' syntax`
+  am push -u .                           # Push untracked files across workspace
+  am push -i "*.zip"                     # Push ignored files matching pattern`
 
 const pullHelp = `Usage: am pull [node] [options]
        am pull [node] -u <path...> [options]
@@ -669,13 +612,8 @@ Wildcard Note:
 
 Examples:
   am pull                                # Pull Git commits from default node
-  am pull node-a                         # Pull Git commits from node-a
-  am pull -u .                           # Pull all untracked files from default node
-  am pull node-a -u ref/                 # Pull untracked files under 'ref/' from node-a
-  am pull -i target/                     # Pull ignored 'target/' directory from default node
-  am pull -i "*.zip"                     # Pull all ignored .zip files from default node
-  am pull -i ref/ -m0                    # Pull 'ref/' bypassing size limit
-  am git pull                            # Standard 'am git' syntax`
+  am pull -u .                           # Pull untracked files from default node
+  am pull -i "*.zip"                     # Pull ignored files matching pattern`
 
 const untrackedHelp = `Usage: am untracked <direction> [node] [options]
 
@@ -698,13 +636,7 @@ Options:
 
 Examples:
   am untracked push                      # Push untracked files to default node via rsync
-  am untracked push node-a               # Push untracked files to node-a via rsync
-  am untracked push -s                   # Push untracked files skipping oversized files
-  am untracked push -f                   # Force push all untracked files bypassing limit
-  am untracked push --proto tar          # Push untracked files to default node via tar stream
-  am untracked pull -s                   # Pull untracked files while skipping oversized files
-  am untracked pull -m 100M              # Pull untracked files allowing up to 100MB
-  am untracked pull --dry-run            # Preview untracked files from default node
+  am untracked pull node-a               # Pull untracked files from node-a
  
 Use 'am untracked <direction> --help' for details on a specific direction.`
 
@@ -727,13 +659,8 @@ Options:
   -h, --help             Show this help message
 
 Examples:
-  am untracked push                      # Push untracked files to default node via rsync
-  am untracked push node-a               # Push untracked files via rsync
-  am untracked push -s                   # Push untracked files skipping oversized files
-  am untracked push -f                   # Force push all untracked files bypassing limit
-  am untracked push -m 100M              # Push untracked files allowing up to 100MB
-  am untracked push --proto tar          # Push untracked files via tar stream pipe
-  am untracked push --dry-run            # Preview untracked candidate files without transferring`
+  am untracked push                      # Push untracked files to default node
+  am untracked push -s                   # Push untracked files skipping oversized files`
 
 const untrackedPullHelp = `Usage: am untracked pull [node] [options]
 
@@ -755,11 +682,7 @@ Options:
 
 Examples:
   am untracked pull                      # Pull untracked files from default node
-  am untracked pull node-a               # Pull untracked files from node-a
-  am untracked pull -s                   # Pull untracked files skipping oversized files
-  am untracked pull -f                   # Force pull all untracked files bypassing limit
-  am untracked pull -m 100M              # Pull untracked files allowing up to 100MB
-  am untracked pull --dry-run            # Preview remote untracked files without transferring`
+  am untracked pull -s                   # Pull untracked files skipping oversized files`
 
 const fileHelp = `Usage: am file <direction> [node] <path...> [options]
 
@@ -782,17 +705,8 @@ Options:
   -h, --help             Show this help message
 
 Examples:
-  am file push target                    # Push 'target' folder to default node
-  am file push node-a target             # Push 'target' folder to node-a
-  am file push dist/ build/app.bin       # Push multiple directories and files to default node
-  am file push target -s                 # Push skipping oversized files
-  am file push target -f                 # Force push bypassing size limit
-  am file push target -m 100M            # Allow larger files up to 100MB
-  am file pull target                    # Pull remote 'target' folder from default node
-  am file pull ref -s                    # Pull remote 'ref' folder while skipping oversized files
-  am file pull ref -f                    # Force pull all files in 'ref'
-  am file pull ref -m 100M               # Pull allowing files up to 100MB
-  am file pull node-a target --dry-run   # Preview remote files before pulling
+  am file push target/                   # Push build directory to default node
+  am file pull node-a dist/              # Pull directory from node-a
 
 Use 'am file <direction> --help' for details on a specific direction.`
 
@@ -815,13 +729,8 @@ Options:
   -h, --help             Show this help message
 
 Examples:
-  am file push target                    # Push 'target' directory to default node
-  am file push target -s                 # Push skipping oversized files
-  am file push target -f                 # Force push bypassing size limits
-  am file push target -m 100M            # Allow larger files up to 100MB
-  am file push node-a target             # Push 'target' directory to node-a
-  am file push dist/ build/app.bin       # Push multiple directories and files
-  am file push target --dry-run          # Preview candidate files without transferring`
+  am file push target/                   # Push directory to default node
+  am file push target/ -s                # Push directory skipping oversized files`
 
 const filePullHelp = `Usage: am file pull [node] <path...> [options]
 
@@ -842,12 +751,8 @@ Options:
   -h, --help             Show this help message
 
 Examples:
-  am file pull target                    # Pull 'target' directory from default node
-  am file pull ref -s                    # Pull files skipping oversized items
-  am file pull ref -f                    # Force pull all files bypassing size limits
-  am file pull ref -m 100M               # Pull with higher size limit
-  am file pull node-a target             # Pull 'target' directory from node-a
-  am file pull target --dry-run          # Preview remote files without transferring`
+  am file pull target/                   # Pull directory from default node
+  am file pull target/ -s                # Pull directory skipping oversized files`
 
 // printHelp 根据提供的完整参数链路由打印最具体的帮助文档
 func printHelp(args []string) {

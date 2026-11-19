@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"agents_management/internal/config"
+	"agents_management/internal/evac"
 	"agents_management/internal/runner"
 	"agents_management/internal/ui"
 )
@@ -77,6 +78,7 @@ type NodeStatusReport struct {
 	AssociatedRepos []RepoAssociation `json:"associated_repos"`
 	Permissions     NodePermissions   `json:"permissions"`
 	Remote          *RemoteNodeInfo   `json:"remote,omitempty"`
+	Trash           []evac.TrashEntry `json:"trash,omitempty"`
 }
 
 // Inspector 提供节点状态综合探测服务
@@ -97,6 +99,7 @@ func New(r *runner.Runner, cfg *config.Manager) *Inspector {
 type Options struct {
 	Node       string
 	Remote     bool
+	Trash      bool
 	JSON       bool
 	TimeoutSec int
 }
@@ -196,16 +199,34 @@ func (i *Inspector) BuildReport(opts Options) (*NodeStatusReport, error) {
 		}
 	}
 
-	// 4. 远端嗅探 (当指定 --remote / -r 时)
-	if opts.Remote {
+	// 4. 远端嗅探与 trash 探测超时配置
+	if opts.Remote || opts.Trash {
 		if opts.TimeoutSec > 0 {
 			i.Runner.ConnectTimeout = opts.TimeoutSec
 		} else if i.Runner.ConnectTimeout == 0 {
 			i.Runner.ConnectTimeout = 5
 		}
+	}
 
+	if opts.Remote {
 		remoteInfo := i.fetchRemoteNodeInfo(node)
 		report.Remote = remoteInfo
+	}
+
+	// 5. 远端 .trash 归档探测 (当指定 --trash / -t 时)
+	if opts.Trash {
+		trashEntries, err := evac.FetchRemoteTrash(i.Runner, node)
+		if err != nil {
+			if report.Remote == nil {
+				report.Remote = &RemoteNodeInfo{
+					WorksRepos:     []string{},
+					AuthorizedKeys: []RemoteKeyInfo{},
+					Error:          fmt.Sprintf("failed to inspect remote .trash: %v", err),
+				}
+			}
+		} else {
+			report.Trash = trashEntries
+		}
 	}
 
 	return report, nil
@@ -585,9 +606,36 @@ func PrintReport(report *NodeStatusReport) {
 		}
 	}
 
-	// 4. 远端嗅探结果 (若未开启则给出 Tip)
+	// 4. 远端 .trash 归档内容 (当指定 -t / --trash 时)
+	if report.Trash != nil {
+		fmt.Printf("\n🗑️  Remote Trash Contents on %s (.trash):\n", ui.BoldCyan(report.Node))
+		if len(report.Trash) == 0 {
+			fmt.Println("  (Empty - no evacuated items in .trash)")
+		} else {
+			fmt.Printf("  Total: %d evacuated workspace(s)\n\n", len(report.Trash))
+			for i, t := range report.Trash {
+				branchInfo := ""
+				if t.Branch != "" || t.HeadCommit != "" {
+					branchInfo = fmt.Sprintf(" (%s@%s)", t.Branch, t.HeadCommit)
+				}
+				fmt.Printf("  %d. %s%s\n", i+1, ui.Bold(t.RelPath), branchInfo)
+				if t.EvacuatedAt != "" {
+					fmt.Printf("     • Evacuated At:  %s\n", t.EvacuatedAt)
+				}
+				fmt.Printf("     • Trash Path:    %s\n", t.TrashPath)
+				fmt.Printf("     • Original Path: %s\n", t.OriginalPath)
+				if t.Forced {
+					fmt.Printf("     • Forced:        %s\n", ui.Yellow("true"))
+				}
+			}
+		}
+	}
+
+	// 5. 远端嗅探结果 (若未开启则给出 Tip)
 	if report.Remote == nil {
-		fmt.Printf("\n💡 Tip: Run 'am node status %s -r' (or --remote) to inspect remote Works projects and authorized keys.\n", report.Node)
+		if report.Trash == nil {
+			fmt.Printf("\n💡 Tip: Run 'am node status %s -r' to inspect remote Works projects, or '-t' to inspect .trash contents.\n", report.Node)
+		}
 		return
 	}
 
@@ -645,5 +693,9 @@ func PrintReport(report *NodeStatusReport) {
 				fmt.Printf("     • %s %s%s\n", k.KeyType, k.Fingerprint, comment)
 			}
 		}
+	}
+
+	if report.Trash == nil {
+		fmt.Printf("\n💡 Tip: Run 'am node status %s -t' (or --trash) to inspect remote .trash contents.\n", report.Node)
 	}
 }

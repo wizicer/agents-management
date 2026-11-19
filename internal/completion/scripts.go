@@ -26,9 +26,11 @@ _am_commands() {
         'status:Display relationship, upstream/downstream commits, and sync status'
         's:Alias for status'
         'sync:Safely synchronize workspace with remote node (pre-checks divergence)'
-        'git:Git sync, comparison, evacuation, and node management'
+        'git:Git sync, comparison, evacuation, restore, and node management'
         'push:Push Git commits, untracked (-u), or ignored files (-i)'
         'pull:Pull Git commits, untracked (-u), or ignored files (-i)'
+        'restore:Restore evacuated workspace from remote .trash'
+        'evac:Safely evacuate remote workspace to .trash'
         'node:Manage registered counterpart nodes and SSH authorization'
         'grant:Grant node A permission to access node B'
         'revoke:Revoke node A access to node B'
@@ -96,6 +98,7 @@ _am() {
                 'pull:Pull Git commits, untracked (-u), or ignored files (-i)'
                 'compare:Compare Git status and untracked files with remote node'
                 'evac:Safely evacuate remote workspace to .trash'
+                'restore:Restore previously evacuated workspace from .trash'
                 'node:Manage workspace-scoped counterpart nodes'
             )
             if (( CURRENT == 2 )); then
@@ -134,6 +137,15 @@ _am() {
                         $global_opts \
                         '(-f --force)'{-f,--force}'[Force evacuation]' \
                         '(--dry-run)'--dry-run'[Preview evacuation]' \
+                        '1: :_am_nodes'
+                    ;;
+                restore)
+                    _arguments \
+                        $global_opts \
+                        '(-f --force)'{-f,--force}'[Force restore even if remote destination exists]' \
+                        '(-l --list)'{-l,--list}'[List restorable workspace backups in .trash]' \
+                        '(--dry-run)'--dry-run'[Preview restore actions without moving files]' \
+                        '(--from)'--from'[Specify trash backup directory name]:name:' \
                         '1: :_am_nodes'
                     ;;
                 node)
@@ -189,6 +201,7 @@ _am() {
                     _arguments \
                         $global_opts \
                         '(-r --remote)'{-r,--remote}'[Probe remote host in real-time]' \
+                        '(-t --trash)'{-t,--trash}'[List all trash contents in .trash]' \
                         '(--json)'--json'[Output in JSON format]' \
                         '1: :_am_nodes'
                     ;;
@@ -225,6 +238,22 @@ _am() {
                     ;;
                 esac
             fi
+            ;;
+        evac|evacuate)
+            _arguments \
+                $global_opts \
+                '(-f --force)'{-f,--force}'[Force evacuation]' \
+                '(--dry-run)'--dry-run'[Preview evacuation]' \
+                '1: :_am_nodes'
+            ;;
+        restore)
+            _arguments \
+                $global_opts \
+                '(-f --force)'{-f,--force}'[Force restore even if remote destination exists]' \
+                '(-l --list)'{-l,--list}'[List restorable workspace backups in .trash]' \
+                '(--dry-run)'--dry-run'[Preview restore actions without moving files]' \
+                '(--from)'--from'[Specify trash backup directory name]:name:' \
+                '1: :_am_nodes'
             ;;
         grant|revoke)
             _arguments \
@@ -300,7 +329,7 @@ _am_completion() {
         cword=$COMP_CWORD
     fi
 
-    local commands="status s sync git push pull node grant revoke session install completion version help"
+    local commands="status s sync git push pull evac restore node grant revoke session install completion version help"
     local nodes=$(_am_get_nodes)
 
     if [ $cword -eq 1 ]; then
@@ -339,7 +368,7 @@ _am_completion() {
         fi
         ;;
     git)
-        local git_cmds="sync push pull compare evac evacuate node"
+        local git_cmds="sync push pull compare evac evacuate restore node"
         if [ $cword -eq 2 ]; then
             if [[ "$cur" == -* ]]; then
                 COMPREPLY=($(compgen -W "-h --help" -- "$cur"))
@@ -381,6 +410,13 @@ _am_completion() {
                 COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
             fi
             ;;
+        restore)
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "-f --force -l --list --dry-run --from -h --help" -- "$cur"))
+            else
+                COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+            fi
+            ;;
         node)
             local git_node_cmds="default add rm remove list"
             if [ $cword -eq 3 ]; then
@@ -417,7 +453,7 @@ _am_completion() {
         case "$node_subcmd" in
         status|s)
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=($(compgen -W "-r --remote --json -h --help" -- "$cur"))
+                COMPREPLY=($(compgen -W "-r --remote -t --trash --json -h --help" -- "$cur"))
             else
                 COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
             fi
@@ -444,6 +480,20 @@ _am_completion() {
             COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
             ;;
         esac
+        ;;
+    evac|evacuate)
+        if [[ "$cur" == -* ]]; then
+            COMPREPLY=($(compgen -W "-f --force --dry-run -h --help" -- "$cur"))
+        else
+            COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+        fi
+        ;;
+    restore)
+        if [[ "$cur" == -* ]]; then
+            COMPREPLY=($(compgen -W "-f --force -l --list --dry-run --from -h --help" -- "$cur"))
+        else
+            COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+        fi
         ;;
     grant|revoke)
         COMPREPLY=($(compgen -W "$nodes" -- "$cur"))

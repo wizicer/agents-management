@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"agents_management/internal/config"
+	"agents_management/internal/evac"
 	"agents_management/internal/runner"
 )
 
@@ -217,5 +218,43 @@ func TestLocalBuildReportMultipleRepos(t *testing.T) {
 	}
 	if report.AssociatedRepos[2].RelPath != "repo-z" || report.AssociatedRepos[2].IsDefault {
 		t.Errorf("expected repo-z non-default, got %+v", report.AssociatedRepos[2])
+	}
+}
+
+func TestNodeStatusReport_TrashJSON(t *testing.T) {
+	report := NodeStatusReport{
+		Node:         "node-x",
+		IsRegistered: true,
+		MaxSize:      "300MB",
+		Trash: []evac.TrashEntry{
+			{
+				RelPath:      "project-1",
+				TrashRel:     "project-1_20261119",
+				OriginalPath: "~/Works/project-1",
+				TrashPath:    "~/Works/.trash/project-1_20261119",
+				EvacuatedAt:  "2026-11-19T08:00:00Z",
+				Timestamp:    1763539200,
+				Branch:       "main",
+				HeadCommit:   "abc1234",
+				Forced:       false,
+			},
+		},
+	}
+
+	data, err := json.Marshal(report)
+	if err != nil {
+		t.Fatalf("json.Marshal failed: %v", err)
+	}
+
+	var parsed NodeStatusReport
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("json.Unmarshal failed: %v", err)
+	}
+
+	if len(parsed.Trash) != 1 {
+		t.Fatalf("expected 1 trash entry, got %d", len(parsed.Trash))
+	}
+	if parsed.Trash[0].RelPath != "project-1" || parsed.Trash[0].TrashRel != "project-1_20261119" {
+		t.Errorf("unexpected trash entry: %+v", parsed.Trash[0])
 	}
 }

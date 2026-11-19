@@ -32,9 +32,11 @@ Agents Management (am) - Distributed workspace synchronization & trust managemen
 Status & Synchronization Commands:
   status, s    Display relationship, upstream/downstream commits, and sync status with remote node
   sync         Safely synchronize workspace with remote node (pre-checks divergence & conflicts)
-  git          Git sync, comparison, evacuation, and workspace node management (push, pull, sync, compare, evac, node)
+  git          Git sync, comparison, evacuation, restore, and workspace node management (push, pull, sync, compare, evac, restore, node)
   push         Push Git commits, untracked files (-u), or ignored files (-i) to remote node
   pull         Pull Git commits, untracked files (-u), or ignored files (-i) from remote node
+  restore      Restore evacuated workspace from remote .trash (alias: am git restore)
+  evac         Safely evacuate remote workspace to .trash with metadata (alias: am git evac)
 
 Agent Session Commands:
   session      Inspect which local Agent sessions (Antigravity, Codex, Devin) operated on current project
@@ -284,6 +286,7 @@ Arguments:
 
 Options:
   -r, --remote       Probe remote node via SSH to inspect Works projects and authorized keys
+  -t, --trash        List all trash contents in .trash on target node
   --timeout <sec>    SSH connection timeout in seconds [default: 5]
   --json             Output results in machine-readable JSON format
   -h, --help         Show this help message
@@ -295,6 +298,8 @@ Examples:
   am node status node-a            # View local status (associated repos, auth permissions)
   am node s node-a                 # Short alias for 'am node status'
   am node status node-a -r         # Inspect remote Works directory and authorized keys
+  am node status node-a -t         # List all trash contents (.trash) on node-a
+  am node status node-a --trash    # List all trash contents (.trash) on node-a
   am node status node-a --json     # Output status report in JSON format`
 
 const nodeListHelp = `Usage: am node list [options]
@@ -426,10 +431,11 @@ Commands:
   pull [node] [options]       Pull Git commits, untracked files (-u), or ignored files (-i)
   compare [node] [options]    Compare Git status and untracked files with remote node
   evac [node] [options]       Safely evacuate remote workspace to .trash with metadata (alias: evacuate)
+  restore [node] [options]    Restore previously evacuated workspace from remote .trash
   node [subcommand]           Manage workspace-scoped counterpart nodes (default, add, rm, list)
 
 Aliases:
-  'am sync', 'am push' and 'am pull' can be run directly as top-level shortcuts.
+  'am sync', 'am push', 'am pull', 'am evac', and 'am restore' can be run directly as top-level shortcuts.
 
 Examples:
   am git sync                            # Safely sync with default node
@@ -441,6 +447,8 @@ Examples:
   am git compare                         # Compare workspace status with default node (or -a for all)
   am git evac                            # Evacuate current workspace on default node
   am git evac node-a -f                  # Force evacuate workspace on node-a
+  am git restore                         # Restore latest backup of current workspace from default node
+  am git restore node-a -l               # List restorable trash backups on node-a
   am git node default node-a             # Set node-a as default node
   am git node add node-b                 # Associate node-b with current workspace
 
@@ -533,6 +541,32 @@ Examples:
   am git evac node-a                     # Evacuate current workspace on node-a
   am git evac node-a -f                  # Force evacuate despite uncommitted changes
   am git evac node-a --dry-run           # Preview evacuation destination and metadata`
+
+const gitRestoreHelp = `Usage: am git restore [node] [options]
+       am restore [node] [options]
+
+Restore a previously evacuated project workspace from .trash on a remote node.
+Restores the workspace directory back to its original location under Works.
+
+Arguments:
+  [node]                 Remote node name configured in ~/.ssh/config (optional if default node is set)
+
+Options:
+  --from <name>          Specify specific trash backup directory name (defaults to latest backup for current workspace)
+  -f, --force            Overwrite remote destination if it already exists
+  -l, --list             List restorable workspace backups in .trash on target node
+  --dry-run              Preview restoration actions without actually moving files
+  -h, --help             Show this help message
+
+Aliases:
+  restore
+
+Examples:
+  am git restore                         # Restore latest backup of current workspace from default node
+  am git restore node-a                  # Restore current workspace on node-a
+  am git restore node-a -f               # Force restore, overwriting remote workspace if already present
+  am git restore node-a -l               # List restorable trash backups on node-a
+  am git restore node-a --dry-run        # Preview restore actions without moving files`
 
 const pushHelp = `Usage: am push [node] [options]
        am push [node] -u <path...> [options]
@@ -829,6 +863,9 @@ func printHelp(args []string) {
 			case "evac", "evacuate":
 				fmt.Println(gitEvacHelp)
 				return
+			case "restore":
+				fmt.Println(gitRestoreHelp)
+				return
 			case "node":
 				if len(subArgs) > 1 {
 					switch subArgs[1] {
@@ -859,6 +896,8 @@ func printHelp(args []string) {
 		fmt.Println(pullHelp)
 	case "evac", "evacuate":
 		fmt.Println(gitEvacHelp)
+	case "restore":
+		fmt.Println(gitRestoreHelp)
 	case "session", "sessions":
 		fmt.Println(sessionHelp)
 	case "grant":
@@ -987,6 +1026,8 @@ func main() {
 			handleCompare(r, cfgMgr, gitArgs, showHelp)
 		case "evac", "evacuate":
 			handleEvac(r, cfgMgr, gitArgs, showHelp)
+		case "restore":
+			handleRestore(r, cfgMgr, gitArgs, showHelp)
 		case "node":
 			handleGitNode(r, cfgMgr, gitArgs, showHelp)
 		default:
@@ -1008,6 +1049,8 @@ func main() {
 		handlePull(r, cfgMgr, subArgs, showHelp)
 	case "evac", "evacuate":
 		handleEvac(r, cfgMgr, subArgs, showHelp)
+	case "restore":
+		handleRestore(r, cfgMgr, subArgs, showHelp)
 	case "session", "sessions":
 		handleSession(r, subArgs, showHelp)
 	case "node":
@@ -1204,6 +1247,7 @@ func handleNode(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 
 func handleNodeStatus(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
 	var remote bool
+	var trash bool
 	var jsonOutput bool
 	var timeoutSec int
 	var targetNode string
@@ -1215,6 +1259,8 @@ func handleNodeStatus(r *runner.Runner, cfg *config.Manager, args []string, glob
 			hasHelp = true
 		} else if arg == "-r" || arg == "--remote" {
 			remote = true
+		} else if arg == "-t" || arg == "--trash" {
+			trash = true
 		} else if arg == "--json" {
 			jsonOutput = true
 		} else if arg == "--timeout" {
@@ -1246,6 +1292,7 @@ func handleNodeStatus(r *runner.Runner, cfg *config.Manager, args []string, glob
 	opts := nodestatus.Options{
 		Node:       targetNode,
 		Remote:     remote,
+		Trash:      trash,
 		JSON:       jsonOutput,
 		TimeoutSec: timeoutSec,
 	}
@@ -1573,6 +1620,72 @@ func handleEvac(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 	}
 }
 
+func handleRestore(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
+	var fromBackup string
+	var force bool
+	var dryRun bool
+	var listOnly bool
+	var positional []string
+	hasHelp := globalHelp
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "-h" || arg == "--help" {
+			hasHelp = true
+		} else if arg == "-f" || arg == "--force" {
+			force = true
+		} else if arg == "-l" || arg == "--list" {
+			listOnly = true
+		} else if arg == "--dry-run" {
+			dryRun = true
+		} else if arg == "--from" {
+			if i+1 < len(args) {
+				fromBackup = args[i+1]
+				i++
+			}
+		} else if strings.HasPrefix(arg, "--from=") {
+			parts := strings.SplitN(arg, "=", 2)
+			fromBackup = parts[1]
+		} else if !strings.HasPrefix(arg, "-") {
+			positional = append(positional, arg)
+		}
+	}
+
+	if hasHelp {
+		fmt.Println(gitRestoreHelp)
+		os.Exit(0)
+	}
+
+	ws, err := workspace.DetectContext()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+	if !ws.IsGitRepo {
+		fmt.Fprintf(os.Stderr, "Error: current workspace %q is not a Git repository.\n👉 Run 'am pull [node]' to clone from remote counterpart first.\n", ws.RepoRoot)
+		os.Exit(1)
+	}
+
+	var targetNode string
+	if len(positional) > 0 {
+		targetNode = positional[0]
+	}
+
+	mgr := evac.New(r, ws, cfg)
+	opts := evac.RestoreOptions{
+		Node:     targetNode,
+		From:     fromBackup,
+		Force:    force,
+		DryRun:   dryRun,
+		ListOnly: listOnly,
+	}
+
+	if err := mgr.Restore(opts); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
 func handleStatus(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
 	var jsonOutput bool
 	var allNodes bool
@@ -1837,6 +1950,10 @@ func printWorkspaceNodes(cfg *config.Manager, relPath string) {
 			fmt.Printf("    %s\n", n)
 		}
 	}
+	fmt.Println("\n👉 Available commands:")
+	fmt.Println("   • am git node add <node...>       Associate counterpart node(s)")
+	fmt.Println("   • am git node rm <node...>        Disassociate counterpart node(s)")
+	fmt.Println("   • am git node default [node]      View or set default counterpart node")
 	fmt.Println("\n💡 Tip: Run 'am status -a' or 'am git compare -a' to inspect all associated nodes.")
 }
 

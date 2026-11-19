@@ -51,11 +51,11 @@ func buildPOSIXArgs(sshPath, node, normRel, remoteCmd string) (string, []string,
 	}
 
 	if remoteCmd == "" {
-		// 交互式终端模式：启用 SSH Agent 转发 (-A) 并分配伪终端 (-t)
-		return sshPath, []string{"ssh", "-A", "-t", node, targetScript}, nil
+		// 交互式终端模式：分配伪终端 (-t)
+		return sshPath, []string{"ssh", "-t", node, targetScript}, nil
 	}
-	// 命令透传模式：启用 SSH Agent 转发 (-A)
-	return sshPath, []string{"ssh", "-A", node, targetScript}, nil
+	// 命令透传模式
+	return sshPath, []string{"ssh", node, targetScript}, nil
 }
 
 func buildWindowsArgs(sshPath, node, normRel, remoteCmd string) (string, []string, error) {
@@ -79,9 +79,9 @@ func buildWindowsArgs(sshPath, node, normRel, remoteCmd string) (string, []strin
 	}
 
 	if remoteCmd == "" {
-		// 交互式终端模式：带 -A 和 -t
-		return sshPath, []string{"ssh", "-A", "-t", node, targetScript}, nil
+		// 交互式终端模式：带 -t
+		return sshPath, []string{"ssh", "-t", node, targetScript}, nil
 	}
 	// 命令透传模式
-	return sshPath, []string{"ssh", "-A", node, targetScript}, nil
+	return sshPath, []string{"ssh", node, targetScript}, nil
 }

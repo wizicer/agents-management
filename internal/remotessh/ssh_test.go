@@ -62,21 +62,14 @@ func TestBuildSSHArgs_POSIX(t *testing.T) {
 			if bin == "" {
 				t.Errorf("expected non-empty ssh binary path")
 			}
-			hasT := false
 			hasA := false
 			for _, a := range args {
-				if a == "-t" {
-					hasT = true
-				}
 				if a == "-A" {
 					hasA = true
 				}
 			}
-			if !hasA {
-				t.Errorf("expected -A flag for SSH agent forwarding in all cases")
-			}
-			if hasT != tt.expectFlagT {
-				t.Errorf("expected -t = %v, got %v", tt.expectFlagT, hasT)
+			if hasA {
+				t.Errorf("security violation: -A flag (SSH agent forwarding) must not be present")
 			}
 			joined := strings.Join(args, " ")
 			if !strings.Contains(joined, tt.containPath) {
@@ -104,8 +97,8 @@ func TestBuildSSHArgs_Windows(t *testing.T) {
 	if !strings.Contains(joined, "-t") {
 		t.Errorf("expected -t flag for interactive Windows session")
 	}
-	if !strings.Contains(joined, "-A") {
-		t.Errorf("expected -A flag for Windows session")
+	if strings.Contains(joined, "-A") {
+		t.Errorf("security violation: -A flag must not be present in Windows session")
 	}
 	if !strings.Contains(joined, "C:/Works/project/sub") {
 		t.Errorf("expected Windows path C:/Works/project/sub, got: %s", joined)

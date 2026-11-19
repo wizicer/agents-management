@@ -30,51 +30,58 @@ func BuildSSHArgs(node string, relPath string, isWindows bool, remoteCmd string)
 }
 
 func buildPOSIXArgs(sshPath, node, normRel, remoteCmd string) (string, []string, error) {
+	// 环境完整载入脚本：按序显式 source 用户的 profile 和 rc 配置文件
+	// 确保所有环境变量（如 API Keys、Tokens、代理配置）与 PATH 补充路径全部就位
+	envLoader := "for f in /etc/profile ~/.profile ~/.bash_profile ~/.bashrc ~/.zshenv ~/.zprofile ~/.zshrc; do [ -f \"$f\" ] && . \"$f\" 2>/dev/null; done"
+
 	var targetScript string
 	if normRel == "" {
 		if remoteCmd == "" {
-			targetScript = "cd ~/Works 2>/dev/null || cd ~; exec ${SHELL:-bash} -l"
+			targetScript = fmt.Sprintf("cd ~/Works 2>/dev/null || cd ~; %s; exec ${SHELL:-bash} -l -i", envLoader)
 		} else {
-			targetScript = fmt.Sprintf("cd ~/Works 2>/dev/null || cd ~; %s", remoteCmd)
+			targetScript = fmt.Sprintf("cd ~/Works 2>/dev/null || cd ~; %s; %s", envLoader, remoteCmd)
 		}
 	} else {
 		remoteDir := fmt.Sprintf("~/Works/%s", normRel)
 		if remoteCmd == "" {
-			targetScript = fmt.Sprintf("d=%s; if [ -d \"$d\" ]; then cd \"$d\"; else echo \"⚠️  Remote workspace not found at %s, landing in ~/Works\"; cd ~/Works 2>/dev/null || cd ~; fi; exec ${SHELL:-bash} -l", remoteDir, remoteDir)
+			targetScript = fmt.Sprintf("d=%s; if [ -d \"$d\" ]; then cd \"$d\"; else echo \"⚠️  Remote workspace not found at %s, landing in ~/Works\"; cd ~/Works 2>/dev/null || cd ~; fi; %s; exec ${SHELL:-bash} -l -i", remoteDir, remoteDir, envLoader)
 		} else {
-			targetScript = fmt.Sprintf("d=%s; if [ -d \"$d\" ]; then cd \"$d\"; else cd ~/Works 2>/dev/null || cd ~; fi; %s", remoteDir, remoteCmd)
+			targetScript = fmt.Sprintf("d=%s; if [ -d \"$d\" ]; then cd \"$d\"; else cd ~/Works 2>/dev/null || cd ~; fi; %s; %s", remoteDir, envLoader, remoteCmd)
 		}
 	}
 
 	if remoteCmd == "" {
-		// 交互式终端模式：分配伪终端 (-t)
-		return sshPath, []string{"ssh", "-t", node, targetScript}, nil
+		// 交互式终端模式：启用 SSH Agent 转发 (-A) 并分配伪终端 (-t)
+		return sshPath, []string{"ssh", "-A", "-t", node, targetScript}, nil
 	}
-	// 命令透传模式：直接执行命令并传递标准输出/标准错误
-	return sshPath, []string{"ssh", node, targetScript}, nil
+	// 命令透传模式：启用 SSH Agent 转发 (-A)
+	return sshPath, []string{"ssh", "-A", node, targetScript}, nil
 }
 
 func buildWindowsArgs(sshPath, node, normRel, remoteCmd string) (string, []string, error) {
+	// Windows PowerShell 用户配置加载
+	envLoader := "if (Test-Path $PROFILE) { . $PROFILE };"
+
 	var targetScript string
 	if normRel == "" {
 		if remoteCmd == "" {
-			targetScript = "powershell -NoExit -Command \"if (Test-Path 'C:/Works') { Set-Location 'C:/Works' }\""
+			targetScript = fmt.Sprintf("powershell -NoExit -Command \"%s if (Test-Path 'C:/Works') { Set-Location 'C:/Works' }\"", envLoader)
 		} else {
-			targetScript = fmt.Sprintf("powershell -NoProfile -Command \"if (Test-Path 'C:/Works') { Set-Location 'C:/Works' }; %s\"", remoteCmd)
+			targetScript = fmt.Sprintf("powershell -Command \"%s if (Test-Path 'C:/Works') { Set-Location 'C:/Works' }; %s\"", envLoader, remoteCmd)
 		}
 	} else {
 		remoteDir := fmt.Sprintf("C:/Works/%s", normRel)
 		if remoteCmd == "" {
-			targetScript = fmt.Sprintf("powershell -NoExit -Command \"if (Test-Path '%s') { Set-Location '%s' } else { Write-Host '⚠️  Remote workspace not found at %s, landing in C:/Works'; if (Test-Path 'C:/Works') { Set-Location 'C:/Works' } }\"", remoteDir, remoteDir, remoteDir)
+			targetScript = fmt.Sprintf("powershell -NoExit -Command \"%s if (Test-Path '%s') { Set-Location '%s' } else { Write-Host '⚠️  Remote workspace not found at %s, landing in C:/Works'; if (Test-Path 'C:/Works') { Set-Location 'C:/Works' } }\"", envLoader, remoteDir, remoteDir, remoteDir)
 		} else {
-			targetScript = fmt.Sprintf("powershell -NoProfile -Command \"if (Test-Path '%s') { Set-Location '%s' } else { if (Test-Path 'C:/Works') { Set-Location 'C:/Works' } }; %s\"", remoteDir, remoteDir, remoteCmd)
+			targetScript = fmt.Sprintf("powershell -Command \"%s if (Test-Path '%s') { Set-Location '%s' } else { if (Test-Path 'C:/Works') { Set-Location 'C:/Works' } }; %s\"", envLoader, remoteDir, remoteDir, remoteCmd)
 		}
 	}
 
 	if remoteCmd == "" {
-		// 交互式终端模式
-		return sshPath, []string{"ssh", "-t", node, targetScript}, nil
+		// 交互式终端模式：带 -A 和 -t
+		return sshPath, []string{"ssh", "-A", "-t", node, targetScript}, nil
 	}
 	// 命令透传模式
-	return sshPath, []string{"ssh", node, targetScript}, nil
+	return sshPath, []string{"ssh", "-A", node, targetScript}, nil
 }

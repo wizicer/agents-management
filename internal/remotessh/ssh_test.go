@@ -7,13 +7,13 @@ import (
 
 func TestBuildSSHArgs_POSIX(t *testing.T) {
 	tests := []struct {
-		name          string
-		node          string
-		relPath       string
-		remoteCmd     string
-		expectFlagT   bool
-		containPath   string
-		containCmd    string
+		name        string
+		node        string
+		relPath     string
+		remoteCmd   string
+		expectFlagT bool
+		containPath string
+		containCmd  string
 	}{
 		{
 			name:        "interactive with relPath",
@@ -22,7 +22,7 @@ func TestBuildSSHArgs_POSIX(t *testing.T) {
 			remoteCmd:   "",
 			expectFlagT: true,
 			containPath: "~/Works/1-playground/demo",
-			containCmd:  "exec ${SHELL:-bash} -l",
+			containCmd:  "exec ${SHELL:-bash} -l -i",
 		},
 		{
 			name:        "interactive root works",
@@ -31,7 +31,7 @@ func TestBuildSSHArgs_POSIX(t *testing.T) {
 			remoteCmd:   "",
 			expectFlagT: true,
 			containPath: "cd ~/Works",
-			containCmd:  "exec ${SHELL:-bash} -l",
+			containCmd:  "exec ${SHELL:-bash} -l -i",
 		},
 		{
 			name:        "command with relPath",
@@ -63,11 +63,17 @@ func TestBuildSSHArgs_POSIX(t *testing.T) {
 				t.Errorf("expected non-empty ssh binary path")
 			}
 			hasT := false
+			hasA := false
 			for _, a := range args {
 				if a == "-t" {
 					hasT = true
-					break
 				}
+				if a == "-A" {
+					hasA = true
+				}
+			}
+			if !hasA {
+				t.Errorf("expected -A flag for SSH agent forwarding in all cases")
 			}
 			if hasT != tt.expectFlagT {
 				t.Errorf("expected -t = %v, got %v", tt.expectFlagT, hasT)
@@ -78,6 +84,9 @@ func TestBuildSSHArgs_POSIX(t *testing.T) {
 			}
 			if !strings.Contains(joined, tt.containCmd) {
 				t.Errorf("expected args to contain %q, got: %s", tt.containCmd, joined)
+			}
+			if !strings.Contains(joined, ".bashrc") {
+				t.Errorf("expected args to contain environment loader (.bashrc), got: %s", joined)
 			}
 		})
 	}
@@ -95,11 +104,14 @@ func TestBuildSSHArgs_Windows(t *testing.T) {
 	if !strings.Contains(joined, "-t") {
 		t.Errorf("expected -t flag for interactive Windows session")
 	}
+	if !strings.Contains(joined, "-A") {
+		t.Errorf("expected -A flag for Windows session")
+	}
 	if !strings.Contains(joined, "C:/Works/project/sub") {
 		t.Errorf("expected Windows path C:/Works/project/sub, got: %s", joined)
 	}
-	if !strings.Contains(joined, "powershell -NoExit -Command") {
-		t.Errorf("expected powershell -NoExit, got: %s", joined)
+	if !strings.Contains(joined, "$PROFILE") {
+		t.Errorf("expected $PROFILE loading for Windows session, got: %s", joined)
 	}
 
 	// Command mode
@@ -113,6 +125,9 @@ func TestBuildSSHArgs_Windows(t *testing.T) {
 	}
 	if !strings.Contains(cmdJoined, "dir") {
 		t.Errorf("expected command 'dir' in args: %s", cmdJoined)
+	}
+	if !strings.Contains(cmdJoined, "$PROFILE") {
+		t.Errorf("expected $PROFILE loading in command mode, got: %s", cmdJoined)
 	}
 }
 

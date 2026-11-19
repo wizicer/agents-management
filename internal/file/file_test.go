@@ -149,3 +149,62 @@ func TestParseScanError(t *testing.T) {
 		t.Errorf("unexpected error message: %v", err2)
 	}
 }
+
+func TestHasWildcard(t *testing.T) {
+	if !HasWildcard("*.zip") {
+		t.Errorf("expected true for *.zip")
+	}
+	if !HasWildcard("data/file?.txt") {
+		t.Errorf("expected true for ?")
+	}
+	if !HasWildcard("archive[0-9].tar") {
+		t.Errorf("expected true for []")
+	}
+	if HasWildcard("regular/path/file.txt") {
+		t.Errorf("expected false for regular path")
+	}
+}
+
+func TestCollectLocalFiles_Wildcards(t *testing.T) {
+	tmpDir := t.TempDir()
+
+	_ = os.WriteFile(filepath.Join(tmpDir, "app.zip"), []byte("123"), 0644)
+	_ = os.WriteFile(filepath.Join(tmpDir, "backup.zip"), []byte("4567"), 0644)
+	_ = os.WriteFile(filepath.Join(tmpDir, "other.tar"), []byte("89"), 0644)
+
+	subDir := filepath.Join(tmpDir, "nested")
+	_ = os.MkdirAll(subDir, 0755)
+	_ = os.WriteFile(filepath.Join(subDir, "inner.zip"), []byte("0"), 0644)
+
+	ws := &workspace.Info{
+		RepoRoot: tmpDir,
+		RelPath:  "test/repo",
+		Branch:   "main",
+	}
+	mgr := New(runner.New(false, true), ws)
+
+	// 1. 使用 *.zip 递归收集所有 zip 文件
+	files, err := mgr.collectLocalFiles([]string{filepath.Join(tmpDir, "*.zip")})
+	if err != nil {
+		t.Fatalf("collectLocalFiles with wildcard failed: %v", err)
+	}
+
+	if len(files) != 3 {
+		t.Fatalf("expected 3 zip files, got %d: %+v", len(files), files)
+	}
+
+	// 2. 模式未匹配到任何文件报错
+	_, err = mgr.collectLocalFiles([]string{filepath.Join(tmpDir, "*.nonexistent")})
+	if err == nil {
+		t.Fatalf("expected error for non-matching wildcard pattern, got nil")
+	}
+
+	// 3. 指定子目录通配符 nested/*.zip 仅匹配子目录
+	subFiles, err := mgr.collectLocalFiles([]string{filepath.Join(tmpDir, "nested", "*.zip")})
+	if err != nil {
+		t.Fatalf("collectLocalFiles with nested/*.zip failed: %v", err)
+	}
+	if len(subFiles) != 1 || subFiles[0].RelPath != "nested/inner.zip" {
+		t.Fatalf("expected 1 nested file, got %+v", subFiles)
+	}
+}

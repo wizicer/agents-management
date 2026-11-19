@@ -566,12 +566,17 @@ File / Transfer Options (for -u and -i):
   -f, --force            Force transfer, completely bypassing large-file gatekeeper (equivalent to -m0)
   --dry-run              Scan and list candidate files without actually transferring
 
+Wildcard Note:
+  When using wildcards (e.g. *.zip, data/*.png), enclose them in quotes ("*.zip")
+  to prevent your local shell from expanding them prematurely against local files.
+
 Examples:
   am push                                # Push Git commits to default node
   am push node-a                         # Push Git commits to node-a
   am push -u .                           # Push all untracked files in current workspace
   am push node-a -u ref/                 # Push untracked files under 'ref/' to node-a
   am push -i target/                     # Push ignored 'target/' directory to default node
+  am push -i "*.zip"                     # Push all ignored .zip files across workspace
   am push node-a -i dist/ -m0            # Push 'dist/' to node-a with unlimited size
   am push -u . -s                        # Push untracked files skipping oversized files
   am git push                            # Standard 'am git' syntax`
@@ -607,12 +612,17 @@ File / Transfer Options (for -u and -i):
   -f, --force            Force transfer, completely bypassing large-file gatekeeper (equivalent to -m0)
   --dry-run              Scan and list candidate files without transferring
 
+Wildcard Note:
+  When using wildcards (e.g. *.zip, data/*.png), enclose them in quotes ("*.zip")
+  to prevent your local shell from expanding them prematurely against local files.
+
 Examples:
   am pull                                # Pull Git commits from default node
   am pull node-a                         # Pull Git commits from node-a
   am pull -u .                           # Pull all untracked files from default node
   am pull node-a -u ref/                 # Pull untracked files under 'ref/' from node-a
   am pull -i target/                     # Pull ignored 'target/' directory from default node
+  am pull -i "*.zip"                     # Pull all ignored .zip files from default node
   am pull -i ref/ -m0                    # Pull 'ref/' bypassing size limit
   am git pull                            # Standard 'am git' syntax`
 

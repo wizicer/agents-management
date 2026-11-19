@@ -88,3 +88,32 @@ func TestFilterFilesByPaths(t *testing.T) {
 		t.Errorf("expected 4 files for nil paths, got %d", len(f4))
 	}
 }
+
+func TestFilterFilesByPaths_Wildcards(t *testing.T) {
+	files := []string{
+		"archive.zip",
+		"backup.zip",
+		"data/dump.zip",
+		"data/sample.json",
+		"images/logo.png",
+		"src/main.go",
+	}
+
+	// 1. 递归通配符 *.zip (匹配所有 zip)
+	f1 := FilterFilesByPaths(files, []string{"*.zip"})
+	if len(f1) != 3 {
+		t.Fatalf("expected 3 zip files, got %d: %v", len(f1), f1)
+	}
+
+	// 2. 指定子目录通配符 data/*.zip
+	f2 := FilterFilesByPaths(files, []string{"data/*.zip"})
+	if len(f2) != 1 || f2[0] != "data/dump.zip" {
+		t.Fatalf("expected 1 data zip file, got %v", f2)
+	}
+
+	// 3. 多模式通配符 (*.png, *.json)
+	f3 := FilterFilesByPaths(files, []string{"*.png", "*.json"})
+	if len(f3) != 2 {
+		t.Fatalf("expected 2 files for png and json, got %d: %v", len(f3), f3)
+	}
+}

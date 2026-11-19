@@ -486,8 +486,30 @@ func FormatBytes(b int64) string {
 
 var formatBytes = FormatBytes
 
+// MatchPathPattern 检查给定相对文件路径 cleanF 是否匹配指定的路径过滤器 cp (支持目录前缀与 Glob 通配符)
+func MatchPathPattern(cleanF, cp string) bool {
+	if cleanF == cp {
+		return true
+	}
+	if strings.HasPrefix(cleanF, cp+"/") {
+		return true
+	}
+	if strings.ContainsAny(cp, "*?[]") {
+		if matched, err := filepath.Match(cp, cleanF); err == nil && matched {
+			return true
+		}
+		if !strings.Contains(cp, "/") {
+			base := filepath.Base(cleanF)
+			if matched, err := filepath.Match(cp, base); err == nil && matched {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // FilterFilesByPaths 根据指定的相对路径列表过滤未跟踪文件
-// 若 paths 为空，或包含 "."，则返回全量 files；否则只保留匹配前缀的文件
+// 若 paths 为空，或包含 "."，则返回全量 files；否则保留匹配前缀或模式的文件
 func FilterFilesByPaths(files []string, paths []string) []string {
 	if len(paths) == 0 {
 		return files
@@ -508,7 +530,7 @@ func FilterFilesByPaths(files []string, paths []string) []string {
 		cleanF := filepath.ToSlash(filepath.Clean(f))
 		cleanF = strings.TrimPrefix(cleanF, "./")
 		for _, cp := range cleanPaths {
-			if cleanF == cp || strings.HasPrefix(cleanF, cp+"/") {
+			if MatchPathPattern(cleanF, cp) {
 				filtered = append(filtered, f)
 				break
 			}
@@ -538,7 +560,7 @@ func FilterFileInfosByPaths(files []FileInfo, paths []string) []FileInfo {
 		cleanF := filepath.ToSlash(filepath.Clean(f.RelPath))
 		cleanF = strings.TrimPrefix(cleanF, "./")
 		for _, cp := range cleanPaths {
-			if cleanF == cp || strings.HasPrefix(cleanF, cp+"/") {
+			if MatchPathPattern(cleanF, cp) {
 				filtered = append(filtered, f)
 				break
 			}

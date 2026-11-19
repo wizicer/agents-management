@@ -257,21 +257,43 @@ if (-not (Test-Path $ws)) {
 Set-Location $ws
 $paths = @(%s)
 foreach ($p in $paths) {
-    if (-not (Test-Path $p)) {
-        [Console]::Error.WriteLine("AM_NOT_FOUND:" + $p)
-        exit 2
-    }
-    if ((Get-Item $p) -is [System.IO.DirectoryInfo]) {
-        Get-ChildItem -Path $p -Recurse -File | Where-Object { $_.FullName -notmatch '[\\/]\.git([\\/]|$)' } | ForEach-Object {
-            $rel = Resolve-Path -Relative $_.FullName
+    if ($p -match '[*?\[\]]') {
+        $matched = @()
+        if ($p -match '[\\/]') {
+            $bdir = Split-Path $p
+            $pat = Split-Path $p -Leaf
+            if (Test-Path $bdir) {
+                $matched = @(Get-ChildItem -Path $bdir -Recurse -File -Filter $pat -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '[\\/]\.git([\\/]|$)' })
+            }
+        } else {
+            $matched = @(Get-ChildItem -Path . -Recurse -File -Filter $p -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '[\\/]\.git([\\/]|$)' })
+        }
+        if ($matched.Count -eq 0) {
+            [Console]::Error.WriteLine("AM_NOT_FOUND:" + $p)
+            exit 2
+        }
+        foreach ($item in $matched) {
+            $rel = Resolve-Path -Relative $item.FullName
             $rel = $rel.TrimStart('.\').Replace('\', '/')
-            "$($_.Length) $rel"
+            "$($item.Length) $rel"
         }
     } else {
-        $item = Get-Item $p
-        $rel = Resolve-Path -Relative $item.FullName
-        $rel = $rel.TrimStart('.\').Replace('\', '/')
-        "$($item.Length) $rel"
+        if (-not (Test-Path $p)) {
+            [Console]::Error.WriteLine("AM_NOT_FOUND:" + $p)
+            exit 2
+        }
+        if ((Get-Item $p) -is [System.IO.DirectoryInfo]) {
+            Get-ChildItem -Path $p -Recurse -File | Where-Object { $_.FullName -notmatch '[\\/]\.git([\\/]|$)' } | ForEach-Object {
+                $rel = Resolve-Path -Relative $_.FullName
+                $rel = $rel.TrimStart('.\').Replace('\', '/')
+                "$($_.Length) $rel"
+            }
+        } else {
+            $item = Get-Item $p
+            $rel = Resolve-Path -Relative $item.FullName
+            $rel = $rel.TrimStart('.\').Replace('\', '/')
+            "$($item.Length) $rel"
+        }
     }
 }`, remoteWorkDir, strings.Join(quoted, ", "))
 		res, err := m.Runner.RunPowerShell(opts.Node, psScript)
@@ -301,15 +323,50 @@ if [ ! -d "$d" ]; then
 fi
 cd "$d" || exit 3
 for p in %s; do
-    if [ ! -e "$p" ]; then
-        echo "AM_NOT_FOUND:$p" >&2
-        exit 2
-    fi
-    if [ -d "$p" ]; then
-        find "$p" -name .git -prune -o -type f -print | while IFS= read -r f; do wc -c < "$f" | tr -d " " | tr "\n" " " && echo "$f"; done
-    else
-        wc -c < "$p" | tr -d " " | tr "\n" " " && echo "$p"
-    fi
+    case "$p" in
+      *[*?[]*)
+        matched_count=0
+        case "$p" in
+          */*)
+            bdir=$(dirname "$p")
+            pat=$(basename "$p")
+            if [ -d "$bdir" ]; then
+              flist=$(find "$bdir" -name .git -prune -o -type f -name "$pat" -print 2>/dev/null)
+              if [ -n "$flist" ]; then
+                echo "$flist" | while IFS= read -r f; do
+                  [ -n "$f" ] && wc -c < "$f" | tr -d " " | tr "\n" " " && echo "$f"
+                done
+                matched_count=1
+              fi
+            fi
+            ;;
+          *)
+            flist=$(find . -name .git -prune -o -type f -name "$p" -print 2>/dev/null)
+            if [ -n "$flist" ]; then
+              echo "$flist" | while IFS= read -r f; do
+                [ -n "$f" ] && wc -c < "$f" | tr -d " " | tr "\n" " " && echo "$f"
+              done
+              matched_count=1
+            fi
+            ;;
+        esac
+        if [ "$matched_count" -eq 0 ]; then
+            echo "AM_NOT_FOUND:$p" >&2
+            exit 2
+        fi
+        ;;
+      *)
+        if [ ! -e "$p" ]; then
+            echo "AM_NOT_FOUND:$p" >&2
+            exit 2
+        fi
+        if [ -d "$p" ]; then
+            find "$p" -name .git -prune -o -type f -print | while IFS= read -r f; do wc -c < "$f" | tr -d " " | tr "\n" " " && echo "$f"; done
+        else
+            wc -c < "$p" | tr -d " " | tr "\n" " " && echo "$p"
+        fi
+        ;;
+    esac
 done
 '`, remoteWorkDir, strings.Join(escapedPaths, " "))
 		res, err := m.Runner.RunSSH(opts.Node, scanScript)
@@ -449,7 +506,12 @@ done
 	return nil
 }
 
-// collectLocalFiles 遍历本地指定的文件或目录并收集文件信息 (递归，不受 .gitignore 影响)
+// HasWildcard 检查路径是否包含通配符字符 (*, ?, [])
+func HasWildcard(path string) bool {
+	return strings.ContainsAny(path, "*?[]")
+}
+
+// collectLocalFiles 遍历本地指定的文件或目录并收集文件信息 (递归，不受 .gitignore 影响，支持通配符模式)
 func (m *FileManager) collectLocalFiles(paths []string) ([]FileInfo, error) {
 	seen := make(map[string]bool)
 	var files []FileInfo
@@ -464,6 +526,79 @@ func (m *FileManager) collectLocalFiles(paths []string) ([]FileInfo, error) {
 		if !filepath.IsAbs(absPath) {
 			cwd, _ := os.Getwd()
 			absPath = filepath.Clean(filepath.Join(cwd, p))
+		}
+
+		// 检查是否包含通配符模式
+		if HasWildcard(absPath) {
+			relPattern, rErr := filepath.Rel(m.WS.RepoRoot, absPath)
+			if rErr != nil || strings.HasPrefix(relPattern, "..") {
+				return nil, fmt.Errorf("path %q is outside workspace root (%s)", p, m.WS.RepoRoot)
+			}
+			relPatternSlash := filepath.ToSlash(relPattern)
+			patternBase := filepath.Base(relPatternSlash)
+
+			searchDir := filepath.Dir(absPath)
+			for HasWildcard(searchDir) {
+				searchDir = filepath.Dir(searchDir)
+			}
+
+			var matches []string
+			if sFi, sErr := os.Stat(searchDir); sErr == nil && sFi.IsDir() {
+				_ = filepath.Walk(searchDir, func(subPath string, info os.FileInfo, walkErr error) error {
+					if walkErr != nil || info == nil {
+						return walkErr
+					}
+					if info.IsDir() {
+						if info.Name() == ".git" {
+							return filepath.SkipDir
+						}
+						return nil
+					}
+
+					relToRepo, err := filepath.Rel(m.WS.RepoRoot, subPath)
+					if err != nil || strings.HasPrefix(relToRepo, "..") {
+						return nil
+					}
+					relToRepoSlash := filepath.ToSlash(relToRepo)
+
+					// 1. 若模式不含子路径 (如 "*.zip")，按文件名递归匹配
+					if !strings.Contains(relPatternSlash, "/") {
+						if matched, _ := filepath.Match(patternBase, info.Name()); matched {
+							matches = append(matches, subPath)
+							return nil
+						}
+					}
+					// 2. 若模式包含路径 (如 "nested/*.zip")，按相对于工作区的完整路径匹配
+					if matched, _ := filepath.Match(relPatternSlash, relToRepoSlash); matched {
+						matches = append(matches, subPath)
+					}
+					return nil
+				})
+			}
+
+			if len(matches) == 0 {
+				return nil, fmt.Errorf("local wildcard pattern %q did not match any files", p)
+			}
+
+			for _, mPath := range matches {
+				fi, err := os.Stat(mPath)
+				if err != nil || fi.IsDir() {
+					continue
+				}
+				relToRepo, err := filepath.Rel(m.WS.RepoRoot, mPath)
+				if err != nil || strings.HasPrefix(relToRepo, "..") {
+					continue
+				}
+				relSlash := filepath.ToSlash(relToRepo)
+				if !seen[relSlash] {
+					seen[relSlash] = true
+					files = append(files, FileInfo{
+						RelPath:   relSlash,
+						SizeBytes: fi.Size(),
+					})
+				}
+			}
+			continue
 		}
 
 		fi, err := os.Stat(absPath)

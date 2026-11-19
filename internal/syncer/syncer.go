@@ -89,9 +89,11 @@ func (s *Syncer) pushWindows(node, branch string, opts PushOptions, env *runner.
 		fmt.Printf("🚀 Pushing commits on branch %q to %s (Windows: %s)...\n", branch, node, psBarePath)
 	}
 
-	if _, pushErr := s.Runner.RunLocal(s.WS.RepoRoot, "git", pushArgs...); pushErr != nil {
+	pushRes, pushErr := s.Runner.RunLocal(s.WS.RepoRoot, "git", pushArgs...)
+	if pushErr != nil {
 		return fmt.Errorf("git push to Windows node %s failed: %w", node, pushErr)
 	}
+	isPushUpToDate := strings.Contains(pushRes.Stdout, "Everything up-to-date") || strings.Contains(pushRes.Stderr, "Everything up-to-date")
 
 	if opts.NoCheckout {
 		if !s.Runner.Quiet {
@@ -135,7 +137,12 @@ func (s *Syncer) pushWindows(node, branch string, opts PushOptions, env *runner.
 	}
 
 	if !s.Runner.Quiet {
-		fmt.Printf("✅ Successfully synchronized workspace to %s on Windows node %s.\n", psWorkDir, node)
+		isWorkspaceUpToDate := strings.Contains(pullRes.Stdout, "Already up to date.")
+		if isPushUpToDate && isWorkspaceUpToDate {
+			fmt.Printf("✨ Remote workspace on Windows node %s is already up to date (no new commits to push).\n", node)
+		} else {
+			fmt.Printf("✅ Successfully synchronized workspace to %s on Windows node %s.\n", psWorkDir, node)
+		}
 	}
 	return nil
 }
@@ -169,9 +176,11 @@ func (s *Syncer) pushPOSIX(node, branch string, opts PushOptions) error {
 		fmt.Printf("🚀 Pushing commits on branch %q to %s (%s)...\n", branch, node, remoteBare)
 	}
 
-	if _, pushErr := s.Runner.RunLocal(s.WS.RepoRoot, "git", pushArgs...); pushErr != nil {
+	pushRes, pushErr := s.Runner.RunLocal(s.WS.RepoRoot, "git", pushArgs...)
+	if pushErr != nil {
 		return fmt.Errorf("git push to %s failed: %w", node, pushErr)
 	}
+	isPushUpToDate := strings.Contains(pushRes.Stdout, "Everything up-to-date") || strings.Contains(pushRes.Stderr, "Everything up-to-date")
 
 	if opts.NoCheckout {
 		if !s.Runner.Quiet {
@@ -212,7 +221,12 @@ func (s *Syncer) pushPOSIX(node, branch string, opts PushOptions) error {
 	}
 
 	if !s.Runner.Quiet {
-		fmt.Printf("✅ Successfully synchronized workspace to %s on %s.\n", remoteWorkDir, node)
+		isWorkspaceUpToDate := strings.Contains(pullRes.Stdout, "Already up to date.")
+		if isPushUpToDate && isWorkspaceUpToDate {
+			fmt.Printf("✨ Remote workspace on %s is already up to date (no new commits to push).\n", node)
+		} else {
+			fmt.Printf("✅ Successfully synchronized workspace to %s on %s.\n", remoteWorkDir, node)
+		}
 	}
 	return nil
 }
@@ -273,12 +287,17 @@ func (s *Syncer) Pull(node string, opts PullOptions) error {
 		fmt.Printf("🔄 Merging into local branch %q...\n", branch)
 	}
 
-	if mergeRes, mergeErr := s.Runner.RunLocal(s.WS.RepoRoot, "git", mergeArgs...); mergeErr != nil {
+	mergeRes, mergeErr := s.Runner.RunLocal(s.WS.RepoRoot, "git", mergeArgs...)
+	if mergeErr != nil {
 		return fmt.Errorf("failed to merge incoming commits from %s into local workspace:\n%s\n%w", node, mergeRes.Stderr, mergeErr)
 	}
 
 	if !s.Runner.Quiet {
-		fmt.Printf("✅ Local workspace successfully updated from %s.\n", node)
+		if strings.Contains(mergeRes.Stdout, "Already up to date.") {
+			fmt.Printf("✨ Local workspace is already up to date (no incoming commits from %s).\n", node)
+		} else {
+			fmt.Printf("✅ Local workspace successfully updated from %s.\n", node)
+		}
 	}
 
 	return nil

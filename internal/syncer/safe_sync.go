@@ -415,18 +415,30 @@ func enableRawKeyInput() func() {
 		return func() {}
 	}
 
-	out, err := exec.Command("stty", "-g").Output()
+	cmdGet := exec.Command("stty", "-g")
+	cmdGet.Stdin = os.Stdin
+	out, err := cmdGet.Output()
 	if err != nil {
 		return func() {}
 	}
 	savedState := strings.TrimSpace(string(out))
+	if savedState == "" {
+		return func() {}
+	}
 
-	// cbreak 模式让单个按键无需回车即刻传入，但保留 Ctrl+C (SIGINT) 终端控制信号
-	_ = exec.Command("stty", "cbreak", "-echo").Run()
+	// cbreak 模式让单个按键无需回车即刻传入，-echo 禁止回显按键字符，但保留 Ctrl+C (SIGINT) 终端控制信号
+	cmdSet := exec.Command("stty", "cbreak", "-echo")
+	cmdSet.Stdin = os.Stdin
+	if err := cmdSet.Run(); err != nil {
+		return func() {}
+	}
 
 	return func() {
-		if savedState != "" {
-			_ = exec.Command("stty", savedState).Run()
+		args := strings.Fields(savedState)
+		if len(args) > 0 {
+			cmdRestore := exec.Command("stty", args...)
+			cmdRestore.Stdin = os.Stdin
+			_ = cmdRestore.Run()
 		}
 	}
 }

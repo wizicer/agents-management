@@ -3,7 +3,9 @@ package syncer
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -229,9 +231,42 @@ func (s *Syncer) WatchSync(node string, comp *compare.Comparator, opts WatchSync
 	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(sigChan)
 
+	// 开启终端单键读取模式，支持 'r'/'R' 快捷键立即刷新，退出时自动恢复终端
+	cleanupTerm := enableRawKeyInput()
+	defer cleanupTerm()
+
+	triggerChan := make(chan string, 1)
+	go func() {
+		buf := make([]byte, 16)
+		for {
+			n, err := os.Stdin.Read(buf)
+			if err != nil {
+				return
+			}
+			for i := 0; i < n; i++ {
+				ch := buf[i]
+				switch ch {
+				case 'r', 'R':
+					select {
+					case triggerChan <- "key 'r'":
+					default:
+					}
+				case '\r', '\n':
+					select {
+					case triggerChan <- "Enter":
+					default:
+					}
+				case 'q', 'Q', 3: // 3: Ctrl+C
+					sigChan <- os.Interrupt
+					return
+				}
+			}
+		}
+	}()
+
 	if !s.Runner.Quiet {
 		fmt.Printf("👀 Watching for updates between local and %s (every %v)...\n", ui.BoldCyan(node), interval)
-		fmt.Println("   Press Ctrl+C to stop.")
+		fmt.Println("   Press 'r' to refresh now, 'q' or Ctrl+C to stop.")
 	}
 
 	runCycle := func(quiet bool) (SyncAction, error) {
@@ -316,6 +351,16 @@ func (s *Syncer) WatchSync(node string, comp *compare.Comparator, opts WatchSync
 			} else if action != SyncActionNone {
 				fmt.Printf("[%s] ✨ Auto-sync completed (%s).\n", ts, action)
 			}
+		case reason := <-triggerChan:
+			ticker.Reset(interval)
+			nowStr := time.Now().Format("15:04:05")
+			fmt.Printf("[%s] 🔄 Refresh triggered (%s)...\n", nowStr, reason)
+			action, err := runCycle(false)
+			if err != nil {
+				fmt.Printf("[%s] ⚠️  %v\n", nowStr, err)
+			} else if action != SyncActionNone {
+				fmt.Printf("[%s] ✨ Sync completed (%s).\n", nowStr, action)
+			}
 		}
 	}
 }
@@ -359,5 +404,29 @@ func formatRelativeTime(epochSec int64) string {
 		return "1 year ago"
 	default:
 		return fmt.Sprintf("%d years ago", diff/(86400*365))
+	}
+}
+
+// enableRawKeyInput 尝试将终端设置为 cbreak 非规范输入模式，以便单键捕获 'r'/'R'。
+// 返回恢复终端状态的 cleanup 函数。如果 stdin 不是终端或设置失败，则安全降级为普通输入。
+func enableRawKeyInput() func() {
+	fi, err := os.Stdin.Stat()
+	if err != nil || (fi.Mode()&os.ModeCharDevice) == 0 {
+		return func() {}
+	}
+
+	out, err := exec.Command("stty", "-g").Output()
+	if err != nil {
+		return func() {}
+	}
+	savedState := strings.TrimSpace(string(out))
+
+	// cbreak 模式让单个按键无需回车即刻传入，但保留 Ctrl+C (SIGINT) 终端控制信号
+	_ = exec.Command("stty", "cbreak", "-echo").Run()
+
+	return func() {
+		if savedState != "" {
+			_ = exec.Command("stty", savedState).Run()
+		}
 	}
 }

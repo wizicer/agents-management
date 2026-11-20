@@ -479,7 +479,7 @@ Aliases:
 
 Examples:
   am sync                                # Safely sync with default node
-  am sync -w                             # Auto-sync with default node every 30s
+  am sync -w                             # Auto-sync every 30s (press 'r' to refresh immediately)
   am sync -w 10                          # Auto-sync with default node every 10s
   am sync -u .                           # Sync commits and untracked files
   am sync --dry-run                      # Preview sync actions without performing them`

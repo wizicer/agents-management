@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"agents_management/internal/compare"
 )
 
 func TestNodeStatusReportJSON(t *testing.T) {
@@ -22,6 +24,20 @@ func TestNodeStatusReportJSON(t *testing.T) {
 		RelationSummary: "Identical revision",
 		AuthTrust:       "registered in local ledger",
 		Suggestion:      "Everything up to date with node-a.",
+		LocalSize: &compare.WorkspaceSizeInfo{
+			RepoSize:      1000000,
+			GitDirSize:    400000,
+			TrackedSize:   500000,
+			UntrackedSize: 10000,
+			IgnoredSize:   90000,
+		},
+		RemoteSize: &compare.WorkspaceSizeInfo{
+			RepoSize:      1200000,
+			GitDirSize:    400000,
+			TrackedSize:   500000,
+			UntrackedSize: 0,
+			IgnoredSize:   300000,
+		},
 	}
 
 	data, err := json.Marshal(rep)
@@ -35,6 +51,12 @@ func TestNodeStatusReportJSON(t *testing.T) {
 	}
 	if !strings.Contains(str, `"upstream_state": "in_sync"`) && !strings.Contains(str, `"upstream_state":"in_sync"`) {
 		t.Errorf("expected in_sync in json: %s", str)
+	}
+	if !strings.Contains(str, `"local_size"`) || !strings.Contains(str, `"remote_size"`) {
+		t.Errorf("expected local_size and remote_size in json: %s", str)
+	}
+	if !strings.Contains(str, `"git_dir_size": 400000`) && !strings.Contains(str, `"git_dir_size":400000`) {
+		t.Errorf("expected git_dir_size in json: %s", str)
 	}
 }
 

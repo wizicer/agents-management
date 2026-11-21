@@ -17,9 +17,13 @@ func TestParseRemoteData(t *testing.T) {
 204800 scratch/test.py
 512 "data/space name.json"
 10240 "中文 测试 报告.pdf"
+---AM_SIZE---
+git_dir_bytes:409600
+tracked_bytes:102400
+ignored_bytes:51200
 `
 
-	gitInfo, untrackedFiles := parseRemoteData(raw)
+	gitInfo, untrackedFiles, sizeInfo := parseRemoteData(raw)
 
 	if gitInfo.Branch != "main" {
 		t.Errorf("expected branch 'main', got %q", gitInfo.Branch)
@@ -51,6 +55,27 @@ func TestParseRemoteData(t *testing.T) {
 	}
 	if untrackedFiles["中文 测试 报告.pdf"] != 10240 {
 		t.Errorf("expected 10240 bytes for 中文 测试 报告.pdf, got %d", untrackedFiles["中文 测试 报告.pdf"])
+	}
+
+	if sizeInfo == nil {
+		t.Fatalf("expected sizeInfo not nil")
+	}
+	if sizeInfo.GitDirSize != 409600 {
+		t.Errorf("expected git dir 409600, got %d", sizeInfo.GitDirSize)
+	}
+	if sizeInfo.TrackedSize != 102400 {
+		t.Errorf("expected tracked 102400, got %d", sizeInfo.TrackedSize)
+	}
+	if sizeInfo.IgnoredSize != 51200 {
+		t.Errorf("expected ignored 51200, got %d", sizeInfo.IgnoredSize)
+	}
+	// UntrackedSize should be sum of untracked files (1024 + 204800 + 512 + 10240 = 216576)
+	if sizeInfo.UntrackedSize != 216576 {
+		t.Errorf("expected untracked 216576, got %d", sizeInfo.UntrackedSize)
+	}
+	// RepoSize should be sum of all 4 (409600 + 102400 + 51200 + 216576 = 779776)
+	if sizeInfo.RepoSize != 779776 {
+		t.Errorf("expected repo 779776, got %d", sizeInfo.RepoSize)
 	}
 }
 

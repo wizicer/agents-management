@@ -61,6 +61,43 @@ type UntrackedComparison struct {
 	Files           []UntrackedFileDiff `json:"files"`
 }
 
+// WorkspaceSizeInfo 记录工作区各维度的磁盘存储体积 (字节)
+type WorkspaceSizeInfo struct {
+	RepoSize      int64 `json:"repo_size"`      // 仓库总尺寸 (字节, 包含 .git + tracked + untracked + ignored)
+	GitDirSize    int64 `json:"git_dir_size"`   // .git 目录尺寸 (字节)
+	TrackedSize   int64 `json:"tracked_size"`   // 已追踪文件尺寸 (字节)
+	UntrackedSize int64 `json:"untracked_size"` // 未追踪文件尺寸 (字节)
+	IgnoredSize   int64 `json:"ignored_size"`   // 忽略文件尺寸 (字节)
+}
+
+// FormatSummary 格式化输出体积概览
+func (s *WorkspaceSizeInfo) FormatSummary() string {
+	if s == nil {
+		return "N/A"
+	}
+	untrackedStr := untracked.FormatBytes(s.UntrackedSize)
+	if s.UntrackedSize > 0 {
+		untrackedStr = ui.Yellow(untrackedStr)
+	}
+	ignoredStr := untracked.FormatBytes(s.IgnoredSize)
+	if s.IgnoredSize > 0 {
+		ignoredStr = ui.Cyan(ignoredStr)
+	}
+	return fmt.Sprintf("Repo: %s (Git: %s | Tracked: %s | Untracked: %s | Ignored: %s)",
+		ui.Bold(untracked.FormatBytes(s.RepoSize)),
+		untracked.FormatBytes(s.GitDirSize),
+		untracked.FormatBytes(s.TrackedSize),
+		untrackedStr,
+		ignoredStr,
+	)
+}
+
+// SizeComparison 保存本地与远端工作区的体积对比
+type SizeComparison struct {
+	Local  WorkspaceSizeInfo `json:"local"`
+	Remote WorkspaceSizeInfo `json:"remote"`
+}
+
 // NodeCompareResult 记录单一节点的完整对比结果
 type NodeCompareResult struct {
 	Node            string               `json:"node"`
@@ -70,6 +107,7 @@ type NodeCompareResult struct {
 	ErrorMessage    string               `json:"error_message,omitempty"`
 	Git             *GitComparison       `json:"git,omitempty"`
 	Untracked       *UntrackedComparison `json:"untracked,omitempty"`
+	Size            *SizeComparison      `json:"size,omitempty"`
 }
 
 // Comparator 提供工作区对比业务
@@ -135,6 +173,18 @@ func (c *Comparator) CompareNode(target string) *NodeCompareResult {
 		Node: node,
 	}
 
+	// 1. 获取本地 Git 状态与未追踪文件及本地体积
+	localGit, _ := c.getLocalGitStatus()
+	localUntracked, _ := c.getLocalUntrackedFiles()
+	localSize, _ := c.getLocalWorkspaceSize(localUntracked)
+
+	if localGit != nil {
+		res.Git = &GitComparison{Local: *localGit}
+	}
+	if localSize != nil {
+		res.Size = &SizeComparison{Local: *localSize}
+	}
+
 	env, err := c.Runner.DetectNodeEnv(node)
 	if err != nil {
 		res.ErrorMessage = fmt.Sprintf("failed to reach node %s: %v", node, err)
@@ -159,19 +209,6 @@ func (c *Comparator) CompareNode(target string) *NodeCompareResult {
 	}
 	res.RemotePath = remoteWorkDir
 
-	// 1. 获取本地 Git 状态与未追踪文件
-	localGit, err := c.getLocalGitStatus()
-	if err != nil {
-		res.ErrorMessage = fmt.Sprintf("failed to get local git status: %v", err)
-		return res
-	}
-
-	localUntracked, err := c.getLocalUntrackedFiles()
-	if err != nil {
-		res.ErrorMessage = fmt.Sprintf("failed to scan local untracked files: %v", err)
-		return res
-	}
-
 	// 2. 一次性获取远端 Git 状态与未追踪文件
 	remoteRaw, err := c.fetchRemoteData(node, remoteWorkDir, env.IsWindows)
 	if err != nil {
@@ -187,15 +224,25 @@ func (c *Comparator) CompareNode(target string) *NodeCompareResult {
 	res.WorkspaceExists = true
 
 	// 3. 解析远端数据
-	remoteGit, remoteUntracked := parseRemoteData(remoteRaw)
+	remoteGit, remoteUntracked, remoteSize := parseRemoteData(remoteRaw)
 
 	// 4. 对比 Git 状态
-	gitCmp := c.compareGit(localGit, remoteGit)
-	res.Git = gitCmp
+	if localGit != nil {
+		gitCmp := c.compareGit(localGit, remoteGit)
+		res.Git = gitCmp
+	}
 
 	// 5. 对比未追踪文件
 	untrackedCmp := compareUntracked(localUntracked, remoteUntracked)
 	res.Untracked = untrackedCmp
+
+	// 6. 体积对比与记录
+	if localSize != nil && remoteSize != nil {
+		res.Size = &SizeComparison{
+			Local:  *localSize,
+			Remote: *remoteSize,
+		}
+	}
 
 	return res
 }
@@ -284,6 +331,85 @@ func (c *Comparator) getLocalUntrackedFiles() (map[string]int64, error) {
 	return files, nil
 }
 
+// getLocalWorkspaceSize 获取本地工作区的各维度体积 (Git目录、Tracked、Untracked、Ignored、Repo总计)
+func (c *Comparator) getLocalWorkspaceSize(localUntracked map[string]int64) (*WorkspaceSizeInfo, error) {
+	size := &WorkspaceSizeInfo{}
+
+	// 1. Untracked 文件体积
+	for _, sz := range localUntracked {
+		size.UntrackedSize += sz
+	}
+
+	// 2. Tracked 文件体积 (来自 HEAD 的 blob 尺寸总和)
+	resTracked, err := c.Runner.RunLocal(c.WS.RepoRoot, "git", "ls-tree", "-r", "-l", "HEAD")
+	if err == nil {
+		scanner := bufio.NewScanner(strings.NewReader(resTracked.Stdout))
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			parts := strings.Fields(line)
+			if len(parts) >= 4 && parts[1] == "blob" {
+				if sz, err := strconv.ParseInt(parts[3], 10, 64); err == nil {
+					size.TrackedSize += sz
+				}
+			}
+		}
+	}
+
+	// 3. Git 目录尺寸 (.git)
+	gitDir := filepath.Join(c.WS.RepoRoot, ".git")
+	resRev, err := c.Runner.RunLocal(c.WS.RepoRoot, "git", "rev-parse", "--git-dir")
+	if err == nil && strings.TrimSpace(resRev.Stdout) != "" {
+		outPath := strings.TrimSpace(resRev.Stdout)
+		if filepath.IsAbs(outPath) {
+			gitDir = outPath
+		} else {
+			gitDir = filepath.Join(c.WS.RepoRoot, filepath.FromSlash(outPath))
+		}
+	}
+	_ = filepath.WalkDir(gitDir, func(path string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			if info, err := d.Info(); err == nil {
+				size.GitDirSize += info.Size()
+			}
+		}
+		return nil
+	})
+
+	// 4. Ignored 文件/目录尺寸 (来自 git status --porcelain --ignored 中的 !! 项)
+	resIgnored, err := c.Runner.RunLocal(c.WS.RepoRoot, "git", "-c", "core.quotepath=false", "status", "--porcelain", "--ignored")
+	if err == nil {
+		scanner := bufio.NewScanner(strings.NewReader(resIgnored.Stdout))
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if strings.HasPrefix(line, "!! ") {
+				rel := strings.TrimPrefix(line, "!! ")
+				rel = strings.Trim(rel, "\"")
+				rel = strings.TrimRight(rel, "/\\")
+				fullPath := filepath.Join(c.WS.RepoRoot, filepath.FromSlash(rel))
+				fi, err := os.Stat(fullPath)
+				if err != nil {
+					continue
+				}
+				if fi.IsDir() {
+					_ = filepath.WalkDir(fullPath, func(path string, d os.DirEntry, err error) error {
+						if err == nil && !d.IsDir() {
+							if info, err := d.Info(); err == nil {
+								size.IgnoredSize += info.Size()
+							}
+						}
+						return nil
+					})
+				} else {
+					size.IgnoredSize += fi.Size()
+				}
+			}
+		}
+	}
+
+	size.RepoSize = size.GitDirSize + size.TrackedSize + size.UntrackedSize + size.IgnoredSize
+	return size, nil
+}
+
 func (c *Comparator) fetchRemoteData(node, remoteWorkDir string, isWindows bool) (string, error) {
 	if isWindows {
 		psScript := fmt.Sprintf(`
@@ -295,11 +421,11 @@ if (-not (Test-Path $p)) {
 Set-Location $p
 $b = git branch --show-current
 if (-not $b) { $b = "HEAD" }
-$c = git log -1 --format="%%H|||%%h|||%%s|||%%cI|||%%ct" HEAD
+$c = git log -1 --format="%%%%H|||%%%%h|||%%%%s|||%%%%cI|||%%%%ct" HEAD
 Write-Output $b
 Write-Output $c
 Write-Output "---AM_RECENT_COMMITS---"
-git log -50 --format="%%H" HEAD
+git log -50 --format="%%%%H" HEAD
 Write-Output "---AM_MODIFIED---"
 git -c core.quotepath=false status --porcelain | Where-Object { $_ -notmatch '^\?\? ' }
 Write-Output "---AM_UNTRACKED---"
@@ -310,6 +436,37 @@ git -c core.quotepath=false status --porcelain -uall | Select-String '^\?\? ' | 
 		"$len $f"
 	}
 }
+Write-Output "---AM_SIZE---"
+$gitDir = git rev-parse --git-dir 2>$null
+if (-not $gitDir) { $gitDir = ".git" }
+$gitDirBytes = 0
+if (Test-Path -LiteralPath $gitDir) {
+	$sum = (Get-ChildItem -LiteralPath $gitDir -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+	if ($sum) { $gitDirBytes = [int64]$sum }
+}
+$trackedBytes = 0
+git ls-tree -r -l HEAD 2>$null | ForEach-Object {
+	$parts = $_ -split '\s+'
+	if ($parts.Length -ge 4 -and $parts[1] -eq 'blob') {
+		$trackedBytes += [int64]$parts[3]
+	}
+}
+$ignoredBytes = 0
+git -c core.quotepath=false status --porcelain --ignored 2>$null | Select-String '^\!\! ' | ForEach-Object {
+	$p = $_.Line.Substring(3).Trim('\"').TrimEnd('/', '\')
+	if (Test-Path -LiteralPath $p) {
+		$item = Get-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
+		if ($item.PSIsContainer) {
+			$sum = (Get-ChildItem -LiteralPath $p -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+			if ($sum) { $ignoredBytes += [int64]$sum }
+		} else {
+			$ignoredBytes += [int64]$item.Length
+		}
+	}
+}
+Write-Output "git_dir_bytes:$gitDirBytes"
+Write-Output "tracked_bytes:$trackedBytes"
+Write-Output "ignored_bytes:$ignoredBytes"
 `, remoteWorkDir)
 		res, err := c.Runner.RunPowerShell(node, psScript)
 		if err != nil {
@@ -332,15 +489,29 @@ fi
 cd "$d" || exit 1
 b=$(git branch --show-current 2>/dev/null)
 [ -z "$b" ] && b="HEAD"
-c=$(git log -1 --format="%%H|||%%h|||%%s|||%%cI|||%%ct" HEAD 2>/dev/null)
+c=$(git log -1 --format="%%%%H|||%%%%h|||%%%%s|||%%%%cI|||%%%%ct" HEAD 2>/dev/null)
 echo "$b"
 echo "$c"
 echo "---AM_RECENT_COMMITS---"
-git log -50 --format="%%H" HEAD 2>/dev/null || true
+git log -50 --format="%%%%H" HEAD 2>/dev/null || true
 echo "---AM_MODIFIED---"
 git -c core.quotepath=false status --porcelain 2>/dev/null | grep -v "^?? " || true
 echo "---AM_UNTRACKED---"
-git -c core.quotepath=false status --porcelain -uall 2>/dev/null | grep "^?? " | cut -c4- | sed -e 's/^"//' -e 's/"$//' | while IFS= read -r f; do [ -f "$f" ] && wc -c < "$f" | tr -d " " | tr "\n" " " && echo "$f"; done || true
+git -c core.quotepath=false status --porcelain -uall 2>/dev/null | grep "^?? " | cut -c4- | sed -e '\''s/^"//'\'' -e '\''s/"$//'\'' | while IFS= read -r f; do [ -f "$f" ] && wc -c < "$f" | tr -d " " | tr "\n" " " && echo "$f"; done || true
+echo "---AM_SIZE---"
+git_dir=$(git rev-parse --git-dir 2>/dev/null || echo ".git")
+git_dir_size=0
+if [ -d "$git_dir" ]; then
+	git_dir_size=$(du -sk "$git_dir" 2>/dev/null | awk "{print \$1 * 1024}" || echo 0)
+fi
+tracked_size=$(git ls-tree -r -l HEAD 2>/dev/null | awk "{s+=\$4} END {print s+0}" || echo 0)
+ignored_size=$(git -c core.quotepath=false status --porcelain --ignored 2>/dev/null | grep "^!! " | cut -c4- | sed -e '\''s/^"//'\'' -e '\''s/"$//'\'' | while IFS= read -r f; do [ -e "$f" ] && du -sk "$f" 2>/dev/null; done | awk "{s+=\$1} END {print (s+0)*1024}" || echo 0)
+[ -z "$git_dir_size" ] && git_dir_size=0
+[ -z "$tracked_size" ] && tracked_size=0
+[ -z "$ignored_size" ] && ignored_size=0
+echo "git_dir_bytes:$git_dir_size"
+echo "tracked_bytes:$tracked_size"
+echo "ignored_bytes:$ignored_size"
 '`, remoteWorkDir)
 
 	res, err := c.Runner.RunSSH(node, shScript)
@@ -350,15 +521,16 @@ git -c core.quotepath=false status --porcelain -uall 2>/dev/null | grep "^?? " |
 	return res.Stdout, nil
 }
 
-func parseRemoteData(raw string) (*GitStatusInfo, map[string]int64) {
+func parseRemoteData(raw string) (*GitStatusInfo, map[string]int64, *WorkspaceSizeInfo) {
 	gitInfo := &GitStatusInfo{
 		Branch:  "HEAD",
 		IsClean: true,
 	}
 	untrackedFiles := make(map[string]int64)
+	remoteSize := &WorkspaceSizeInfo{}
 
 	scanner := bufio.NewScanner(strings.NewReader(raw))
-	section := "header" // "header", "recent", "modified", "untracked"
+	section := "header" // "header", "recent", "modified", "untracked", "size"
 	headerLineIdx := 0
 
 	for scanner.Scan() {
@@ -372,6 +544,9 @@ func parseRemoteData(raw string) (*GitStatusInfo, map[string]int64) {
 			continue
 		} else if line == "---AM_UNTRACKED---" {
 			section = "untracked"
+			continue
+		} else if line == "---AM_SIZE---" {
+			section = "size"
 			continue
 		}
 
@@ -421,10 +596,38 @@ func parseRemoteData(raw string) (*GitStatusInfo, map[string]int64) {
 					untrackedFiles[rel] = size
 				}
 			}
+		case "size":
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" {
+				continue
+			}
+			if strings.HasPrefix(trimmed, "git_dir_bytes:") {
+				val, _ := strconv.ParseInt(strings.TrimPrefix(trimmed, "git_dir_bytes:"), 10, 64)
+				remoteSize.GitDirSize = val
+			} else if strings.HasPrefix(trimmed, "tracked_bytes:") {
+				val, _ := strconv.ParseInt(strings.TrimPrefix(trimmed, "tracked_bytes:"), 10, 64)
+				remoteSize.TrackedSize = val
+			} else if strings.HasPrefix(trimmed, "untracked_bytes:") {
+				val, _ := strconv.ParseInt(strings.TrimPrefix(trimmed, "untracked_bytes:"), 10, 64)
+				remoteSize.UntrackedSize = val
+			} else if strings.HasPrefix(trimmed, "ignored_bytes:") {
+				val, _ := strconv.ParseInt(strings.TrimPrefix(trimmed, "ignored_bytes:"), 10, 64)
+				remoteSize.IgnoredSize = val
+			}
 		}
 	}
 
-	return gitInfo, untrackedFiles
+	// 若远程未单独上报 untracked_bytes，则从 untrackedFiles 累加
+	if remoteSize.UntrackedSize == 0 && len(untrackedFiles) > 0 {
+		for _, sz := range untrackedFiles {
+			remoteSize.UntrackedSize += sz
+		}
+	}
+
+	// 汇总仓库总体积
+	remoteSize.RepoSize = remoteSize.GitDirSize + remoteSize.TrackedSize + remoteSize.UntrackedSize + remoteSize.IgnoredSize
+
+	return gitInfo, untrackedFiles, remoteSize
 }
 
 func (c *Comparator) compareGit(local, remote *GitStatusInfo) *GitComparison {
@@ -736,7 +939,7 @@ func PrintResults(results []*NodeCompareResult, jsonOutput bool) error {
 		}
 
 		// 1. Git 状态对比
-		fmt.Println("\n📊 [1/2] Git Status Comparison:")
+		fmt.Println("\n📊 [1/3] Git Status Comparison:")
 		fmt.Println(strings.Repeat("-", 80))
 
 		// Branch: 若一致则平静展示，若不同则醒目标记
@@ -807,7 +1010,7 @@ func PrintResults(results []*NodeCompareResult, jsonOutput bool) error {
 		}
 
 		// 2. Untracked 文件对比
-		fmt.Println("\n📦 [2/2] Untracked Files Comparison:")
+		fmt.Println("\n📦 [2/3] Untracked Files Comparison:")
 		fmt.Println(strings.Repeat("-", 80))
 
 		u := res.Untracked
@@ -859,6 +1062,14 @@ func PrintResults(results []*NodeCompareResult, jsonOutput bool) error {
 				}
 				fmt.Println()
 			}
+		}
+
+		// 3. 存储体积对比
+		if res.Size != nil {
+			fmt.Println("\n💾 [3/3] Workspace Storage Comparison:")
+			fmt.Println(strings.Repeat("-", 80))
+			fmt.Printf("  Local Storage:  %s\n", res.Size.Local.FormatSummary())
+			fmt.Printf("  Remote Storage: %s\n", res.Size.Remote.FormatSummary())
 		}
 
 		// 综合操作建议

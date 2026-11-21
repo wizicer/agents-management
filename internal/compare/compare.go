@@ -112,9 +112,10 @@ type NodeCompareResult struct {
 
 // Comparator 提供工作区对比业务
 type Comparator struct {
-	Runner *runner.Runner
-	WS     *workspace.Info
-	Cfg    *config.Manager
+	Runner      *runner.Runner
+	WS          *workspace.Info
+	Cfg         *config.Manager
+	IncludeSize bool
 }
 
 // New 创建 Comparator 实例
@@ -176,13 +177,17 @@ func (c *Comparator) CompareNode(target string) *NodeCompareResult {
 	// 1. 获取本地 Git 状态与未追踪文件及本地体积
 	localGit, _ := c.getLocalGitStatus()
 	localUntracked, _ := c.getLocalUntrackedFiles()
-	localSize, _ := c.getLocalWorkspaceSize(localUntracked)
 
 	if localGit != nil {
 		res.Git = &GitComparison{Local: *localGit}
 	}
-	if localSize != nil {
-		res.Size = &SizeComparison{Local: *localSize}
+
+	var localSize *WorkspaceSizeInfo
+	if c.IncludeSize {
+		localSize, _ = c.getLocalWorkspaceSize(localUntracked)
+		if localSize != nil {
+			res.Size = &SizeComparison{Local: *localSize}
+		}
 	}
 
 	env, err := c.Runner.DetectNodeEnv(node)
@@ -237,7 +242,7 @@ func (c *Comparator) CompareNode(target string) *NodeCompareResult {
 	res.Untracked = untrackedCmp
 
 	// 6. 体积对比与记录
-	if localSize != nil && remoteSize != nil {
+	if c.IncludeSize && localSize != nil && remoteSize != nil {
 		res.Size = &SizeComparison{
 			Local:  *localSize,
 			Remote: *remoteSize,
@@ -412,30 +417,9 @@ func (c *Comparator) getLocalWorkspaceSize(localUntracked map[string]int64) (*Wo
 
 func (c *Comparator) fetchRemoteData(node, remoteWorkDir string, isWindows bool) (string, error) {
 	if isWindows {
-		psScript := fmt.Sprintf(`
-$p = '%s'
-if (-not (Test-Path $p)) {
-	Write-Output "---AM_NOT_FOUND---"
-	exit 0
-}
-Set-Location $p
-$b = git branch --show-current
-if (-not $b) { $b = "HEAD" }
-$c = git log -1 --format="%%%%H|||%%%%h|||%%%%s|||%%%%cI|||%%%%ct" HEAD
-Write-Output $b
-Write-Output $c
-Write-Output "---AM_RECENT_COMMITS---"
-git log -50 --format="%%%%H" HEAD
-Write-Output "---AM_MODIFIED---"
-git -c core.quotepath=false status --porcelain | Where-Object { $_ -notmatch '^\?\? ' }
-Write-Output "---AM_UNTRACKED---"
-git -c core.quotepath=false status --porcelain -uall | Select-String '^\?\? ' | ForEach-Object {
-	$f = $_.Line.Substring(3).Trim('\"')
-	if (Test-Path -LiteralPath $f) {
-		$len = (Get-Item -LiteralPath $f).Length
-		"$len $f"
-	}
-}
+		sizeSnippet := ""
+		if c.IncludeSize {
+			sizeSnippet = `
 Write-Output "---AM_SIZE---"
 $gitDir = git rev-parse --git-dir 2>$null
 if (-not $gitDir) { $gitDir = ".git" }
@@ -467,7 +451,34 @@ git -c core.quotepath=false status --porcelain --ignored 2>$null | Select-String
 Write-Output "git_dir_bytes:$gitDirBytes"
 Write-Output "tracked_bytes:$trackedBytes"
 Write-Output "ignored_bytes:$ignoredBytes"
-`, remoteWorkDir)
+`
+		}
+		psScript := fmt.Sprintf(`
+$p = '%s'
+if (-not (Test-Path $p)) {
+	Write-Output "---AM_NOT_FOUND---"
+	exit 0
+}
+Set-Location $p
+$b = git branch --show-current
+if (-not $b) { $b = "HEAD" }
+$c = git log -1 --format="%%%%H|||%%%%h|||%%%%s|||%%%%cI|||%%%%ct" HEAD
+Write-Output $b
+Write-Output $c
+Write-Output "---AM_RECENT_COMMITS---"
+git log -50 --format="%%%%H" HEAD
+Write-Output "---AM_MODIFIED---"
+git -c core.quotepath=false status --porcelain | Where-Object { $_ -notmatch '^\?\? ' }
+Write-Output "---AM_UNTRACKED---"
+git -c core.quotepath=false status --porcelain -uall | Select-String '^\?\? ' | ForEach-Object {
+	$f = $_.Line.Substring(3).Trim('\"')
+	if (Test-Path -LiteralPath $f) {
+		$len = (Get-Item -LiteralPath $f).Length
+		"$len $f"
+	}
+}
+%s
+`, remoteWorkDir, sizeSnippet)
 		res, err := c.Runner.RunPowerShell(node, psScript)
 		if err != nil {
 			return "", err
@@ -476,6 +487,25 @@ Write-Output "ignored_bytes:$ignoredBytes"
 	}
 
 	// POSIX
+	sizeSnippet := ""
+	if c.IncludeSize {
+		sizeSnippet = `
+echo "---AM_SIZE---"
+git_dir=$(git rev-parse --git-dir 2>/dev/null || echo ".git")
+git_dir_size=0
+if [ -d "$git_dir" ]; then
+	git_dir_size=$(du -sk "$git_dir" 2>/dev/null | awk "{print \$1 * 1024}" || echo 0)
+fi
+tracked_size=$(git ls-tree -r -l HEAD 2>/dev/null | awk "{s+=\$4} END {print s+0}" || echo 0)
+ignored_size=$(git -c core.quotepath=false status --porcelain --ignored 2>/dev/null | grep "^!! " | cut -c4- | sed -e '\''s/^"//'\'' -e '\''s/"$//'\'' | while IFS= read -r f; do [ -e "$f" ] && du -sk "$f" 2>/dev/null; done | awk "{s+=\$1} END {print (s+0)*1024}" || echo 0)
+[ -z "$git_dir_size" ] && git_dir_size=0
+[ -z "$tracked_size" ] && tracked_size=0
+[ -z "$ignored_size" ] && ignored_size=0
+echo "git_dir_bytes:$git_dir_size"
+echo "tracked_bytes:$tracked_size"
+echo "ignored_bytes:$ignored_size"
+`
+	}
 	shScript := fmt.Sprintf(`sh -c '
 d="%s"
 case "$d" in
@@ -498,21 +528,8 @@ echo "---AM_MODIFIED---"
 git -c core.quotepath=false status --porcelain 2>/dev/null | grep -v "^?? " || true
 echo "---AM_UNTRACKED---"
 git -c core.quotepath=false status --porcelain -uall 2>/dev/null | grep "^?? " | cut -c4- | sed -e '\''s/^"//'\'' -e '\''s/"$//'\'' | while IFS= read -r f; do [ -f "$f" ] && wc -c < "$f" | tr -d " " | tr "\n" " " && echo "$f"; done || true
-echo "---AM_SIZE---"
-git_dir=$(git rev-parse --git-dir 2>/dev/null || echo ".git")
-git_dir_size=0
-if [ -d "$git_dir" ]; then
-	git_dir_size=$(du -sk "$git_dir" 2>/dev/null | awk "{print \$1 * 1024}" || echo 0)
-fi
-tracked_size=$(git ls-tree -r -l HEAD 2>/dev/null | awk "{s+=\$4} END {print s+0}" || echo 0)
-ignored_size=$(git -c core.quotepath=false status --porcelain --ignored 2>/dev/null | grep "^!! " | cut -c4- | sed -e '\''s/^"//'\'' -e '\''s/"$//'\'' | while IFS= read -r f; do [ -e "$f" ] && du -sk "$f" 2>/dev/null; done | awk "{s+=\$1} END {print (s+0)*1024}" || echo 0)
-[ -z "$git_dir_size" ] && git_dir_size=0
-[ -z "$tracked_size" ] && tracked_size=0
-[ -z "$ignored_size" ] && ignored_size=0
-echo "git_dir_bytes:$git_dir_size"
-echo "tracked_bytes:$tracked_size"
-echo "ignored_bytes:$ignored_size"
-'`, remoteWorkDir)
+%s
+'`, remoteWorkDir, sizeSnippet)
 
 	res, err := c.Runner.RunSSH(node, shScript)
 	if err != nil {
@@ -528,6 +545,7 @@ func parseRemoteData(raw string) (*GitStatusInfo, map[string]int64, *WorkspaceSi
 	}
 	untrackedFiles := make(map[string]int64)
 	remoteSize := &WorkspaceSizeInfo{}
+	hasSizeSection := false
 
 	scanner := bufio.NewScanner(strings.NewReader(raw))
 	section := "header" // "header", "recent", "modified", "untracked", "size"
@@ -547,6 +565,7 @@ func parseRemoteData(raw string) (*GitStatusInfo, map[string]int64, *WorkspaceSi
 			continue
 		} else if line == "---AM_SIZE---" {
 			section = "size"
+			hasSizeSection = true
 			continue
 		}
 
@@ -615,6 +634,10 @@ func parseRemoteData(raw string) (*GitStatusInfo, map[string]int64, *WorkspaceSi
 				remoteSize.IgnoredSize = val
 			}
 		}
+	}
+
+	if !hasSizeSection {
+		return gitInfo, untrackedFiles, nil
 	}
 
 	// 若远程未单独上报 untracked_bytes，则从 untrackedFiles 累加

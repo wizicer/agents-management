@@ -105,6 +105,7 @@ func (m *StatusManager) Inspect(opts StatusOptions) error {
 	}
 
 	comparator := compare.New(m.Runner, m.WS, m.Cfg)
+	comparator.IncludeSize = opts.AllNodes
 	ledger, _ := m.Cfg.LoadLedger()
 
 	var reports []*NodeStatusReport
@@ -122,7 +123,7 @@ func (m *StatusManager) Inspect(opts StatusOptions) error {
 		return nil
 	}
 
-	m.printDashboard(reports, defaultNode)
+	m.printDashboard(reports, defaultNode, opts.AllNodes)
 	return nil
 }
 
@@ -154,7 +155,7 @@ func (m *StatusManager) inspectSingleNode(node string, isDefault bool, comp *com
 		report.AuthTrust = "not recorded in ledger"
 	}
 
-	if cmpRes.Size != nil {
+	if cmpRes.Size != nil && comp.IncludeSize {
 		report.LocalSize = &cmpRes.Size.Local
 		report.RemoteSize = &cmpRes.Size.Remote
 	}
@@ -215,7 +216,7 @@ func (m *StatusManager) inspectSingleNode(node string, isDefault bool, comp *com
 		report.RemoteUntracked = cmpRes.Untracked.RemoteOnlyCount
 	}
 
-	if cmpRes.Size != nil {
+	if cmpRes.Size != nil && comp.IncludeSize {
 		report.LocalSize = &cmpRes.Size.Local
 		report.RemoteSize = &cmpRes.Size.Remote
 	}
@@ -280,13 +281,13 @@ func (r *NodeStatusReport) CollectDifferences() []string {
 	return diffs
 }
 
-func (m *StatusManager) printDashboard(reports []*NodeStatusReport, defaultNode string) {
+func (m *StatusManager) printDashboard(reports []*NodeStatusReport, defaultNode string, showStorage bool) {
 	fmt.Println(strings.Repeat("=", 80))
 	fmt.Println("📊 Agents Management Status Dashboard")
 	fmt.Println(strings.Repeat("=", 80))
 	fmt.Printf("📁 Local Workspace:  %s (%s)\n", m.WS.RepoRoot, ui.Cyan(m.WS.RelPath))
 	fmt.Printf("🌿 Local Git Branch:  %s\n", ui.Bold(m.WS.Branch))
-	if len(reports) > 0 && reports[0].LocalSize != nil {
+	if showStorage && len(reports) > 0 && reports[0].LocalSize != nil {
 		fmt.Printf("💾 Local Storage:     %s\n", reports[0].LocalSize.FormatSummary())
 	}
 	if defaultNode != "" {
@@ -374,11 +375,11 @@ func (m *StatusManager) printDashboard(reports []*NodeStatusReport, defaultNode 
 
 		if r.LocalUntracked > 0 || r.RemoteUntracked > 0 {
 			localUntrackedStr := fmt.Sprintf("%d file(s)", r.LocalUntracked)
-			if r.LocalSize != nil && r.LocalSize.UntrackedSize > 0 {
+			if showStorage && r.LocalSize != nil && r.LocalSize.UntrackedSize > 0 {
 				localUntrackedStr += fmt.Sprintf(" (%s)", untracked.FormatBytes(r.LocalSize.UntrackedSize))
 			}
 			remoteUntrackedStr := fmt.Sprintf("%d file(s)", r.RemoteUntracked)
-			if r.RemoteSize != nil && r.RemoteSize.UntrackedSize > 0 {
+			if showStorage && r.RemoteSize != nil && r.RemoteSize.UntrackedSize > 0 {
 				remoteUntrackedStr += fmt.Sprintf(" (%s)", untracked.FormatBytes(r.RemoteSize.UntrackedSize))
 			}
 			fmt.Printf("   📦 Untracked:     Local: %s | Remote: %s\n",
@@ -386,7 +387,7 @@ func (m *StatusManager) printDashboard(reports []*NodeStatusReport, defaultNode 
 				ui.Yellow(remoteUntrackedStr))
 		}
 
-		if r.LocalSize != nil && r.RemoteSize != nil && r.WorkspaceExists {
+		if showStorage && r.LocalSize != nil && r.RemoteSize != nil && r.WorkspaceExists {
 			fmt.Printf("   💾 Storage Size:  Local:  %s\n", r.LocalSize.FormatSummary())
 			fmt.Printf("                     Remote: %s\n", r.RemoteSize.FormatSummary())
 		}

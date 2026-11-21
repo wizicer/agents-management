@@ -462,11 +462,11 @@ if (-not (Test-Path $p)) {
 Set-Location $p
 $b = git branch --show-current
 if (-not $b) { $b = "HEAD" }
-$c = git log -1 --format="%%%%H|||%%%%h|||%%%%s|||%%%%cI|||%%%%ct" HEAD
+$c = git log -1 --format="%%H|||%%h|||%%s|||%%cI|||%%ct" HEAD
 Write-Output $b
 Write-Output $c
 Write-Output "---AM_RECENT_COMMITS---"
-git log -50 --format="%%%%H" HEAD
+git log -50 --format="%%H" HEAD
 Write-Output "---AM_MODIFIED---"
 git -c core.quotepath=false status --porcelain | Where-Object { $_ -notmatch '^\?\? ' }
 Write-Output "---AM_UNTRACKED---"
@@ -519,11 +519,11 @@ fi
 cd "$d" || exit 1
 b=$(git branch --show-current 2>/dev/null)
 [ -z "$b" ] && b="HEAD"
-c=$(git log -1 --format="%%%%H|||%%%%h|||%%%%s|||%%%%cI|||%%%%ct" HEAD 2>/dev/null)
+c=$(git log -1 --format="%%H|||%%h|||%%s|||%%cI|||%%ct" HEAD 2>/dev/null)
 echo "$b"
 echo "$c"
 echo "---AM_RECENT_COMMITS---"
-git log -50 --format="%%%%H" HEAD 2>/dev/null || true
+git log -50 --format="%%H" HEAD 2>/dev/null || true
 echo "---AM_MODIFIED---"
 git -c core.quotepath=false status --porcelain 2>/dev/null | grep -v "^?? " || true
 echo "---AM_UNTRACKED---"

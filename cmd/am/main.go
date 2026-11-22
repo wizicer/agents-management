@@ -223,6 +223,7 @@ Options for 'list':
   --all                                   List all discovered system-wide directories and their Agent sessions
   --agent, --product <name>               Filter by specific Agent product ("Antigravity", "Codex", "Devin")
   -q, --query <kw>                        Filter sessions matching keyword (title, directory, session ID, agent)
+  --interactive, --tui                    Launch interactive TUI browser to inspect sessions and conversation turns
   --json                                  Output results in machine-readable JSON format
   -h, --help                              Show this help message
 
@@ -234,14 +235,16 @@ Options for 'grep':
   -m, --max-count <n>                     Max match snippets to display per session (default: 5)
   -C, --context <n>                       Character context length around match (default: 60)
   --agent, --product <name>               Filter by specific Agent product ("Antigravity", "Codex", "Devin")
+  --interactive, --tui                    Launch interactive TUI browser to navigate matches and expand clues
   --json                                  Output results in machine-readable JSON format
 
 Examples:
   am session                              # Show available session subcommands
   am session list                         # List Agent sessions for current workspace
   am ss                                   # Shortcut to list Agent sessions for current workspace
+  am ss --tui                             # Launch interactive TUI session browser
   am session grep "git commit"            # Search for keyword in current project's Agent sessions
-  am ss grep "auth token" --all           # Search for keyword across all sessions system-wide
+  am ss grep "auth token" --tui           # Interactively navigate keyword matches and expand clues
   am ss grep "error" -l                   # List only matching session names`
 
 const sessionGrepHelp = `Usage: am session grep [options] <keyword> [directory]
@@ -261,12 +264,14 @@ Options:
   -m, --max-count <n>                     Max match snippets to display per session (default: 5)
   -C, --context <n>                       Character context length around match (default: 60)
   --agent, --product <name>               Filter by specific Agent product ("Antigravity", "Codex", "Devin")
+  --interactive, --tui                    Launch interactive TUI browser to navigate matches and expand clues
   --json                                  Output results in machine-readable JSON format
   -h, --help                              Show this help message
 
 Examples:
   am session grep "git commit"            # Search keyword in current project's Agent sessions
   am ss grep "auth token" --all           # Search across all Agent sessions system-wide
+  am ss grep "commit" --interactive       # Interactively browse matches and expand upstream/downstream clues
   am ss grep "API_KEY" -m 10              # Show up to 10 matches per session
   am ss grep "bug" -l                     # List only matching session names
   am ss grep "diverged" --json            # Output machine-readable JSON`
@@ -2186,6 +2191,7 @@ func handleSessionShortcut(r *runner.Runner, args []string, globalHelp bool) {
 func executeSessionList(r *runner.Runner, args []string, globalHelp bool) {
 	var allDirs bool
 	var jsonOutput bool
+	var interactive bool
 	var productFilter string
 	var queryKeyword string
 	var positional []string
@@ -2199,6 +2205,8 @@ func executeSessionList(r *runner.Runner, args []string, globalHelp bool) {
 			allDirs = true
 		} else if arg == "--json" {
 			jsonOutput = true
+		} else if arg == "--interactive" || arg == "--tui" {
+			interactive = true
 		} else if arg == "--agent" || arg == "--product" {
 			if i+1 < len(args) {
 				productFilter = args[i+1]
@@ -2239,11 +2247,12 @@ func executeSessionList(r *runner.Runner, args []string, globalHelp bool) {
 
 	mgr := session.New(r, wsInfo)
 	opts := session.SessionOptions{
-		TargetDir: targetDir,
-		AllDirs:   allDirs,
-		Product:   productFilter,
-		Query:     queryKeyword,
-		JSON:      jsonOutput,
+		TargetDir:   targetDir,
+		AllDirs:     allDirs,
+		Product:     productFilter,
+		Query:       queryKeyword,
+		JSON:        jsonOutput,
+		Interactive: interactive,
 	}
 
 	if err := mgr.List(opts); err != nil {
@@ -2257,6 +2266,7 @@ func executeSessionGrep(r *runner.Runner, args []string, globalHelp bool) {
 	var jsonOutput bool
 	var listOnly bool
 	var caseSensitive bool
+	var interactive bool
 	var productFilter string
 	var maxCount int = 5
 	var contextLen int = 60
@@ -2271,6 +2281,8 @@ func executeSessionGrep(r *runner.Runner, args []string, globalHelp bool) {
 			allDirs = true
 		} else if arg == "--json" {
 			jsonOutput = true
+		} else if arg == "--interactive" || arg == "--tui" {
+			interactive = true
 		} else if arg == "-l" || arg == "--files-with-matches" {
 			listOnly = true
 		} else if arg == "-s" || arg == "--case-sensitive" {
@@ -2348,6 +2360,7 @@ func executeSessionGrep(r *runner.Runner, args []string, globalHelp bool) {
 		ContextLen:    contextLen,
 		ListOnly:      listOnly,
 		JSON:          jsonOutput,
+		Interactive:   interactive,
 	}
 
 	if err := mgr.Grep(opts); err != nil {

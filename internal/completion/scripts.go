@@ -321,6 +321,7 @@ _am() {
                         '(-a --all)'{-a,--all}'[Scan all active workspaces]' \
                         '(-p --product --agent)'{-p,--product,--agent}'[Filter by product (antigravity/codex/devin)]:product:(antigravity codex devin)' \
                         '(-q --query)'{-q,--query}'[Filter sessions by keyword]:query:' \
+                        '(--interactive --tui)'{--interactive,--tui}'[Interactive TUI session explorer]' \
                         '(--json)'--json'[Output in JSON format]' \
                         '1:directory:_files -/'
                     ;;
@@ -334,6 +335,7 @@ _am() {
                         '(-m --max-count)'{-m,--max-count}'[Max matches per session]:count:' \
                         '(-C --context)'{-C,--context}'[Context radius around match]:chars:' \
                         '(-p --product --agent)'{-p,--product,--agent}'[Filter by product (antigravity/codex/devin)]:product:(antigravity codex devin)' \
+                        '(--interactive --tui)'{--interactive,--tui}'[Interactive TUI session explorer]' \
                         '(--json)'--json'[Output in JSON format]' \
                         '1:keyword:' \
                         '2:directory:_files -/'
@@ -361,6 +363,7 @@ _am() {
                     '(-m --max-count)'{-m,--max-count}'[Max matches per session]:count:' \
                     '(-C --context)'{-C,--context}'[Context radius around match]:chars:' \
                     '(-p --product --agent)'{-p,--product,--agent}'[Filter by product (antigravity/codex/devin)]:product:(antigravity codex devin)' \
+                    '(--interactive --tui)'{--interactive,--tui}'[Interactive TUI session explorer]' \
                     '(--json)'--json'[Output in JSON format]' \
                     '1:keyword:' \
                     '2:directory:_files -/'
@@ -370,6 +373,7 @@ _am() {
                     '(-a --all)'{-a,--all}'[Scan all active workspaces]' \
                     '(-p --product --agent)'{-p,--product,--agent}'[Filter by product (antigravity/codex/devin)]:product:(antigravity codex devin)' \
                     '(-q --query)'{-q,--query}'[Filter sessions by keyword]:query:' \
+                    '(--interactive --tui)'{--interactive,--tui}'[Interactive TUI session explorer]' \
                     '(--json)'--json'[Output in JSON format]' \
                     '1:directory:_files -/'
             fi
@@ -630,7 +634,7 @@ _am_completion() {
             case "${words[2]}" in
             list|ls)
                 if [[ "$cur" == -* ]]; then
-                    COMPREPLY=($(compgen -W "-a --all -p --product --agent -q --query --json -h --help" -- "$cur"))
+                    COMPREPLY=($(compgen -W "-a --all -p --product --agent -q --query --interactive --tui --json -h --help" -- "$cur"))
                 elif [[ "$prev" == "-p" || "$prev" == "--product" || "$prev" == "--agent" ]]; then
                     COMPREPLY=($(compgen -W "antigravity codex devin" -- "$cur"))
                 else
@@ -639,7 +643,7 @@ _am_completion() {
                 ;;
             grep)
                 if [[ "$cur" == -* ]]; then
-                    COMPREPLY=($(compgen -W "-a --all -i --ignore-case -s --case-sensitive -l --files-with-matches -m --max-count -C --context -p --product --agent --json -h --help" -- "$cur"))
+                    COMPREPLY=($(compgen -W "-a --all -i --ignore-case -s --case-sensitive -l --files-with-matches -m --max-count -C --context -p --product --agent --interactive --tui --json -h --help" -- "$cur"))
                 elif [[ "$prev" == "-p" || "$prev" == "--product" || "$prev" == "--agent" ]]; then
                     COMPREPLY=($(compgen -W "antigravity codex devin" -- "$cur"))
                 else
@@ -652,7 +656,7 @@ _am_completion() {
     sessions|ss)
         if [[ "${words[2]}" == "grep" ]]; then
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=($(compgen -W "-a --all -i --ignore-case -s --case-sensitive -l --files-with-matches -m --max-count -C --context -p --product --agent --json -h --help" -- "$cur"))
+                COMPREPLY=($(compgen -W "-a --all -i --ignore-case -s --case-sensitive -l --files-with-matches -m --max-count -C --context -p --product --agent --interactive --tui --json -h --help" -- "$cur"))
             elif [[ "$prev" == "-p" || "$prev" == "--product" || "$prev" == "--agent" ]]; then
                 COMPREPLY=($(compgen -W "antigravity codex devin" -- "$cur"))
             else
@@ -660,7 +664,7 @@ _am_completion() {
             fi
         else
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=($(compgen -W "-a --all -p --product --agent -q --query --json -h --help" -- "$cur"))
+                COMPREPLY=($(compgen -W "-a --all -p --product --agent -q --query --interactive --tui --json -h --help" -- "$cur"))
             elif [[ "$prev" == "-p" || "$prev" == "--product" || "$prev" == "--agent" ]]; then
                 COMPREPLY=($(compgen -W "antigravity codex devin" -- "$cur"))
             else

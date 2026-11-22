@@ -26,6 +26,7 @@ type GrepOptions struct {
 	ContextLen    int    // 匹配词前后的上下文长度 (默认 60 字符)
 	ListOnly      bool   // 仅列出匹配的会话概要 (-l)
 	JSON          bool   // JSON 格式化输出
+	Interactive   bool   // 是否进入交互式 TUI 浏览模式 (--interactive / --tui)
 }
 
 // SnippetMatch 记录单条命中的行号与提取出的代码/对话片段
@@ -185,7 +186,12 @@ func (m *SessionManager) Grep(opts GrepOptions) error {
 		return report.Matches[i].Title < report.Matches[j].Title
 	})
 
-	// 5. 格式化输出
+	// 5. 若指定交互式 TUI 模式，启动交互浏览
+	if opts.Interactive {
+		return RunTUI(report, opts)
+	}
+
+	// 6. 格式化输出
 	if opts.JSON {
 		encoder := json.NewEncoder(os.Stdout)
 		encoder.SetIndent("", "  ")

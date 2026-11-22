@@ -45,8 +45,9 @@ type SessionOptions struct {
 	TargetDir string // 目标工程路径 (为空则默认为当前工程，若是 --all 则忽略)
 	AllDirs   bool   // 是否扫描并输出全部工程目录
 	Product   string // 过滤特定 Agent ("Codex", "Antigravity", "Devin")
-	Query     string // 关键词搜索 (标题、ID、目录、Agent)
-	JSON      bool   // JSON 格式化输出
+	Query       string // 关键词搜索 (标题、ID、目录、Agent)
+	JSON        bool   // JSON 格式化输出
+	Interactive bool   // 是否进入交互式 TUI 浏览模式 (--interactive / --tui)
 }
 
 // SessionManager 提供本地只读会话检索与聚合
@@ -167,6 +168,55 @@ func (m *SessionManager) List(opts SessionOptions) error {
 				}
 			}
 		}
+	}
+
+	if opts.Interactive {
+		var matches []SessionMatch
+		for _, s := range rawReport.Sessions {
+			if prodFilter != "" && strings.ToLower(s.Product) != prodFilter {
+				continue
+			}
+			if !opts.AllDirs && targetDir != "" {
+				matched := false
+				for _, d := range s.Directories {
+					if normalizeDir(d) == targetDir {
+						matched = true
+						break
+					}
+				}
+				if !matched {
+					continue
+				}
+			}
+			sm := SessionMatch{
+				Product:     s.Product,
+				ID:          s.ID,
+				Title:       s.Title,
+				Directories: s.Directories,
+				UpdatedAt:   s.UpdatedAt,
+			}
+			if s.UpdatedAt > 0 {
+				sm.TimeStr = formatSessionTime(s.UpdatedAt)
+			}
+			matches = append(matches, sm)
+		}
+		sort.Slice(matches, func(i, j int) bool {
+			if matches[i].UpdatedAt != matches[j].UpdatedAt {
+				return matches[i].UpdatedAt > matches[j].UpdatedAt
+			}
+			return matches[i].Title < matches[j].Title
+		})
+		rep := GrepReport{
+			TargetDir:       targetDir,
+			AllDirs:         opts.AllDirs,
+			SessionsScanned: len(matches),
+			SessionsMatched: len(matches),
+			Matches:         matches,
+		}
+		return RunTUI(rep, GrepOptions{
+			TargetDir: targetDir,
+			AllDirs:   opts.AllDirs,
+		})
 	}
 
 	return printSessionsOutput(dirGroups, targetDir, opts)

@@ -167,7 +167,9 @@ _am() {
                         '(-i --with-ignored)'{-i,--with-ignored}'[Additionally pack gitignored files]' \
                         '(--purge)'--purge'[Permanently delete local contents instead of Trash]' \
                         '(-f --force)'{-f,--force}'[Bypass remote/dirty-tree pre-flight checks]' \
-                        '(--dry-run)'--dry-run'[Preview archive plan without modifying files]'
+                        '(--tui --interactive)'{--tui,--interactive}'[Launch interactive TUI archive manager]' \
+                        '(--dry-run)'--dry-run'[Preview archive plan without modifying files]' \
+                        '1:subcommand:(tui)'
                     ;;
                 unarchive|unbundle)
                     _arguments \
@@ -176,6 +178,7 @@ _am() {
                         '(-l --list)'{-l,--list}'[List available archived versions]' \
                         '(--delete-bundle)'--delete-bundle'[Delete bundle after restore]' \
                         '(-f --force)'{-f,--force}'[Overwrite non-empty target directory]' \
+                        '(--tui --interactive)'{--tui,--interactive}'[Launch interactive TUI archive manager]' \
                         '(--dry-run)'--dry-run'[Preview unarchive plan without modifying files]' \
                         '1:rel-path:'
                     ;;
@@ -537,12 +540,14 @@ _am_completion() {
             ;;
         archive|bundle)
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=($(compgen -W "-i --with-ignored --purge -f --force --dry-run -h --help" -- "$cur"))
+                COMPREPLY=($(compgen -W "-i --with-ignored --purge -f --force --tui --interactive --dry-run -h --help" -- "$cur"))
+            else
+                COMPREPLY=($(compgen -W "tui" -- "$cur"))
             fi
             ;;
         unarchive|unbundle)
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=($(compgen -W "--from -l --list --delete-bundle -f --force --dry-run -h --help" -- "$cur"))
+                COMPREPLY=($(compgen -W "--from -l --list --delete-bundle -f --force --tui --interactive --dry-run -h --help" -- "$cur"))
             else
                 COMPREPLY=($(compgen -d -- "$cur"))
             fi

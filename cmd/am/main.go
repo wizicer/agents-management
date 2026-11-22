@@ -623,10 +623,14 @@ Examples:
 
 const gitArchiveHelp = `Usage: am git archive [options]
        am git bundle [options]
+       am git archive tui
 
 Archive an inactive Git repository into a verifiable timestamped git bundle under ~/OneDrive/Backup/git
 (override via AM_ARCHIVE_DIR), then clean local contents into System Trash while preserving the empty
 last-level directory.
+
+Subcommands:
+  tui                    Launch interactive TUI manager to inspect, verify, restore, or trash archives
 
 Pre-flight Checks:
   1. All workspace-associated remote nodes must be reachable and have NO workspace copy remaining (e.g. evacuated).
@@ -636,6 +640,7 @@ Options:
   --with-ignored, -i     Additionally pack gitignored files into a companion <ts>.ignored.tar.gz
   --purge                Permanently delete local contents instead of moving to System Trash (still preserves empty dir)
   -f, --force            Bypass remote/dirty-tree pre-flight checks
+  --tui, --interactive   Launch interactive TUI archive manager (same as 'am git archive tui')
   --dry-run              Preview archive plan without creating bundle or deleting local files
   -h, --help             Show this help message
 
@@ -644,6 +649,7 @@ Aliases:
 
 Examples:
   am git archive                         # Verify remotes & clean tree, bundle to OneDrive, move local to Trash
+  am git archive tui                     # Open interactive archive manager (auto-focuses current project if archived)
   am git archive --with-ignored          # Also back up gitignored files (.env, data, etc.)
   am git archive --purge                 # Permanently delete local contents after verifying bundle`
 
@@ -661,6 +667,7 @@ Options:
   -l, --list             List available archived repositories or timestamped versions
   --delete-bundle        Delete the archived snapshot from OneDrive after successful restore
   -f, --force            Overwrite target directory contents if non-empty
+  --tui, --interactive   Launch interactive TUI archive manager
   --dry-run              Preview restoration plan without modifying disk
   -h, --help             Show this help message
 
@@ -1775,12 +1782,15 @@ func handleArchive(r *runner.Runner, cfg *config.Manager, args []string, globalH
 	var purge bool
 	var withIgnored bool
 	var dryRun bool
+	var tuiMode bool
 
 	for _, arg := range args {
 		switch arg {
 		case "-h", "--help":
 			fmt.Println(gitArchiveHelp)
 			os.Exit(0)
+		case "tui", "--tui", "--interactive":
+			tuiMode = true
 		case "-f", "--force":
 			force = true
 		case "--purge", "--permanent":
@@ -1794,12 +1804,24 @@ func handleArchive(r *runner.Runner, cfg *config.Manager, args []string, globalH
 				fmt.Fprintf(os.Stderr, "Error: unknown flag %q for 'am git archive'\n\n%s\n", arg, gitArchiveHelp)
 				os.Exit(1)
 			}
+			fmt.Fprintf(os.Stderr, "Error: unknown subcommand %q for 'am git archive'\n\n%s\n", arg, gitArchiveHelp)
+			os.Exit(1)
 		}
 	}
 
 	if globalHelp {
 		fmt.Println(gitArchiveHelp)
 		os.Exit(0)
+	}
+
+	if tuiMode {
+		ws, _ := workspace.DetectContext()
+		mgr := archive.New(r, ws, cfg)
+		if err := mgr.RunArchiveTUI(); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		return
 	}
 
 	ws, err := workspace.DetectContext()
@@ -1832,6 +1854,7 @@ func handleUnarchive(r *runner.Runner, cfg *config.Manager, args []string, globa
 	var deleteBundle bool
 	var force bool
 	var dryRun bool
+	var tuiMode bool
 	var positional []string
 
 	for i := 0; i < len(args); i++ {
@@ -1839,6 +1862,8 @@ func handleUnarchive(r *runner.Runner, cfg *config.Manager, args []string, globa
 		if arg == "-h" || arg == "--help" || globalHelp {
 			fmt.Println(gitUnarchiveHelp)
 			os.Exit(0)
+		} else if arg == "--tui" || arg == "--interactive" {
+			tuiMode = true
 		} else if arg == "-l" || arg == "--list" {
 			listOnly = true
 		} else if arg == "--delete-bundle" {
@@ -1870,6 +1895,13 @@ func handleUnarchive(r *runner.Runner, cfg *config.Manager, args []string, globa
 	ws, _ := workspace.DetectContext()
 
 	mgr := archive.New(r, ws, cfg)
+	if tuiMode {
+		if err := mgr.RunArchiveTUI(); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		return
+	}
 	opts := archive.UnarchiveOptions{
 		TargetRelPath: targetRelPath,
 		From:          fromTS,

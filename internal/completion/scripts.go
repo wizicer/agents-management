@@ -35,7 +35,7 @@ _am_commands() {
         'node:Manage registered counterpart nodes and SSH authorization'
         'grant:Grant node A permission to access node B'
         'revoke:Revoke node A access to node B'
-        'session:Manage and inspect AI Agent sessions (Antigravity, Codex, Devin)'
+        'session:Manage and inspect AI Agent sessions (subcommands: list, grep)'
         'sessions:List AI Agent sessions (shortcut for am session list)'
         'ss:List AI Agent sessions (shortcut for am session list)'
         'install:Install am CLI shell completions and configuration'
@@ -310,6 +310,7 @@ _am() {
                 session_cmds=(
                     'list:List AI Agent sessions for current workspace or specified directory'
                     'ls:Alias for list'
+                    'grep:Search for keyword across Agent session transcripts and messages'
                 )
                 _describe -t session_cmds 'subcommand' session_cmds
             else
@@ -323,6 +324,20 @@ _am() {
                         '(--json)'--json'[Output in JSON format]' \
                         '1:directory:_files -/'
                     ;;
+                grep)
+                    _arguments \
+                        $global_opts \
+                        '(-a --all)'{-a,--all}'[Search across all active workspaces]' \
+                        '(-i --ignore-case)'{-i,--ignore-case}'[Case-insensitive matching]' \
+                        '(-s --case-sensitive)'{-s,--case-sensitive}'[Case-sensitive matching]' \
+                        '(-l --files-with-matches)'{-l,--files-with-matches}'[Only print matching session summary]' \
+                        '(-m --max-count)'{-m,--max-count}'[Max matches per session]:count:' \
+                        '(-C --context)'{-C,--context}'[Context radius around match]:chars:' \
+                        '(-p --product --agent)'{-p,--product,--agent}'[Filter by product (antigravity/codex/devin)]:product:(antigravity codex devin)' \
+                        '(--json)'--json'[Output in JSON format]' \
+                        '1:keyword:' \
+                        '2:directory:_files -/'
+                    ;;
                 esac
             fi
             ;;
@@ -332,16 +347,32 @@ _am() {
                 ss_cmds=(
                     'list:List AI Agent sessions'
                     'ls:Alias for list'
+                    'grep:Search for keyword across Agent sessions'
                 )
                 _describe -t ss_cmds 'subcommand' ss_cmds
             fi
-            _arguments \
-                $global_opts \
-                '(-a --all)'{-a,--all}'[Scan all active workspaces]' \
-                '(-p --product --agent)'{-p,--product,--agent}'[Filter by product (antigravity/codex/devin)]:product:(antigravity codex devin)' \
-                '(-q --query)'{-q,--query}'[Filter sessions by keyword]:query:' \
-                '(--json)'--json'[Output in JSON format]' \
-                '1:directory:_files -/'
+            if [[ "$words[2]" == "grep" ]]; then
+                _arguments \
+                    $global_opts \
+                    '(-a --all)'{-a,--all}'[Search across all active workspaces]' \
+                    '(-i --ignore-case)'{-i,--ignore-case}'[Case-insensitive matching]' \
+                    '(-s --case-sensitive)'{-s,--case-sensitive}'[Case-sensitive matching]' \
+                    '(-l --files-with-matches)'{-l,--files-with-matches}'[Only print matching session summary]' \
+                    '(-m --max-count)'{-m,--max-count}'[Max matches per session]:count:' \
+                    '(-C --context)'{-C,--context}'[Context radius around match]:chars:' \
+                    '(-p --product --agent)'{-p,--product,--agent}'[Filter by product (antigravity/codex/devin)]:product:(antigravity codex devin)' \
+                    '(--json)'--json'[Output in JSON format]' \
+                    '1:keyword:' \
+                    '2:directory:_files -/'
+            else
+                _arguments \
+                    $global_opts \
+                    '(-a --all)'{-a,--all}'[Scan all active workspaces]' \
+                    '(-p --product --agent)'{-p,--product,--agent}'[Filter by product (antigravity/codex/devin)]:product:(antigravity codex devin)' \
+                    '(-q --query)'{-q,--query}'[Filter sessions by keyword]:query:' \
+                    '(--json)'--json'[Output in JSON format]' \
+                    '1:directory:_files -/'
+            fi
             ;;
         completion)
             _arguments \
@@ -594,7 +625,7 @@ _am_completion() {
         ;;
     session)
         if [ $cword -eq 2 ]; then
-            COMPREPLY=($(compgen -W "list ls -h --help" -- "$cur"))
+            COMPREPLY=($(compgen -W "list ls grep -h --help" -- "$cur"))
         elif [ $cword -ge 3 ]; then
             case "${words[2]}" in
             list|ls)
@@ -606,16 +637,35 @@ _am_completion() {
                     COMPREPLY=($(compgen -d -- "$cur"))
                 fi
                 ;;
+            grep)
+                if [[ "$cur" == -* ]]; then
+                    COMPREPLY=($(compgen -W "-a --all -i --ignore-case -s --case-sensitive -l --files-with-matches -m --max-count -C --context -p --product --agent --json -h --help" -- "$cur"))
+                elif [[ "$prev" == "-p" || "$prev" == "--product" || "$prev" == "--agent" ]]; then
+                    COMPREPLY=($(compgen -W "antigravity codex devin" -- "$cur"))
+                else
+                    COMPREPLY=($(compgen -d -- "$cur"))
+                fi
+                ;;
             esac
         fi
         ;;
     sessions|ss)
-        if [[ "$cur" == -* ]]; then
-            COMPREPLY=($(compgen -W "-a --all -p --product --agent -q --query --json -h --help" -- "$cur"))
-        elif [[ "$prev" == "-p" || "$prev" == "--product" || "$prev" == "--agent" ]]; then
-            COMPREPLY=($(compgen -W "antigravity codex devin" -- "$cur"))
+        if [[ "${words[2]}" == "grep" ]]; then
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "-a --all -i --ignore-case -s --case-sensitive -l --files-with-matches -m --max-count -C --context -p --product --agent --json -h --help" -- "$cur"))
+            elif [[ "$prev" == "-p" || "$prev" == "--product" || "$prev" == "--agent" ]]; then
+                COMPREPLY=($(compgen -W "antigravity codex devin" -- "$cur"))
+            else
+                COMPREPLY=($(compgen -d -- "$cur"))
+            fi
         else
-            COMPREPLY=($(compgen -W "list ls" -- "$cur") $(compgen -d -- "$cur"))
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "-a --all -p --product --agent -q --query --json -h --help" -- "$cur"))
+            elif [[ "$prev" == "-p" || "$prev" == "--product" || "$prev" == "--agent" ]]; then
+                COMPREPLY=($(compgen -W "antigravity codex devin" -- "$cur"))
+            else
+                COMPREPLY=($(compgen -W "list ls grep" -- "$cur") $(compgen -d -- "$cur"))
+            fi
         fi
         ;;
     completion)

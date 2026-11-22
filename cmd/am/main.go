@@ -208,29 +208,68 @@ const sessionHelp = `Usage: am session <subcommand> [arguments] [options]
 Inspect which AI Agent sessions (Antigravity, Codex, Devin) have operated on projects.
 
 Subcommands:
-  list, ls [directory] [options]   List AI Agent sessions for current workspace or specified directory
+  list, ls [directory] [options]          List AI Agent sessions for current workspace or specified directory
+  grep [options] <keyword> [directory]    Search for keyword across Agent session transcripts and messages
 
 Shortcuts:
-  am ss [options]                  Shortcut for 'am session list'
-  am sessions [options]            Shortcut for 'am session list'
-  am ss <subcommand>               Shortcut for 'am session <subcommand>'
+  am ss [options]                         Shortcut for 'am session list'
+  am sessions [options]                   Shortcut for 'am session list'
+  am ss <subcommand>                      Shortcut for 'am session <subcommand>' (e.g. am ss grep <kw>)
 
 Arguments:
-  [directory]                      Project directory to inspect (default: current workspace repository root)
+  [directory]                             Project directory to inspect (default: current workspace repository root)
 
 Options for 'list':
-  --all                            List all discovered system-wide directories and their Agent sessions
-  --agent, --product <name>        Filter by specific Agent product ("Antigravity", "Codex", "Devin")
-  -q, --query <kw>                 Filter sessions matching keyword (title, directory, session ID, agent)
-  --json                           Output results in machine-readable JSON format
-  -h, --help                       Show this help message
+  --all                                   List all discovered system-wide directories and their Agent sessions
+  --agent, --product <name>               Filter by specific Agent product ("Antigravity", "Codex", "Devin")
+  -q, --query <kw>                        Filter sessions matching keyword (title, directory, session ID, agent)
+  --json                                  Output results in machine-readable JSON format
+  -h, --help                              Show this help message
+
+Options for 'grep':
+  -a, --all                               Search across all sessions in all project directories
+  -i, --ignore-case                       Perform case-insensitive matching (default)
+  -s, --case-sensitive                    Perform case-sensitive matching
+  -l, --files-with-matches                Only print matching session summary without snippets
+  -m, --max-count <n>                     Max match snippets to display per session (default: 5)
+  -C, --context <n>                       Character context length around match (default: 60)
+  --agent, --product <name>               Filter by specific Agent product ("Antigravity", "Codex", "Devin")
+  --json                                  Output results in machine-readable JSON format
 
 Examples:
-  am session                       # Show available session subcommands
-  am session list                  # List Agent sessions for current workspace
-  am ss                            # Shortcut to list Agent sessions for current workspace
-  am ss --all                      # List all Agent sessions across all workspaces
-  am ss --agent Antigravity        # Filter sessions by Agent product`
+  am session                              # Show available session subcommands
+  am session list                         # List Agent sessions for current workspace
+  am ss                                   # Shortcut to list Agent sessions for current workspace
+  am session grep "git commit"            # Search for keyword in current project's Agent sessions
+  am ss grep "auth token" --all           # Search for keyword across all sessions system-wide
+  am ss grep "error" -l                   # List only matching session names`
+
+const sessionGrepHelp = `Usage: am session grep [options] <keyword> [directory]
+       am ss grep [options] <keyword> [directory]
+
+Search for a keyword across Agent session transcripts, messages, and conversation logs.
+
+Arguments:
+  <keyword>                               Search keyword or phrase (required)
+  [directory]                             Project directory to inspect (default: current workspace repository root)
+
+Options:
+  -a, --all                               Search across all sessions in all project directories
+  -i, --ignore-case                       Perform case-insensitive matching (default)
+  -s, --case-sensitive                    Perform case-sensitive matching
+  -l, --files-with-matches                Only print matching session summary without snippets
+  -m, --max-count <n>                     Max match snippets to display per session (default: 5)
+  -C, --context <n>                       Character context length around match (default: 60)
+  --agent, --product <name>               Filter by specific Agent product ("Antigravity", "Codex", "Devin")
+  --json                                  Output results in machine-readable JSON format
+  -h, --help                              Show this help message
+
+Examples:
+  am session grep "git commit"            # Search keyword in current project's Agent sessions
+  am ss grep "auth token" --all           # Search across all Agent sessions system-wide
+  am ss grep "API_KEY" -m 10              # Show up to 10 matches per session
+  am ss grep "bug" -l                     # List only matching session names
+  am ss grep "diverged" --json            # Output machine-readable JSON`
 
 const nodeHelp = `Usage: am node <subcommand> [arguments] [options]
 
@@ -875,6 +914,10 @@ func printHelp(args []string) {
 	case "restore":
 		fmt.Println(gitRestoreHelp)
 	case "session", "sessions", "ss":
+		if len(subArgs) > 0 && subArgs[0] == "grep" {
+			fmt.Println(sessionGrepHelp)
+			return
+		}
 		fmt.Println(sessionHelp)
 	case "ssh":
 		fmt.Println(sshHelp)
@@ -2103,6 +2146,8 @@ func handleSession(r *runner.Runner, args []string, globalHelp bool) {
 	switch subCmd {
 	case "list", "ls":
 		executeSessionList(r, subArgs, false)
+	case "grep":
+		executeSessionGrep(r, subArgs, false)
 	default:
 		fmt.Fprintf(os.Stderr, "Error: unknown session subcommand %q\n\n%s\n", subCmd, sessionHelp)
 		os.Exit(1)
@@ -2129,6 +2174,8 @@ func handleSessionShortcut(r *runner.Runner, args []string, globalHelp bool) {
 	switch subCmd {
 	case "list", "ls":
 		executeSessionList(r, args[1:], false)
+	case "grep":
+		executeSessionGrep(r, args[1:], false)
 	default:
 		// am ss [cmd] / am sessions [cmd]: 若不是已知子命令，作为 am session list 的参数透明透传
 		// 例如 am ss --all, am ss -q keyword, am ss /path/to/project
@@ -2200,6 +2247,110 @@ func executeSessionList(r *runner.Runner, args []string, globalHelp bool) {
 	}
 
 	if err := mgr.List(opts); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func executeSessionGrep(r *runner.Runner, args []string, globalHelp bool) {
+	var allDirs bool
+	var jsonOutput bool
+	var listOnly bool
+	var caseSensitive bool
+	var productFilter string
+	var maxCount int = 5
+	var contextLen int = 60
+	var positional []string
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "-h" || arg == "--help" || globalHelp {
+			fmt.Println(sessionGrepHelp)
+			os.Exit(0)
+		} else if arg == "--all" || arg == "-a" {
+			allDirs = true
+		} else if arg == "--json" {
+			jsonOutput = true
+		} else if arg == "-l" || arg == "--files-with-matches" {
+			listOnly = true
+		} else if arg == "-s" || arg == "--case-sensitive" {
+			caseSensitive = true
+		} else if arg == "-i" || arg == "--ignore-case" {
+			caseSensitive = false
+		} else if arg == "-m" || arg == "--max-count" {
+			if i+1 < len(args) {
+				if n, err := strconv.Atoi(args[i+1]); err == nil && n > 0 {
+					maxCount = n
+				}
+				i++
+			}
+		} else if strings.HasPrefix(arg, "--max-count=") {
+			parts := strings.SplitN(arg, "=", 2)
+			if n, err := strconv.Atoi(parts[1]); err == nil && n > 0 {
+				maxCount = n
+			}
+		} else if arg == "-C" || arg == "--context" {
+			if i+1 < len(args) {
+				if n, err := strconv.Atoi(args[i+1]); err == nil && n > 0 {
+					contextLen = n
+				}
+				i++
+			}
+		} else if strings.HasPrefix(arg, "--context=") {
+			parts := strings.SplitN(arg, "=", 2)
+			if n, err := strconv.Atoi(parts[1]); err == nil && n > 0 {
+				contextLen = n
+			}
+		} else if arg == "--agent" || arg == "--product" {
+			if i+1 < len(args) {
+				productFilter = args[i+1]
+				i++
+			}
+		} else if strings.HasPrefix(arg, "--agent=") || strings.HasPrefix(arg, "--product=") {
+			parts := strings.SplitN(arg, "=", 2)
+			productFilter = parts[1]
+		} else if !strings.HasPrefix(arg, "-") {
+			positional = append(positional, arg)
+		}
+	}
+
+	if len(positional) == 0 {
+		fmt.Fprintf(os.Stderr, "Error: missing search keyword.\n\n%s\n", sessionGrepHelp)
+		os.Exit(1)
+	}
+
+	keyword := positional[0]
+	var targetDir string
+	if len(positional) > 1 {
+		targetDir = positional[1]
+	}
+
+	var wsInfo *workspace.Info
+	if targetDir == "" && !allDirs {
+		ws, err := workspace.DetectContext()
+		if err == nil {
+			wsInfo = ws
+			targetDir = ws.RepoRoot
+		} else {
+			cwd, _ := os.Getwd()
+			targetDir = cwd
+		}
+	}
+
+	mgr := session.New(r, wsInfo)
+	opts := session.GrepOptions{
+		Keyword:       keyword,
+		TargetDir:     targetDir,
+		AllDirs:       allDirs,
+		Product:       productFilter,
+		CaseSensitive: caseSensitive,
+		MaxCount:      maxCount,
+		ContextLen:    contextLen,
+		ListOnly:      listOnly,
+		JSON:          jsonOutput,
+	}
+
+	if err := mgr.Grep(opts); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}

@@ -762,6 +762,7 @@ Arguments:
 Git Mode Options:
   -b, --branch <name>    Branch to pull (defaults to current branch: HEAD)
   --rebase               Use rebase instead of fast-forward merge
+  -f, --force            Force pull rewritten remote history (force-pushes remote to bare and hard-resets local branch; requires clean local tracked tree)
 
 File / Transfer Options (for -u and -i):
   --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
@@ -3134,6 +3135,7 @@ func handleTransfer(r *runner.Runner, cfg *config.Manager, direction string, arg
 		opts := syncer.PullOptions{
 			Branch: branch,
 			Rebase: rebase,
+			Force:  gitForce,
 		}
 		if err := s.Pull(targetNode, opts); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)

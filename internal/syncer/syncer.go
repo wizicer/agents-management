@@ -22,6 +22,7 @@ type PushOptions struct {
 type PullOptions struct {
 	Branch string
 	Rebase bool
+	Force  bool
 }
 
 // Syncer 提供 Git 增量推送与拉取的业务协调器
@@ -251,6 +252,14 @@ func (s *Syncer) Pull(node string, opts PullOptions) error {
 		branch = s.WS.Branch
 	}
 
+	// 0. 强制拉取门禁：防止 git reset --hard 误删本地已跟踪但未提交的改动
+	if opts.Force {
+		statusRes, statusErr := s.Runner.RunLocal(s.WS.RepoRoot, "git", "status", "--porcelain", "--untracked-files=no")
+		if statusErr == nil && strings.TrimSpace(statusRes.Stdout) != "" {
+			return fmt.Errorf("cannot force-pull while local workspace has uncommitted tracked changes:\n%s\n💡 Commit or stash local changes before running 'am pull -f'", statusRes.Stdout)
+		}
+	}
+
 	// 1. 探测远端操作系统环境
 	env, err := s.Runner.DetectNodeEnv(node)
 	if err != nil {
@@ -258,7 +267,7 @@ func (s *Syncer) Pull(node string, opts PullOptions) error {
 	}
 
 	// 2. 将远端实际工作区中的最新提交同步到远端 Bare 仓库
-	if err := s.syncRemoteWorkspaceToBare(node, branch, env); err != nil {
+	if err := s.syncRemoteWorkspaceToBare(node, branch, env, opts.Force); err != nil {
 		return err
 	}
 
@@ -283,7 +292,21 @@ func (s *Syncer) Pull(node string, opts PullOptions) error {
 		return fmt.Errorf("git fetch from %s failed: %w", node, fetchErr)
 	}
 
-	// 4. 本地合并
+	// 4. 本地合并或强制重置对齐远端历史
+	if opts.Force {
+		if !s.Runner.Quiet {
+			fmt.Printf("🔄 Force-resetting local branch %q to match remote history on %s...\n", branch, node)
+		}
+		resetRes, resetErr := s.Runner.RunLocal(s.WS.RepoRoot, "git", "reset", "--hard", "FETCH_HEAD")
+		if resetErr != nil {
+			return fmt.Errorf("failed to force-reset local workspace to %s:\n%s\n%w", node, resetRes.Stderr, resetErr)
+		}
+		if !s.Runner.Quiet {
+			fmt.Printf("✅ Local workspace forcefully aligned with %s.\n", node)
+		}
+		return nil
+	}
+
 	var mergeArgs []string
 	if opts.Rebase {
 		mergeArgs = []string{"rebase", "FETCH_HEAD"}
@@ -334,7 +357,7 @@ func (s *Syncer) pullColdStartClone(node string, opts PullOptions) error {
 	}
 
 	// 4. 将远端工作区最新提交同步到远端 Bare 仓库
-	if err := s.syncRemoteWorkspaceToBare(node, branch, env); err != nil {
+	if err := s.syncRemoteWorkspaceToBare(node, branch, env, false); err != nil {
 		return err
 	}
 
@@ -500,20 +523,24 @@ func (s *Syncer) detectRemoteBranchWindows(node string) (string, error) {
 }
 
 // syncRemoteWorkspaceToBare 在从远端拉取前，将远端工作区中的最新提交同步推送至远端 Bare 仓库
-func (s *Syncer) syncRemoteWorkspaceToBare(node, branch string, env *runner.NodeEnv) error {
+func (s *Syncer) syncRemoteWorkspaceToBare(node, branch string, env *runner.NodeEnv, force bool) error {
 	if env.IsWindows {
-		return s.syncRemoteWorkspaceToBareWindows(node, branch)
+		return s.syncRemoteWorkspaceToBareWindows(node, branch, force)
 	}
-	return s.syncRemoteWorkspaceToBarePOSIX(node, branch)
+	return s.syncRemoteWorkspaceToBarePOSIX(node, branch, force)
 }
 
-func (s *Syncer) syncRemoteWorkspaceToBarePOSIX(node, branch string) error {
+func (s *Syncer) syncRemoteWorkspaceToBarePOSIX(node, branch string, force bool) error {
 	remoteBare := fmt.Sprintf("~/Works/.bare/%s.git", s.WS.RelPath)
 	remoteWorkDir := fmt.Sprintf("~/Works/%s", s.WS.RelPath)
 
 	var pushRef string
 	if branch != "" {
 		pushRef = " " + branch
+	}
+	forceFlag := ""
+	if force {
+		forceFlag = "--force "
 	}
 
 	if !s.Runner.Quiet {
@@ -525,7 +552,7 @@ func (s *Syncer) syncRemoteWorkspaceToBarePOSIX(node, branch string) error {
 		"if [ -d %s ]; then "+
 			"if [ -n \"$(cd %s && git status --porcelain 2>/dev/null)\" ]; then echo '__AM_DIRTY__'; fi; "+
 			"mkdir -p %s && [ ! -d %s/objects ] && git init --bare %s >/dev/null 2>&1; "+
-			"cd %s && git push %s%s; "+
+			"cd %s && git push %s%s%s; "+
 			"elif [ -d %s ]; then "+
 			"echo '__AM_BARE_ONLY__'; "+
 			"else "+
@@ -533,7 +560,7 @@ func (s *Syncer) syncRemoteWorkspaceToBarePOSIX(node, branch string) error {
 			"fi",
 		remoteWorkDir, remoteWorkDir,
 		remoteBare, remoteBare, remoteBare,
-		remoteWorkDir, remoteBare, pushRef,
+		remoteWorkDir, forceFlag, remoteBare, pushRef,
 		remoteBare,
 	)
 
@@ -559,7 +586,7 @@ func (s *Syncer) syncRemoteWorkspaceToBarePOSIX(node, branch string) error {
 	return nil
 }
 
-func (s *Syncer) syncRemoteWorkspaceToBareWindows(node, branch string) error {
+func (s *Syncer) syncRemoteWorkspaceToBareWindows(node, branch string, force bool) error {
 	relPath := s.WS.RelPath
 	psBarePath := fmt.Sprintf("C:/Works/.bare/%s.git", relPath)
 	psWorkDir := fmt.Sprintf("C:/Works/%s", relPath)
@@ -585,8 +612,12 @@ func (s *Syncer) syncRemoteWorkspaceToBareWindows(node, branch string) error {
 		if branch != "" {
 			pushRef = " " + branch
 		}
-		pushCmd := fmt.Sprintf("powershell -NoProfile -Command \"if (-not (Test-Path '%s')) { New-Item -ItemType Directory -Force -Path '%s' | Out-Null; git init --bare '%s' | Out-Null }; Set-Location '%s'; git push '%s'%s\"",
-			psBarePath, psBarePath, psBarePath, psWorkDir, psBarePath, pushRef)
+		forceFlag := ""
+		if force {
+			forceFlag = "--force "
+		}
+		pushCmd := fmt.Sprintf("powershell -NoProfile -Command \"if (-not (Test-Path '%s')) { New-Item -ItemType Directory -Force -Path '%s' | Out-Null; git init --bare '%s' | Out-Null }; Set-Location '%s'; git push %s'%s'%s\"",
+			psBarePath, psBarePath, psBarePath, psWorkDir, forceFlag, psBarePath, pushRef)
 		if pushRes, pushErr := s.Runner.RunSSH(node, pushCmd); pushErr != nil {
 			errStr := strings.TrimSpace(pushRes.Stderr + " " + pushRes.Stdout)
 			if strings.Contains(errStr, "src refspec") || strings.Contains(errStr, "unknown revision") {

@@ -141,3 +141,30 @@ func TestColdStartCloneRemovesOrigin(t *testing.T) {
 		t.Fatalf("expected empty remotes after cleanup, got %q", resAfter.Stdout)
 	}
 }
+
+func TestForcePullBlockedWhenLocalDirty(t *testing.T) {
+	repoDir := t.TempDir()
+	r := runner.New(false, true)
+	if _, err := r.RunLocal(repoDir, "git", "init", "-b", "main"); err != nil {
+		t.Skip("git not available")
+	}
+	_ = os.WriteFile(filepath.Join(repoDir, "file.txt"), []byte("v1\n"), 0644)
+	_, _ = r.RunLocal(repoDir, "git", "config", "user.name", "TestUser")
+	_, _ = r.RunLocal(repoDir, "git", "config", "user.email", "test@example.com")
+	_, _ = r.RunLocal(repoDir, "git", "add", "file.txt")
+	_, _ = r.RunLocal(repoDir, "git", "commit", "-m", "init")
+
+	// 制造本地已跟踪文件的未提交改动
+	_ = os.WriteFile(filepath.Join(repoDir, "file.txt"), []byte("v2-dirty\n"), 0644)
+
+	s := New(r, &workspace.Info{
+		RepoRoot:  repoDir,
+		RelPath:   "2-scripts/test",
+		Branch:    "main",
+		IsGitRepo: true,
+	})
+	err := s.Pull("dummy-node", PullOptions{Branch: "main", Force: true})
+	if err == nil || !strings.Contains(err.Error(), "uncommitted tracked changes") {
+		t.Fatalf("expected force-pull dirty guard error, got: %v", err)
+	}
+}

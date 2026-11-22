@@ -20,9 +20,12 @@ const (
 
 // ManagedNode 记录受控节点信息
 type ManagedNode struct {
-	Name    string `json:"name"`
-	MaxSize string `json:"max_size,omitempty"` // 单文件传输大小上限，如 "300M", "1M", "50M", "0" (未配置视为 "300M")
-	AddedAt string `json:"added_at"`
+	Name      string `json:"name"`
+	MaxSize   string `json:"max_size,omitempty"` // 单文件传输大小上限，如 "300M", "1M", "50M", "0" (未配置视为 "300M")
+	AddedAt   string `json:"added_at"`
+	OS        string `json:"os,omitempty"`          // 缓存的操作系统标识 (如 "darwin", "linux", "windows")
+	IsWindows bool   `json:"is_windows,omitempty"`  // 是否为 Windows 节点
+	GitShPath string `json:"git_sh_path,omitempty"` // Windows 环境下 Git sh.exe 路径
 }
 
 // GetMaxSize 返回节点的有效单文件大小限制，未配置时自动回退为 DefaultFastMaxSize ("300M")
@@ -142,6 +145,9 @@ type Manager struct {
 
 // New 创建配置管理器实例 (延迟按需创建目录)
 func New() (*Manager, error) {
+	if envDir := strings.TrimSpace(os.Getenv("AM_CONFIG_DIR")); envDir != "" {
+		return &Manager{configDir: filepath.Clean(envDir)}, nil
+	}
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
 		return nil, fmt.Errorf("unable to determine user home directory: %w", err)
@@ -283,6 +289,78 @@ func (m *Manager) GetNodeMaxSize(nodeName string) string {
 	}
 
 	return DefaultFastMaxSize
+}
+
+// GetNodeEnv 从 nodes.json 读取已缓存的节点操作系统信息
+func (m *Manager) GetNodeEnv(nodeName string) (osName string, isWindows bool, gitShPath string, ok bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	nodes, err := m.loadNodesUnlocked()
+	if err != nil {
+		return "", false, "", false
+	}
+	for _, n := range nodes {
+		if n.Name == nodeName && n.OS != "" {
+			return n.OS, n.IsWindows, n.GitShPath, true
+		}
+	}
+	return "", false, "", false
+}
+
+// SetNodeEnv 将探测到的节点操作系统信息写入 nodes.json（仅更新已登记的节点）
+func (m *Manager) SetNodeEnv(nodeName, osName string, isWindows bool, gitShPath string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	nodes, err := m.loadNodesUnlocked()
+	if err != nil {
+		return err
+	}
+
+	updated := false
+	for i := range nodes {
+		if nodes[i].Name == nodeName {
+			if nodes[i].OS == osName && nodes[i].IsWindows == isWindows && nodes[i].GitShPath == gitShPath {
+				return nil
+			}
+			nodes[i].OS = osName
+			nodes[i].IsWindows = isWindows
+			nodes[i].GitShPath = gitShPath
+			updated = true
+			break
+		}
+	}
+	if !updated {
+		return nil
+	}
+	return m.saveNodesUnlocked(nodes)
+}
+
+// ClearNodeEnv 清除 nodes.json 中指定节点的操作系统缓存
+func (m *Manager) ClearNodeEnv(nodeName string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	nodes, err := m.loadNodesUnlocked()
+	if err != nil {
+		return err
+	}
+
+	updated := false
+	for i := range nodes {
+		if nodes[i].Name == nodeName && (nodes[i].OS != "" || nodes[i].IsWindows || nodes[i].GitShPath != "") {
+			nodes[i].OS = ""
+			nodes[i].IsWindows = false
+			nodes[i].GitShPath = ""
+			updated = true
+			break
+		}
+	}
+	if !updated {
+		return nil
+	}
+	return m.saveNodesUnlocked(nodes)
 }
 
 // RemoveNode 从受控节点池移除节点

@@ -2,9 +2,13 @@ package runner
 
 import (
 	"encoding/base64"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode/utf16"
+
+	"agents_management/internal/config"
 )
 
 func TestLocalRunner(t *testing.T) {
@@ -61,22 +65,35 @@ func TestNodeEnvPersistentCache(t *testing.T) {
 	cfgDir := t.TempDir()
 	t.Setenv("AM_CONFIG_DIR", cfgDir)
 
+	cfgMgr, err := config.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfgMgr.AddNode("macmini"); err != nil {
+		t.Fatal(err)
+	}
+
 	r1 := New(false, true)
 	r1.cacheNodeEnv("macmini", &NodeEnv{OS: "darwin", IsWindows: false})
 
-	// 新的 Runner 实例应直接从全局磁盘缓存命中，无需任何 SSH 连接
+	// 确认没有创建多余的 node_env_cache.json，而是直接写入 nodes.json
+	if _, err := os.Stat(filepath.Join(cfgDir, "node_env_cache.json")); !os.IsNotExist(err) {
+		t.Fatalf("expected no separate node_env_cache.json file")
+	}
+
+	// 新的 Runner 实例应直接从全局 nodes.json 命中，无需任何 SSH 连接
 	r2 := New(false, true)
 	env, err := r2.DetectNodeEnv("macmini")
 	if err != nil {
-		t.Fatalf("expected disk cache hit, got err: %v", err)
+		t.Fatalf("expected nodes.json cache hit, got err: %v", err)
 	}
 	if env.OS != "darwin" || env.IsWindows {
 		t.Fatalf("unexpected cached env: %+v", env)
 	}
 
-	// 验证 InvalidateNodeEnv 同步清除内存与磁盘缓存
+	// 验证 InvalidateNodeEnv 同步清除内存与 nodes.json 中的缓存字段
 	r2.InvalidateNodeEnv("macmini")
 	if _, ok := loadNodeEnvFromDisk("macmini"); ok {
-		t.Fatalf("expected node_env_cache.json entry removed after InvalidateNodeEnv")
+		t.Fatalf("expected nodes.json OS cache cleared after InvalidateNodeEnv")
 	}
 }

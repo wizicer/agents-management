@@ -3,16 +3,16 @@ package runner
 import (
 	"bytes"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf16"
+
+	"agents_management/internal/config"
 )
 
 // Runner 提供本地与远程命令调用的统一执行器
@@ -205,7 +205,7 @@ func (r *Runner) RunPowerShell(node, script string) (*Result, error) {
 	return r.RunSSH(node, cmd)
 }
 
-// DetectNodeEnv 优先从进程内缓存与本地全局缓存 (~/.config/agents-management/node_env_cache.json) 读取节点操作系统类型；
+// DetectNodeEnv 优先从进程内缓存与全局 nodes.json 读取节点操作系统类型；
 // 仅在首次未记录时通过 SSH 探测并持久化。若后续操作因系统变化报错，可调用 RefreshNodeEnv 重新探测并更新缓存。
 func (r *Runner) DetectNodeEnv(node string) (*NodeEnv, error) {
 	// 1. 进程内缓存命中
@@ -266,16 +266,17 @@ func (r *Runner) RefreshNodeEnv(node string) (*NodeEnv, error) {
 	return nil, fmt.Errorf("failed to detect OS environment on node %s (uname error: %v, powershell error: %v)", node, err, psErr)
 }
 
-// InvalidateNodeEnv 清除指定节点的内存与磁盘操作系统缓存
+// InvalidateNodeEnv 清除指定节点的内存与 nodes.json 操作系统缓存
 func (r *Runner) InvalidateNodeEnv(node string) {
 	r.nodeEnvMu.Lock()
-	defer r.nodeEnvMu.Unlock()
 	if r.nodeEnvCache != nil {
 		delete(r.nodeEnvCache, node)
 	}
-	_ = saveNodeEnvMapToDisk(func(m map[string]NodeEnv) {
-		delete(m, node)
-	})
+	r.nodeEnvMu.Unlock()
+
+	if mgr, err := config.New(); err == nil {
+		_ = mgr.ClearNodeEnv(node)
+	}
 }
 
 func (r *Runner) cacheNodeEnvMemory(node string, env *NodeEnv) {
@@ -295,67 +296,25 @@ func (r *Runner) cacheNodeEnv(node string, env *NodeEnv) {
 	if env == nil {
 		return
 	}
-	r.nodeEnvMu.Lock()
-	defer r.nodeEnvMu.Unlock()
-	if r.nodeEnvCache == nil {
-		r.nodeEnvCache = make(map[string]*NodeEnv)
-	}
-	copyEnv := *env
-	r.nodeEnvCache[node] = &copyEnv
+	r.cacheNodeEnvMemory(node, env)
 
-	_ = saveNodeEnvMapToDisk(func(m map[string]NodeEnv) {
-		m[node] = *env
-	})
-}
-
-func nodeEnvCachePath() (string, error) {
-	if envDir := strings.TrimSpace(os.Getenv("AM_CONFIG_DIR")); envDir != "" {
-		return filepath.Join(filepath.Clean(envDir), "node_env_cache.json"), nil
+	if mgr, err := config.New(); err == nil {
+		_ = mgr.SetNodeEnv(node, env.OS, env.IsWindows, env.GitShPath)
 	}
-	homeDir, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(homeDir, ".config", "agents-management", "node_env_cache.json"), nil
 }
 
 func loadNodeEnvFromDisk(node string) (*NodeEnv, bool) {
-	cachePath, err := nodeEnvCachePath()
+	mgr, err := config.New()
 	if err != nil {
 		return nil, false
 	}
-	data, err := os.ReadFile(cachePath)
-	if err != nil {
+	osName, isWin, gitSh, ok := mgr.GetNodeEnv(node)
+	if !ok {
 		return nil, false
 	}
-	var m map[string]NodeEnv
-	if err := json.Unmarshal(data, &m); err != nil {
-		return nil, false
-	}
-	if env, ok := m[node]; ok && env.OS != "" {
-		return &env, true
-	}
-	return nil, false
-}
-
-func saveNodeEnvMapToDisk(mutate func(map[string]NodeEnv)) error {
-	cachePath, err := nodeEnvCachePath()
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(cachePath), 0755); err != nil {
-		return err
-	}
-
-	m := make(map[string]NodeEnv)
-	if data, err := os.ReadFile(cachePath); err == nil {
-		_ = json.Unmarshal(data, &m)
-	}
-	mutate(m)
-
-	out, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(cachePath, out, 0644)
+	return &NodeEnv{
+		OS:        osName,
+		IsWindows: isWin,
+		GitShPath: gitSh,
+	}, true
 }

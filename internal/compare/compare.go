@@ -217,8 +217,30 @@ func (c *Comparator) CompareNode(target string) *NodeCompareResult {
 	// 2. 一次性获取远端 Git 状态与未追踪文件
 	remoteRaw, err := c.fetchRemoteData(node, remoteWorkDir, env.IsWindows)
 	if err != nil {
-		res.ErrorMessage = fmt.Sprintf("failed to inspect remote workspace: %v", err)
-		return res
+		// 若使用了本地缓存的 OS 信息但执行失败，重新探测一次节点环境；若 OS 发生变化则更新后重试
+		if newEnv, rErr := c.Runner.RefreshNodeEnv(node); rErr == nil && newEnv.IsWindows != env.IsWindows {
+			env = newEnv
+			if env.OS != "" {
+				res.RemoteOS = env.OS
+			} else if env.IsWindows {
+				res.RemoteOS = "windows"
+			} else {
+				res.RemoteOS = "posix"
+			}
+			if customRemotePath == "" {
+				if env.IsWindows {
+					remoteWorkDir = fmt.Sprintf("C:/Works/%s", c.WS.RelPath)
+				} else {
+					remoteWorkDir = fmt.Sprintf("~/Works/%s", c.WS.RelPath)
+				}
+				res.RemotePath = remoteWorkDir
+			}
+			remoteRaw, err = c.fetchRemoteData(node, remoteWorkDir, env.IsWindows)
+		}
+		if err != nil {
+			res.ErrorMessage = fmt.Sprintf("failed to inspect remote workspace: %v", err)
+			return res
+		}
 	}
 
 	if strings.Contains(remoteRaw, "---AM_NOT_FOUND---") {

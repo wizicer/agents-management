@@ -54,10 +54,21 @@ func (s *Syncer) Push(node string, opts PushOptions) error {
 		return fmt.Errorf("failed to detect remote node environment for %s: %w", node, err)
 	}
 
+	var pushErr error
 	if env.IsWindows {
-		return s.pushWindows(node, branch, opts, env)
+		pushErr = s.pushWindows(node, branch, opts, env)
+	} else {
+		pushErr = s.pushPOSIX(node, branch, opts)
 	}
-	return s.pushPOSIX(node, branch, opts)
+	if pushErr != nil {
+		if newEnv, rErr := s.Runner.RefreshNodeEnv(node); rErr == nil && newEnv.IsWindows != env.IsWindows {
+			if newEnv.IsWindows {
+				return s.pushWindows(node, branch, opts, newEnv)
+			}
+			return s.pushPOSIX(node, branch, opts)
+		}
+	}
+	return pushErr
 }
 
 // pushWindows 专门处理 Windows 目标节点的流转逻辑 (基准路径固定为 C:/Works)

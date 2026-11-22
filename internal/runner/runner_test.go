@@ -56,3 +56,27 @@ func TestEncodePowerShell(t *testing.T) {
 		t.Errorf("roundtrip mismatch:\nexpected: %q\ngot:      %q", original, decodedStr)
 	}
 }
+
+func TestNodeEnvPersistentCache(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("AM_CONFIG_DIR", cfgDir)
+
+	r1 := New(false, true)
+	r1.cacheNodeEnv("macmini", &NodeEnv{OS: "darwin", IsWindows: false})
+
+	// 新的 Runner 实例应直接从全局磁盘缓存命中，无需任何 SSH 连接
+	r2 := New(false, true)
+	env, err := r2.DetectNodeEnv("macmini")
+	if err != nil {
+		t.Fatalf("expected disk cache hit, got err: %v", err)
+	}
+	if env.OS != "darwin" || env.IsWindows {
+		t.Fatalf("unexpected cached env: %+v", env)
+	}
+
+	// 验证 InvalidateNodeEnv 同步清除内存与磁盘缓存
+	r2.InvalidateNodeEnv("macmini")
+	if _, ok := loadNodeEnvFromDisk("macmini"); ok {
+		t.Fatalf("expected node_env_cache.json entry removed after InvalidateNodeEnv")
+	}
+}

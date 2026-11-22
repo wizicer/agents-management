@@ -3,10 +3,12 @@ package runner
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -33,9 +35,9 @@ type Result struct {
 
 // NodeEnv 记录目标节点的操作系统与运行时特征
 type NodeEnv struct {
-	OS        string // 操作系统标识 (如 "darwin", "linux", "windows")
-	IsWindows bool
-	GitShPath string // Windows 环境下 Git 的 sh.exe 路径 (用于绕过 OpenSSH 单引号缺陷)
+	OS        string `json:"os"`                    // 操作系统标识 (如 "darwin", "linux", "windows")
+	IsWindows bool   `json:"is_windows"`            // 是否为 Windows 节点
+	GitShPath string `json:"git_sh_path,omitempty"` // Windows 环境下 Git 的 sh.exe 路径 (用于绕过 OpenSSH 单引号缺陷)
 }
 
 // New 创建命令执行器实例
@@ -203,8 +205,10 @@ func (r *Runner) RunPowerShell(node, script string) (*Result, error) {
 	return r.RunSSH(node, cmd)
 }
 
-// DetectNodeEnv 动态探测远端目标主机的操作系统类型与环境（进程内缓存同一节点结果，避免重复 SSH 往返）
+// DetectNodeEnv 优先从进程内缓存与本地全局缓存 (~/.config/agents-management/node_env_cache.json) 读取节点操作系统类型；
+// 仅在首次未记录时通过 SSH 探测并持久化。若后续操作因系统变化报错，可调用 RefreshNodeEnv 重新探测并更新缓存。
 func (r *Runner) DetectNodeEnv(node string) (*NodeEnv, error) {
+	// 1. 进程内缓存命中
 	r.nodeEnvMu.RLock()
 	if r.nodeEnvCache != nil {
 		if cached, ok := r.nodeEnvCache[node]; ok && cached != nil {
@@ -215,6 +219,19 @@ func (r *Runner) DetectNodeEnv(node string) (*NodeEnv, error) {
 	}
 	r.nodeEnvMu.RUnlock()
 
+	// 2. 全局磁盘缓存命中
+	if diskEnv, ok := loadNodeEnvFromDisk(node); ok && diskEnv != nil {
+		r.cacheNodeEnvMemory(node, diskEnv)
+		copyEnv := *diskEnv
+		return &copyEnv, nil
+	}
+
+	// 3. 首次探测并持久化
+	return r.RefreshNodeEnv(node)
+}
+
+// RefreshNodeEnv 强制绕过缓存重新通过 SSH 探测目标节点操作系统，探测成功后更新内存与全局磁盘缓存
+func (r *Runner) RefreshNodeEnv(node string) (*NodeEnv, error) {
 	// 尝试运行 uname -s 探测 POSIX 系统 (Linux / macOS / FreeBSD / OpenBSD / SunOS 等)
 	res, err := r.RunSSH(node, "uname -s")
 	if err == nil {
@@ -249,6 +266,31 @@ func (r *Runner) DetectNodeEnv(node string) (*NodeEnv, error) {
 	return nil, fmt.Errorf("failed to detect OS environment on node %s (uname error: %v, powershell error: %v)", node, err, psErr)
 }
 
+// InvalidateNodeEnv 清除指定节点的内存与磁盘操作系统缓存
+func (r *Runner) InvalidateNodeEnv(node string) {
+	r.nodeEnvMu.Lock()
+	defer r.nodeEnvMu.Unlock()
+	if r.nodeEnvCache != nil {
+		delete(r.nodeEnvCache, node)
+	}
+	_ = saveNodeEnvMapToDisk(func(m map[string]NodeEnv) {
+		delete(m, node)
+	})
+}
+
+func (r *Runner) cacheNodeEnvMemory(node string, env *NodeEnv) {
+	if env == nil {
+		return
+	}
+	r.nodeEnvMu.Lock()
+	defer r.nodeEnvMu.Unlock()
+	if r.nodeEnvCache == nil {
+		r.nodeEnvCache = make(map[string]*NodeEnv)
+	}
+	copyEnv := *env
+	r.nodeEnvCache[node] = &copyEnv
+}
+
 func (r *Runner) cacheNodeEnv(node string, env *NodeEnv) {
 	if env == nil {
 		return
@@ -260,4 +302,60 @@ func (r *Runner) cacheNodeEnv(node string, env *NodeEnv) {
 	}
 	copyEnv := *env
 	r.nodeEnvCache[node] = &copyEnv
+
+	_ = saveNodeEnvMapToDisk(func(m map[string]NodeEnv) {
+		m[node] = *env
+	})
+}
+
+func nodeEnvCachePath() (string, error) {
+	if envDir := strings.TrimSpace(os.Getenv("AM_CONFIG_DIR")); envDir != "" {
+		return filepath.Join(filepath.Clean(envDir), "node_env_cache.json"), nil
+	}
+	homeDir, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(homeDir, ".config", "agents-management", "node_env_cache.json"), nil
+}
+
+func loadNodeEnvFromDisk(node string) (*NodeEnv, bool) {
+	cachePath, err := nodeEnvCachePath()
+	if err != nil {
+		return nil, false
+	}
+	data, err := os.ReadFile(cachePath)
+	if err != nil {
+		return nil, false
+	}
+	var m map[string]NodeEnv
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, false
+	}
+	if env, ok := m[node]; ok && env.OS != "" {
+		return &env, true
+	}
+	return nil, false
+}
+
+func saveNodeEnvMapToDisk(mutate func(map[string]NodeEnv)) error {
+	cachePath, err := nodeEnvCachePath()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(cachePath), 0755); err != nil {
+		return err
+	}
+
+	m := make(map[string]NodeEnv)
+	if data, err := os.ReadFile(cachePath); err == nil {
+		_ = json.Unmarshal(data, &m)
+	}
+	mutate(m)
+
+	out, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(cachePath, out, 0644)
 }

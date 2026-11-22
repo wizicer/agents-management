@@ -32,14 +32,15 @@ type archivedRepoEntry struct {
 }
 
 type archiveTUIModel struct {
-	Mgr            *Manager
-	ArchiveRoot    string
-	WorksRoot      string
-	Screen         int
-	Repos          []archivedRepoEntry
-	FilteredIdx    []int
-	SelectedRepo   int
-	SelectedVer    int
+	Mgr              *Manager
+	ArchiveRoot      string
+	WorksRoot        string
+	Screen           int
+	Repos            []archivedRepoEntry
+	FilteredIdx      []int
+	EmptyFocusedRepo *archivedRepoEntry
+	SelectedRepo     int
+	SelectedVer      int
 	FilterQuery    string
 	Filtering      bool
 	ConfirmPrompt  string
@@ -74,15 +75,28 @@ func (m *Manager) RunArchiveTUI() error {
 	}
 	model.reloadRepos()
 
-	// 如果当前就在某个有归档的项目目录下，默认直接进入该项目的二级版本视图
+	// 如果当前就在某个项目目录下（无论是否已有归档），默认直接进入该项目的二级版本视图
 	if m.WS != nil && m.WS.RelPath != "" {
+		found := false
 		for idx, r := range model.Repos {
 			if r.RelPath == m.WS.RelPath {
 				model.SelectedRepo = idx
 				model.Screen = tuiScreenVersions
 				model.SelectedVer = 0
+				found = true
 				break
 			}
+		}
+		if !found {
+			localPath := m.WS.RepoRoot
+			model.EmptyFocusedRepo = &archivedRepoEntry{
+				RelPath:     m.WS.RelPath,
+				ArchiveDir:  filepath.Join(archiveRoot, filepath.FromSlash(m.WS.RelPath)),
+				LocalPath:   localPath,
+				LocalStatus: inspectLocalStatus(localPath),
+			}
+			model.Screen = tuiScreenVersions
+			model.SelectedVer = 0
 		}
 	}
 
@@ -161,6 +175,7 @@ func (m *Manager) RunArchiveTUI() error {
 		case archKeyLeft:
 			if model.Screen == tuiScreenVersions {
 				model.Screen = tuiScreenRepos
+				model.EmptyFocusedRepo = nil
 				model.StatusMessage = ""
 			}
 		case archKeyRight, archKeyEnter:
@@ -176,6 +191,7 @@ func (m *Manager) RunArchiveTUI() error {
 		case archKeyEsc:
 			if model.Screen == tuiScreenVersions {
 				model.Screen = tuiScreenRepos
+				model.EmptyFocusedRepo = nil
 				model.StatusMessage = ""
 			} else if model.FilterQuery != "" {
 				model.FilterQuery = ""
@@ -194,6 +210,7 @@ func (m *Manager) RunArchiveTUI() error {
 			case 'b', 'B', 'h', 'H':
 				if model.Screen == tuiScreenVersions {
 					model.Screen = tuiScreenRepos
+					model.EmptyFocusedRepo = nil
 					model.StatusMessage = ""
 				}
 			case '/':
@@ -295,6 +312,9 @@ func (m *archiveTUIModel) applyFilter() {
 }
 
 func (m *archiveTUIModel) currentRepo() *archivedRepoEntry {
+	if m.Screen == tuiScreenVersions && m.EmptyFocusedRepo != nil {
+		return m.EmptyFocusedRepo
+	}
 	if len(m.FilteredIdx) == 0 || m.SelectedRepo < 0 || m.SelectedRepo >= len(m.FilteredIdx) {
 		return nil
 	}
@@ -585,6 +605,13 @@ func renderArchiveVersionsScreen(sb *strings.Builder, m *archiveTUIModel, div st
 	sb.WriteString(fmt.Sprintf(" 📁 Repo: %s  |  Local: %s  %s\n",
 		ui.BoldCyan(repo.RelPath), repo.LocalPath, formatLocalStatusBadge(repo.LocalStatus)))
 	sb.WriteString(div + "\n")
+
+	if len(repo.Versions) == 0 {
+		sb.WriteString("\n  ℹ️  No archived versions found for this project yet.\n")
+		sb.WriteString("  👉 Run 'am git bundle' (backup only) or 'am git archive -f' to create one.\n")
+		sb.WriteString("  👉 Press [b] or [Esc] to browse all archived projects.\n\n")
+		return
+	}
 
 	maxRows := m.TermRows - 14
 	if maxRows < 3 {

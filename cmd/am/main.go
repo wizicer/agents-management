@@ -108,8 +108,8 @@ Workspace Association Subcommands:
   default [name]         View or set the default counterpart node for this workspace
   add <node...>          Associate counterpart node(s) with THIS workspace
                          (Note: Differs from global 'am node add', which registers nodes into inventory)
-  rm, remove <node...>   Disassociate counterpart node(s) from THIS workspace
-                         (Note: Differs from global 'am node rm', which unregisters nodes from inventory)
+  remove, rm <node...>   Disassociate counterpart node(s) from THIS workspace
+                         (Note: Differs from global 'am node remove', which unregisters nodes from inventory)
   list, ls               List counterpart nodes associated with this workspace
 
 Default Node Proxy Subcommands (Operates on this workspace's default node if omitted):
@@ -162,8 +162,8 @@ Examples:
   am git node add node-a           # Associate node-a with current workspace
   am git node add node-a node-b    # Associate multiple nodes with current workspace`
 
-const gitNodeRemoveHelp = `Usage: am git node rm <node...> [options]
-       am git node remove <node...> [options]
+const gitNodeRemoveHelp = `Usage: am git node remove <node...> [options]
+       am git node rm <node...> [options]
 
 Disassociate one or more counterpart nodes from the current workspace directory.
 If an associated node being removed is currently configured as the default node,
@@ -176,11 +176,11 @@ Options:
   -h, --help         Show this help message
 
 Aliases:
-  rm, remove
+  remove, rm
 
 Examples:
-  am git node rm node-a            # Disassociate node-a from current workspace
-  am git node rm node-a node-b     # Disassociate multiple nodes`
+  am git node remove node-a        # Disassociate node-a from current workspace
+  am git node remove node-a node-b # Disassociate multiple nodes`
 
 const compareHelp = `Usage: am compare [target] [options]
        am git compare [target] [options]
@@ -284,7 +284,7 @@ Subcommands:
   slow <node...>               Shortcut to set node(s) to slow (1M transfer limit)
   fast <node...>               Shortcut to set node(s) to fast (300M transfer limit)
   add <node>                   Register a node into the managed pool (options: --slow, -m <size>)
-  rm <node>                    Remove a node from the managed pool
+  remove, rm <node>            Remove a node from the managed pool
   list [options]               List all managed nodes (use -a/--auth for authorization ledger)
   grant <from-node> <to-node>  Grant SSH access between two nodes (alias: am grant)
   revoke <from-node> <to-node> Revoke SSH access between two nodes (alias: am revoke)
@@ -397,7 +397,8 @@ Examples:
   am node add node-a --slow              # Register node-a with 1M slow limit
   am node add node-a -m 50M              # Register node-a with 50M custom limit`
 
-const nodeRmHelp = `Usage: am node rm <node> [options]
+const nodeRmHelp = `Usage: am node remove <node> [options]
+       am node rm <node> [options]
 
 Remove a target node from the managed inventory pool (~/.config/agents-management/nodes.json).
 
@@ -410,10 +411,10 @@ Options:
   -h, --help     Show this help message
 
 Aliases:
-  rm, del, remove
+  remove, rm, del
 
 Examples:
-  am node rm node-a                      # Remove node-a from managed pool`
+  am node remove node-a                  # Remove node-a from managed pool`
 
 const grantHelp = `Usage: am grant <from-node> <to-node> [options]
 
@@ -485,7 +486,7 @@ Commands:
   compare [node] [options]    Compare Git status and untracked files with remote node
   evac [node] [options]       Safely evacuate remote workspace to .trash with metadata (alias: evacuate)
   restore [node] [options]    Restore previously evacuated workspace from remote .trash
-  node [subcommand]           Manage workspace-scoped counterpart nodes (default, add, rm, list)
+  node [subcommand]           Manage workspace-scoped counterpart nodes (default, add, remove, list)
 
 Aliases:
   'am sync', 'am push', and 'am pull' can be run directly as top-level shortcuts.

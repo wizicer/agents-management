@@ -162,7 +162,8 @@ _am() {
                     git_node_cmds=(
                         'default:View or set default counterpart node'
                         'add:Associate counterpart node(s) with workspace'
-                        'rm:Disassociate counterpart node(s)'
+                        'remove:Disassociate counterpart node(s)'
+                        'rm:Alias for remove'
                         'list:List associated counterpart nodes'
                         'status:Inspect status for default or specified node'
                         's:Alias for status'
@@ -230,7 +231,8 @@ _am() {
                 'list:List all registered nodes'
                 'ls:Alias for list'
                 'add:Register target node into managed inventory'
-                'rm:Remove node from managed inventory'
+                'remove:Remove node from managed inventory'
+                'rm:Alias for remove'
                 'grant:Authorize node A to access node B'
                 'revoke:Revoke node A access to node B'
             )
@@ -512,7 +514,7 @@ _am_completion() {
             fi
             ;;
         node)
-            local git_node_cmds="default add rm remove list ls status s speed max-size slow fast grant revoke"
+            local git_node_cmds="default add remove rm list ls status s speed max-size slow fast grant revoke"
             if [ $cword -eq 3 ]; then
                 COMPREPLY=($(compgen -W "$git_node_cmds" -- "$cur"))
             else
@@ -543,7 +545,7 @@ _am_completion() {
         esac
         ;;
     node)
-        local node_cmds="status s speed max-size slow fast list ls add rm remove del grant revoke"
+        local node_cmds="status s speed max-size slow fast list ls add remove rm del grant revoke"
         if [ $cword -eq 2 ]; then
             if [[ "$cur" == -* ]]; then
                 COMPREPLY=($(compgen -W "-h --help" -- "$cur"))

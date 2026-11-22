@@ -299,7 +299,7 @@ func (r *Runner) cacheNodeEnv(node string, env *NodeEnv) {
 	r.cacheNodeEnvMemory(node, env)
 
 	if mgr, err := config.New(); err == nil {
-		_ = mgr.SetNodeEnv(node, env.OS, env.IsWindows, env.GitShPath)
+		_ = mgr.SetNodeEnv(node, env.OS, env.GitShPath)
 	}
 }
 
@@ -308,13 +308,13 @@ func loadNodeEnvFromDisk(node string) (*NodeEnv, bool) {
 	if err != nil {
 		return nil, false
 	}
-	osName, isWin, gitSh, ok := mgr.GetNodeEnv(node)
+	osName, gitSh, ok := mgr.GetNodeEnv(node)
 	if !ok {
 		return nil, false
 	}
 	return &NodeEnv{
 		OS:        osName,
-		IsWindows: isWin,
+		IsWindows: strings.EqualFold(osName, "windows"),
 		GitShPath: gitSh,
 	}, true
 }

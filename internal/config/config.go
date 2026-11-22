@@ -24,7 +24,6 @@ type ManagedNode struct {
 	MaxSize   string `json:"max_size,omitempty"` // 单文件传输大小上限，如 "300M", "1M", "50M", "0" (未配置视为 "300M")
 	AddedAt   string `json:"added_at"`
 	OS        string `json:"os,omitempty"`          // 缓存的操作系统标识 (如 "darwin", "linux", "windows")
-	IsWindows bool   `json:"is_windows,omitempty"`  // 是否为 Windows 节点
 	GitShPath string `json:"git_sh_path,omitempty"` // Windows 环境下 Git sh.exe 路径
 }
 
@@ -292,24 +291,24 @@ func (m *Manager) GetNodeMaxSize(nodeName string) string {
 }
 
 // GetNodeEnv 从 nodes.json 读取已缓存的节点操作系统信息
-func (m *Manager) GetNodeEnv(nodeName string) (osName string, isWindows bool, gitShPath string, ok bool) {
+func (m *Manager) GetNodeEnv(nodeName string) (osName string, gitShPath string, ok bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
 	nodes, err := m.loadNodesUnlocked()
 	if err != nil {
-		return "", false, "", false
+		return "", "", false
 	}
 	for _, n := range nodes {
 		if n.Name == nodeName && n.OS != "" {
-			return n.OS, n.IsWindows, n.GitShPath, true
+			return n.OS, n.GitShPath, true
 		}
 	}
-	return "", false, "", false
+	return "", "", false
 }
 
 // SetNodeEnv 将探测到的节点操作系统信息写入 nodes.json（仅更新已登记的节点）
-func (m *Manager) SetNodeEnv(nodeName, osName string, isWindows bool, gitShPath string) error {
+func (m *Manager) SetNodeEnv(nodeName, osName, gitShPath string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -321,11 +320,10 @@ func (m *Manager) SetNodeEnv(nodeName, osName string, isWindows bool, gitShPath 
 	updated := false
 	for i := range nodes {
 		if nodes[i].Name == nodeName {
-			if nodes[i].OS == osName && nodes[i].IsWindows == isWindows && nodes[i].GitShPath == gitShPath {
+			if nodes[i].OS == osName && nodes[i].GitShPath == gitShPath {
 				return nil
 			}
 			nodes[i].OS = osName
-			nodes[i].IsWindows = isWindows
 			nodes[i].GitShPath = gitShPath
 			updated = true
 			break
@@ -349,9 +347,8 @@ func (m *Manager) ClearNodeEnv(nodeName string) error {
 
 	updated := false
 	for i := range nodes {
-		if nodes[i].Name == nodeName && (nodes[i].OS != "" || nodes[i].IsWindows || nodes[i].GitShPath != "") {
+		if nodes[i].Name == nodeName && (nodes[i].OS != "" || nodes[i].GitShPath != "") {
 			nodes[i].OS = ""
-			nodes[i].IsWindows = false
 			nodes[i].GitShPath = ""
 			updated = true
 			break

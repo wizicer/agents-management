@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"agents_management/internal/archive"
 	"agents_management/internal/auth"
 	"agents_management/internal/compare"
 	"agents_management/internal/completion"
@@ -34,7 +35,7 @@ Agents Management (am) - Distributed workspace synchronization & trust managemen
 Status & Synchronization Commands:
   status, s    Display relationship, upstream/downstream commits, and sync status with remote node
   sync         Safely synchronize workspace with remote node (pre-checks divergence & conflicts)
-  git          Git sync, comparison, evacuation, restore, and workspace node management (push, pull, sync, compare, evac, restore, node)
+  git          Git sync, comparison, evacuation, restore, archive, and workspace node management (push, pull, sync, compare, evac, restore, archive, unarchive, node)
   push         Push Git commits, untracked files (-u), or ignored files (-i) to remote node
   pull         Pull Git commits, untracked files (-u), or ignored files (-i) from remote node
 
@@ -486,6 +487,8 @@ Commands:
   compare [node] [options]    Compare Git status and untracked files with remote node
   evac [node] [options]       Safely evacuate remote workspace to .trash with metadata (alias: evacuate)
   restore [node] [options]    Restore previously evacuated workspace from remote .trash
+  archive [options]           Bundle repo to OneDrive backup and clean local directory (alias: bundle)
+  unarchive [path] [options]  Restore an archived Git repository from OneDrive bundle (alias: unbundle)
   node [subcommand]           Manage workspace-scoped counterpart nodes (default, add, remove, list)
 
 Aliases:
@@ -617,6 +620,57 @@ Aliases:
 Examples:
   am git restore                         # Restore latest backup of current workspace from default node
   am git restore -l                      # List restorable trash backups on default node`
+
+const gitArchiveHelp = `Usage: am git archive [options]
+       am git bundle [options]
+
+Archive an inactive Git repository into a verifiable timestamped git bundle under ~/OneDrive/Backup/git
+(override via AM_ARCHIVE_DIR), then clean local contents into System Trash while preserving the empty
+last-level directory.
+
+Pre-flight Checks:
+  1. All workspace-associated remote nodes must be reachable and have NO workspace copy remaining (e.g. evacuated).
+  2. Local repository must have >= 1 commit and a clean working tree (unless -f is provided).
+
+Options:
+  --with-ignored, -i     Additionally pack gitignored files into a companion <ts>.ignored.tar.gz
+  --purge                Permanently delete local contents instead of moving to System Trash (still preserves empty dir)
+  -f, --force            Bypass remote/dirty-tree pre-flight checks
+  --dry-run              Preview archive plan without creating bundle or deleting local files
+  -h, --help             Show this help message
+
+Aliases:
+  archive, bundle
+
+Examples:
+  am git archive                         # Verify remotes & clean tree, bundle to OneDrive, move local to Trash
+  am git archive --with-ignored          # Also back up gitignored files (.env, data, etc.)
+  am git archive --purge                 # Permanently delete local contents after verifying bundle`
+
+const gitUnarchiveHelp = `Usage: am git unarchive [rel-path] [options]
+       am git unbundle [rel-path] [options]
+
+Restore a previously archived Git repository from its timestamped bundle under ~/OneDrive/Backup/git
+(defaults to the latest timestamp). Can be run inside the preserved empty directory or with <rel-path>.
+
+Arguments:
+  [rel-path]             Relative workspace path under ~/Works/ (optional if run inside target directory)
+
+Options:
+  --from <timestamp>     Restore a specific archived timestamp (default: latest)
+  -l, --list             List available archived repositories or timestamped versions
+  --delete-bundle        Delete the archived snapshot from OneDrive after successful restore
+  -f, --force            Overwrite target directory contents if non-empty
+  --dry-run              Preview restoration plan without modifying disk
+  -h, --help             Show this help message
+
+Aliases:
+  unarchive, unbundle
+
+Examples:
+  am git unarchive                       # Restore latest archive into current empty workspace directory
+  am git unarchive 2-scripts/demo        # Restore latest archive of 2-scripts/demo into ~/Works/2-scripts/demo
+  am git unarchive -l                    # List archived repositories / timestamps`
 
 const pushHelp = `Usage: am push [node] [options]
        am push [node] -u <path...> [options]
@@ -872,6 +926,12 @@ func printHelp(args []string) {
 			case "restore":
 				fmt.Println(gitRestoreHelp)
 				return
+			case "archive", "bundle":
+				fmt.Println(gitArchiveHelp)
+				return
+			case "unarchive", "unbundle":
+				fmt.Println(gitUnarchiveHelp)
+				return
 			case "node":
 				if len(subArgs) > 1 {
 					switch subArgs[1] {
@@ -1048,6 +1108,10 @@ func main() {
 			handleEvac(r, cfgMgr, gitArgs, showHelp)
 		case "restore":
 			handleRestore(r, cfgMgr, gitArgs, showHelp)
+		case "archive", "bundle":
+			handleArchive(r, cfgMgr, gitArgs, showHelp)
+		case "unarchive", "unbundle":
+			handleUnarchive(r, cfgMgr, gitArgs, showHelp)
 		case "node":
 			handleGitNode(r, cfgMgr, gitArgs, showHelp)
 		default:
@@ -1701,6 +1765,121 @@ func handleRestore(r *runner.Runner, cfg *config.Manager, args []string, globalH
 	}
 
 	if err := mgr.Restore(opts); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func handleArchive(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
+	var force bool
+	var purge bool
+	var withIgnored bool
+	var dryRun bool
+
+	for _, arg := range args {
+		switch arg {
+		case "-h", "--help":
+			fmt.Println(gitArchiveHelp)
+			os.Exit(0)
+		case "-f", "--force":
+			force = true
+		case "--purge", "--permanent":
+			purge = true
+		case "--with-ignored", "-i":
+			withIgnored = true
+		case "--dry-run":
+			dryRun = true
+		default:
+			if strings.HasPrefix(arg, "-") {
+				fmt.Fprintf(os.Stderr, "Error: unknown flag %q for 'am git archive'\n\n%s\n", arg, gitArchiveHelp)
+				os.Exit(1)
+			}
+		}
+	}
+
+	if globalHelp {
+		fmt.Println(gitArchiveHelp)
+		os.Exit(0)
+	}
+
+	ws, err := workspace.DetectContext()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+	if !ws.IsGitRepo {
+		fmt.Fprintf(os.Stderr, "Error: current directory %q is not a Git repository.\n", ws.RepoRoot)
+		os.Exit(1)
+	}
+
+	mgr := archive.New(r, ws, cfg)
+	opts := archive.ArchiveOptions{
+		Force:       force,
+		Purge:       purge,
+		WithIgnored: withIgnored,
+		DryRun:      dryRun,
+	}
+
+	if err := mgr.Archive(opts); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func handleUnarchive(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
+	var fromTS string
+	var listOnly bool
+	var deleteBundle bool
+	var force bool
+	var dryRun bool
+	var positional []string
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "-h" || arg == "--help" || globalHelp {
+			fmt.Println(gitUnarchiveHelp)
+			os.Exit(0)
+		} else if arg == "-l" || arg == "--list" {
+			listOnly = true
+		} else if arg == "--delete-bundle" {
+			deleteBundle = true
+		} else if arg == "-f" || arg == "--force" {
+			force = true
+		} else if arg == "--dry-run" {
+			dryRun = true
+		} else if arg == "--from" {
+			if i+1 < len(args) {
+				fromTS = args[i+1]
+				i++
+			}
+		} else if strings.HasPrefix(arg, "--from=") {
+			fromTS = strings.SplitN(arg, "=", 2)[1]
+		} else if strings.HasPrefix(arg, "-") {
+			fmt.Fprintf(os.Stderr, "Error: unknown flag %q for 'am git unarchive'\n\n%s\n", arg, gitUnarchiveHelp)
+			os.Exit(1)
+		} else {
+			positional = append(positional, arg)
+		}
+	}
+
+	var targetRelPath string
+	if len(positional) > 0 {
+		targetRelPath = positional[0]
+	}
+
+	ws, _ := workspace.DetectContext()
+
+	mgr := archive.New(r, ws, cfg)
+	opts := archive.UnarchiveOptions{
+		TargetRelPath: targetRelPath,
+		From:          fromTS,
+		ListOnly:      listOnly,
+		DeleteBundle:  deleteBundle,
+		Force:         force,
+		DryRun:        dryRun,
+	}
+
+	if err := mgr.Unarchive(opts); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}

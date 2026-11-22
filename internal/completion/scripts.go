@@ -104,6 +104,10 @@ _am() {
                 'compare:Compare Git status and untracked files with remote node'
                 'evac:Safely evacuate remote workspace to .trash'
                 'restore:Restore previously evacuated workspace from .trash'
+                'archive:Bundle repo to OneDrive backup and clean local dir'
+                'bundle:Alias for archive'
+                'unarchive:Restore repo from OneDrive archive bundle'
+                'unbundle:Alias for unarchive'
                 'node:Manage workspace-scoped counterpart nodes'
             )
             if (( CURRENT == 2 )); then
@@ -156,6 +160,24 @@ _am() {
                         '(--dry-run)'--dry-run'[Preview restore actions without moving files]' \
                         '(--from)'--from'[Specify trash backup directory name]:name:' \
                         '1: :_am_nodes'
+                    ;;
+                archive|bundle)
+                    _arguments \
+                        $global_opts \
+                        '(-i --with-ignored)'{-i,--with-ignored}'[Additionally pack gitignored files]' \
+                        '(--purge)'--purge'[Permanently delete local contents instead of Trash]' \
+                        '(-f --force)'{-f,--force}'[Bypass remote/dirty-tree pre-flight checks]' \
+                        '(--dry-run)'--dry-run'[Preview archive plan without modifying files]'
+                    ;;
+                unarchive|unbundle)
+                    _arguments \
+                        $global_opts \
+                        '(--from)'--from'[Restore specific timestamp version]:timestamp:' \
+                        '(-l --list)'{-l,--list}'[List available archived versions]' \
+                        '(--delete-bundle)'--delete-bundle'[Delete bundle after restore]' \
+                        '(-f --force)'{-f,--force}'[Overwrite non-empty target directory]' \
+                        '(--dry-run)'--dry-run'[Preview unarchive plan without modifying files]' \
+                        '1:rel-path:'
                     ;;
                 node)
                     local -a git_node_cmds
@@ -462,7 +484,7 @@ _am_completion() {
         fi
         ;;
     git)
-        local git_cmds="sync push pull compare evac evacuate restore node"
+        local git_cmds="sync push pull compare evac evacuate restore archive bundle unarchive unbundle node"
         if [ $cword -eq 2 ]; then
             if [[ "$cur" == -* ]]; then
                 COMPREPLY=($(compgen -W "-h --help" -- "$cur"))
@@ -511,6 +533,18 @@ _am_completion() {
                 COMPREPLY=($(compgen -W "-f --force -l --list --dry-run --from -h --help" -- "$cur"))
             else
                 COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+            fi
+            ;;
+        archive|bundle)
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "-i --with-ignored --purge -f --force --dry-run -h --help" -- "$cur"))
+            fi
+            ;;
+        unarchive|unbundle)
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "--from -l --list --delete-bundle -f --force --dry-run -h --help" -- "$cur"))
+            else
+                COMPREPLY=($(compgen -d -- "$cur"))
             fi
             ;;
         node)

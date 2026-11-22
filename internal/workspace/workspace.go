@@ -91,6 +91,11 @@ func DetectContext() (*Info, error) {
 	}, nil
 }
 
+// GetWorksRoot 返回 Works 根基准路径
+func GetWorksRoot() (string, error) {
+	return getWorksRoot()
+}
+
 // getWorksRoot 返回 Works 根基准路径
 func getWorksRoot() (string, error) {
 	if envRoot := os.Getenv("AM_WORKS_ROOT"); envRoot != "" {

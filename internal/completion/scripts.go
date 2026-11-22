@@ -36,6 +36,7 @@ _am_commands() {
         'session:Manage and inspect AI Agent sessions (subcommands: list, grep)'
         'sessions:List AI Agent sessions (shortcut for am session list)'
         'ss:List AI Agent sessions (shortcut for am session list)'
+        'gallery:Organize and index workspace documentation (md, html, pdf, site)'
         'install:Install am CLI shell completions and configuration'
         'completion:Generate shell completion script (bash or zsh)'
         'version:Show am version'
@@ -396,6 +397,28 @@ _am() {
                     '1:directory:_files -/'
             fi
             ;;
+        gallery)
+            if (( CURRENT == 2 )); then
+                local -a gallery_cmds
+                gallery_cmds=(
+                    'update:Scan workspace docs/sites and update gallery index'
+                    'remove:Remove workspace repo from gallery index'
+                    'rm:Alias for remove'
+                    'list:Display indexed gallery items'
+                    'ls:Alias for list'
+                )
+                _describe -t gallery_cmds 'gallery subcommand' gallery_cmds
+            else
+                case $words[2] in
+                update|remove|rm)
+                    _arguments $global_opts '1:directory:_files -/'
+                    ;;
+                list|ls)
+                    _arguments $global_opts '(--json)'--json'[Output in JSON format]' '1:rel-path:'
+                    ;;
+                esac
+            fi
+            ;;
         completion)
             _arguments \
                 $global_opts \
@@ -455,7 +478,7 @@ _am_completion() {
         cword=$COMP_CWORD
     fi
 
-    local commands="status s sync git push pull ssh node grant revoke session sessions ss install completion version help"
+    local commands="status s sync git push pull ssh node grant revoke session sessions ss gallery install completion version help"
     local nodes=$(_am_get_nodes)
 
     if [ $cword -eq 1 ]; then
@@ -695,6 +718,15 @@ _am_completion() {
             else
                 COMPREPLY=($(compgen -W "list ls grep" -- "$cur") $(compgen -d -- "$cur"))
             fi
+        fi
+        ;;
+    gallery)
+        if [ $cword -eq 2 ]; then
+            COMPREPLY=($(compgen -W "update remove rm list ls -h --help" -- "$cur"))
+        elif [[ "${words[2]}" == "list" || "${words[2]}" == "ls" ]]; then
+            COMPREPLY=($(compgen -W "--json -h --help" -- "$cur"))
+        else
+            COMPREPLY=($(compgen -d -- "$cur"))
         fi
         ;;
     completion)

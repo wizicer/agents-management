@@ -41,7 +41,8 @@ Status & Synchronization Commands:
   evac         Safely evacuate remote workspace to .trash with metadata (alias: am git evac)
 
 Agent Session Commands:
-  session      Inspect which local Agent sessions (Antigravity, Codex, Devin) operated on current project
+  session      Inspect which local Agent sessions (Antigravity, Codex, Devin) operated on projects
+  sessions, ss Shortcut to list local Agent sessions (alias for 'am session list')
 
 Access & Node Management Commands:
   ssh          SSH into remote node and land directly inside the workspace directory
@@ -202,26 +203,34 @@ Examples:
   am compare                             # Compare workspace with default node
   am compare -a                          # Compare with all associated nodes`
 
-const sessionHelp = `Usage: am session[s] [list] [directory] [options]
+const sessionHelp = `Usage: am session <subcommand> [arguments] [options]
 
-Inspect which AI Agent sessions (Antigravity, Codex, Devin) have operated on the current project.
+Inspect which AI Agent sessions (Antigravity, Codex, Devin) have operated on projects.
 
-Aliases:
-  am session, am sessions, am session list, am sessions list
+Subcommands:
+  list, ls [directory] [options]   List AI Agent sessions for current workspace or specified directory
+
+Shortcuts:
+  am ss [options]                  Shortcut for 'am session list'
+  am sessions [options]            Shortcut for 'am session list'
+  am ss <subcommand>               Shortcut for 'am session <subcommand>'
 
 Arguments:
-  [directory]        Project directory to inspect (default: current workspace repository root)
+  [directory]                      Project directory to inspect (default: current workspace repository root)
 
-Options:
-  --all              List all discovered system-wide directories and their Agent sessions
-  --agent <name>     Filter by specific Agent product ("Antigravity", "Codex", "Devin")
-  -q, --query <kw>   Filter sessions matching keyword (title, directory, session ID, agent)
-  --json             Output results in machine-readable JSON format
-  -h, --help         Show this help message
+Options for 'list':
+  --all                            List all discovered system-wide directories and their Agent sessions
+  --agent, --product <name>        Filter by specific Agent product ("Antigravity", "Codex", "Devin")
+  -q, --query <kw>                 Filter sessions matching keyword (title, directory, session ID, agent)
+  --json                           Output results in machine-readable JSON format
+  -h, --help                       Show this help message
 
 Examples:
-  am session                             # Show AI Agent sessions for current workspace
-  am session --all --agent Antigravity   # Filter system-wide sessions by Agent product`
+  am session                       # Show available session subcommands
+  am session list                  # List Agent sessions for current workspace
+  am ss                            # Shortcut to list Agent sessions for current workspace
+  am ss --all                      # List all Agent sessions across all workspaces
+  am ss --agent Antigravity        # Filter sessions by Agent product`
 
 const nodeHelp = `Usage: am node <subcommand> [arguments] [options]
 
@@ -865,7 +874,7 @@ func printHelp(args []string) {
 		fmt.Println(gitEvacHelp)
 	case "restore":
 		fmt.Println(gitRestoreHelp)
-	case "session", "sessions":
+	case "session", "sessions", "ss":
 		fmt.Println(sessionHelp)
 	case "ssh":
 		fmt.Println(sshHelp)
@@ -1020,8 +1029,10 @@ func main() {
 		handleEvac(r, cfgMgr, subArgs, showHelp)
 	case "restore":
 		handleRestore(r, cfgMgr, subArgs, showHelp)
-	case "session", "sessions":
+	case "session":
 		handleSession(r, subArgs, showHelp)
+	case "sessions", "ss":
+		handleSessionShortcut(r, subArgs, showHelp)
 	case "ssh":
 		handleSSH(r, cfgMgr, subArgs, showHelp)
 	case "node":
@@ -2076,16 +2087,61 @@ func printWorkspaceNodes(cfg *config.Manager, relPath string) {
 }
 
 func handleSession(r *runner.Runner, args []string, globalHelp bool) {
+	if globalHelp || len(args) == 0 {
+		fmt.Println(sessionHelp)
+		return
+	}
+
+	subCmd := args[0]
+	subArgs := args[1:]
+
+	if subCmd == "-h" || subCmd == "--help" {
+		fmt.Println(sessionHelp)
+		return
+	}
+
+	switch subCmd {
+	case "list", "ls":
+		executeSessionList(r, subArgs, false)
+	default:
+		fmt.Fprintf(os.Stderr, "Error: unknown session subcommand %q\n\n%s\n", subCmd, sessionHelp)
+		os.Exit(1)
+	}
+}
+
+func handleSessionShortcut(r *runner.Runner, args []string, globalHelp bool) {
+	if globalHelp {
+		fmt.Println(sessionHelp)
+		return
+	}
+
+	if len(args) == 0 {
+		executeSessionList(r, nil, false)
+		return
+	}
+
+	subCmd := args[0]
+	if subCmd == "-h" || subCmd == "--help" {
+		fmt.Println(sessionHelp)
+		return
+	}
+
+	switch subCmd {
+	case "list", "ls":
+		executeSessionList(r, args[1:], false)
+	default:
+		// am ss [cmd] / am sessions [cmd]: 若不是已知子命令，作为 am session list 的参数透明透传
+		// 例如 am ss --all, am ss -q keyword, am ss /path/to/project
+		executeSessionList(r, args, false)
+	}
+}
+
+func executeSessionList(r *runner.Runner, args []string, globalHelp bool) {
 	var allDirs bool
 	var jsonOutput bool
 	var productFilter string
 	var queryKeyword string
 	var positional []string
-
-	// 如果第一个参数是 list 或 ls，忽略该子动词 (支持 am session list 和 am sessions list)
-	if len(args) > 0 && (args[0] == "list" || args[0] == "ls") {
-		args = args[1:]
-	}
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]

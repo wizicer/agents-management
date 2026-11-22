@@ -35,7 +35,9 @@ _am_commands() {
         'node:Manage registered counterpart nodes and SSH authorization'
         'grant:Grant node A permission to access node B'
         'revoke:Revoke node A access to node B'
-        'session:Inspect local Agent sessions (Antigravity, Codex, Devin)'
+        'session:Manage and inspect AI Agent sessions (Antigravity, Codex, Devin)'
+        'sessions:List AI Agent sessions (shortcut for am session list)'
+        'ss:List AI Agent sessions (shortcut for am session list)'
         'install:Install am CLI shell completions and configuration'
         'completion:Generate shell completion script (bash or zsh)'
         'version:Show am version'
@@ -302,14 +304,44 @@ _am() {
                 '1:source node:_am_nodes' \
                 '2:target node:_am_nodes'
             ;;
-        session|sessions)
+        session)
+            if (( CURRENT == 2 )); then
+                local -a session_cmds
+                session_cmds=(
+                    'list:List AI Agent sessions for current workspace or specified directory'
+                    'ls:Alias for list'
+                )
+                _describe -t session_cmds 'subcommand' session_cmds
+            else
+                case $words[2] in
+                list|ls)
+                    _arguments \
+                        $global_opts \
+                        '(-a --all)'{-a,--all}'[Scan all active workspaces]' \
+                        '(-p --product --agent)'{-p,--product,--agent}'[Filter by product (antigravity/codex/devin)]:product:(antigravity codex devin)' \
+                        '(-q --query)'{-q,--query}'[Filter sessions by keyword]:query:' \
+                        '(--json)'--json'[Output in JSON format]' \
+                        '1:directory:_files -/'
+                    ;;
+                esac
+            fi
+            ;;
+        sessions|ss)
+            if (( CURRENT == 2 )) && [[ "$words[2]" != -* ]]; then
+                local -a ss_cmds
+                ss_cmds=(
+                    'list:List AI Agent sessions'
+                    'ls:Alias for list'
+                )
+                _describe -t ss_cmds 'subcommand' ss_cmds
+            fi
             _arguments \
                 $global_opts \
-                '(-d --dir)'{-d,--dir}'[Target project directory]:directory:_files -/' \
                 '(-a --all)'{-a,--all}'[Scan all active workspaces]' \
-                '(-p --product)'{-p,--product}'[Filter by product (antigravity/codex/devin)]:product:(antigravity codex devin)' \
+                '(-p --product --agent)'{-p,--product,--agent}'[Filter by product (antigravity/codex/devin)]:product:(antigravity codex devin)' \
                 '(-q --query)'{-q,--query}'[Filter sessions by keyword]:query:' \
-                '(--json)'--json'[Output in JSON format]'
+                '(--json)'--json'[Output in JSON format]' \
+                '1:directory:_files -/'
             ;;
         completion)
             _arguments \
@@ -370,7 +402,7 @@ _am_completion() {
         cword=$COMP_CWORD
     fi
 
-    local commands="status s sync git push pull evac restore ssh node grant revoke session install completion version help"
+    local commands="status s sync git push pull evac restore ssh node grant revoke session sessions ss install completion version help"
     local nodes=$(_am_get_nodes)
 
     if [ $cword -eq 1 ]; then
@@ -560,11 +592,30 @@ _am_completion() {
     grant|revoke)
         COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
         ;;
-    session|sessions)
+    session)
+        if [ $cword -eq 2 ]; then
+            COMPREPLY=($(compgen -W "list ls -h --help" -- "$cur"))
+        elif [ $cword -ge 3 ]; then
+            case "${words[2]}" in
+            list|ls)
+                if [[ "$cur" == -* ]]; then
+                    COMPREPLY=($(compgen -W "-a --all -p --product --agent -q --query --json -h --help" -- "$cur"))
+                elif [[ "$prev" == "-p" || "$prev" == "--product" || "$prev" == "--agent" ]]; then
+                    COMPREPLY=($(compgen -W "antigravity codex devin" -- "$cur"))
+                else
+                    COMPREPLY=($(compgen -d -- "$cur"))
+                fi
+                ;;
+            esac
+        fi
+        ;;
+    sessions|ss)
         if [[ "$cur" == -* ]]; then
-            COMPREPLY=($(compgen -W "-d --dir -a --all -p --product -q --query --json -h --help" -- "$cur"))
-        elif [[ "$prev" == "-p" || "$prev" == "--product" ]]; then
+            COMPREPLY=($(compgen -W "-a --all -p --product --agent -q --query --json -h --help" -- "$cur"))
+        elif [[ "$prev" == "-p" || "$prev" == "--product" || "$prev" == "--agent" ]]; then
             COMPREPLY=($(compgen -W "antigravity codex devin" -- "$cur"))
+        else
+            COMPREPLY=($(compgen -W "list ls" -- "$cur") $(compgen -d -- "$cur"))
         fi
         ;;
     completion)

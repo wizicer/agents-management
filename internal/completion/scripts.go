@@ -29,8 +29,6 @@ _am_commands() {
         'git:Git sync, comparison, evacuation, restore, and node management'
         'push:Push Git commits, untracked (-u), or ignored files (-i)'
         'pull:Pull Git commits, untracked (-u), or ignored files (-i)'
-        'restore:Restore evacuated workspace from remote .trash'
-        'evac:Safely evacuate remote workspace to .trash'
         'ssh:SSH into remote node and land inside workspace directory'
         'node:Manage registered counterpart nodes and SSH authorization'
         'grant:Grant node A permission to access node B'
@@ -282,22 +280,6 @@ _am() {
                 esac
             fi
             ;;
-        evac|evacuate)
-            _arguments \
-                $global_opts \
-                '(-f --force)'{-f,--force}'[Force evacuation]' \
-                '(--dry-run)'--dry-run'[Preview evacuation]' \
-                '1: :_am_nodes'
-            ;;
-        restore)
-            _arguments \
-                $global_opts \
-                '(-f --force)'{-f,--force}'[Force restore even if remote destination exists]' \
-                '(-l --list)'{-l,--list}'[List restorable workspace backups in .trash]' \
-                '(--dry-run)'--dry-run'[Preview restore actions without moving files]' \
-                '(--from)'--from'[Specify trash backup directory name]:name:' \
-                '1: :_am_nodes'
-            ;;
         grant|revoke)
             _arguments \
                 $global_opts \
@@ -437,7 +419,7 @@ _am_completion() {
         cword=$COMP_CWORD
     fi
 
-    local commands="status s sync git push pull evac restore ssh node grant revoke session sessions ss install completion version help"
+    local commands="status s sync git push pull ssh node grant revoke session sessions ss install completion version help"
     local nodes=$(_am_get_nodes)
 
     if [ $cword -eq 1 ]; then
@@ -602,20 +584,6 @@ _am_completion() {
             COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
             ;;
         esac
-        ;;
-    evac|evacuate)
-        if [[ "$cur" == -* ]]; then
-            COMPREPLY=($(compgen -W "-f --force --dry-run -h --help" -- "$cur"))
-        else
-            COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
-        fi
-        ;;
-    restore)
-        if [[ "$cur" == -* ]]; then
-            COMPREPLY=($(compgen -W "-f --force -l --list --dry-run --from -h --help" -- "$cur"))
-        else
-            COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
-        fi
         ;;
     ssh)
         if [[ "$cur" == -* ]]; then

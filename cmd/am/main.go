@@ -37,8 +37,6 @@ Status & Synchronization Commands:
   git          Git sync, comparison, evacuation, restore, and workspace node management (push, pull, sync, compare, evac, restore, node)
   push         Push Git commits, untracked files (-u), or ignored files (-i) to remote node
   pull         Pull Git commits, untracked files (-u), or ignored files (-i) from remote node
-  restore      Restore evacuated workspace from remote .trash (alias: am git restore)
-  evac         Safely evacuate remote workspace to .trash with metadata (alias: am git evac)
 
 Agent Session Commands:
   session      Inspect which local Agent sessions (Antigravity, Codex, Devin) operated on projects
@@ -490,7 +488,7 @@ Commands:
   node [subcommand]           Manage workspace-scoped counterpart nodes (default, add, rm, list)
 
 Aliases:
-  'am sync', 'am push', 'am pull', 'am evac', and 'am restore' can be run directly as top-level shortcuts.
+  'am sync', 'am push', and 'am pull' can be run directly as top-level shortcuts.
 
 Examples:
   am git sync                            # Safely sync with default node
@@ -598,7 +596,6 @@ Examples:
   am git evac -f                         # Force evacuate despite uncommitted changes`
 
 const gitRestoreHelp = `Usage: am git restore [node] [options]
-       am restore [node] [options]
 
 Restore a previously evacuated project workspace from .trash on a remote node.
 Restores the workspace directory back to its original location under Works.
@@ -914,10 +911,6 @@ func printHelp(args []string) {
 		fmt.Println(pushHelp)
 	case "pull":
 		fmt.Println(pullHelp)
-	case "evac", "evacuate":
-		fmt.Println(gitEvacHelp)
-	case "restore":
-		fmt.Println(gitRestoreHelp)
 	case "session", "sessions", "ss":
 		if len(subArgs) > 0 && subArgs[0] == "grep" {
 			fmt.Println(sessionGrepHelp)
@@ -1073,10 +1066,6 @@ func main() {
 		handlePush(r, cfgMgr, subArgs, showHelp)
 	case "pull":
 		handlePull(r, cfgMgr, subArgs, showHelp)
-	case "evac", "evacuate":
-		handleEvac(r, cfgMgr, subArgs, showHelp)
-	case "restore":
-		handleRestore(r, cfgMgr, subArgs, showHelp)
 	case "session":
 		handleSession(r, subArgs, showHelp)
 	case "sessions", "ss":

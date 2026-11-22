@@ -10,5 +10,5 @@
 
 ### CLI 动词原型与术语规范（Primitive Terminology）
 
-- **统一删除动词原型为 `rm`**：在 CLI 命令设计、帮助文档与示例展示中，统一采用 `rm` 作为删除/移除的标准动词原型（Primitive，例如 `am node rm`、`am git node rm`）。严禁在帮助文档和示例中主推 `remove`（仅可在代码路由中作为向后兼容的 Alias）。
-- **术语主动纠偏与建议**：若用户在需求描述或指令交互中提及使用 `remove` 原语（例如 `am git node remove`、`am node remove`），助手须主动提醒并建议使用规范的 `rm` 命令，避免术语漂移并保持工具链指令心智模型的高度一致性。
+- **统一删除动词原型为 `remove`（`rm` 作为 Alias）**：在 CLI 命令设计、帮助文档与示例展示中，全称 `remove` 优先于短名展示（例如 `remove, rm`、`am node remove`、`am git node remove`），所有支持 `rm` 的地方均须默认同时支持 `remove`，并保持 `rm` 作为向后兼容及日常高频使用的短别名。
+- **根命令快捷方式约束**：未来增加新命令时，除非用户特别要求，不要默认将快捷方式放到根命令级别（保持顶层命名空间简洁）。

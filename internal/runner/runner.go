@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
-	"time"
 	"unicode/utf16"
 
 	"agents_management/internal/config"
@@ -130,7 +129,7 @@ func (r *Runner) EnsureControlMaster(node string) func() {
 	if r.ControlPath != "" {
 		return func() {}
 	}
-	sockPath := fmt.Sprintf("/tmp/am-ssh-%d-%d.sock", os.Getpid(), time.Now().UnixNano())
+	sockPath := fmt.Sprintf("/tmp/am-ssh-%d-%%C.sock", os.Getpid())
 	r.ControlPath = sockPath
 	return func() {
 		r.CloseControlMaster(node)

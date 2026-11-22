@@ -268,7 +268,13 @@ func (s *Syncer) Pull(node string, opts PullOptions) error {
 
 	// 2. 将远端实际工作区中的最新提交同步到远端 Bare 仓库
 	if err := s.syncRemoteWorkspaceToBare(node, branch, env, opts.Force); err != nil {
-		return err
+		if newEnv, rErr := s.Runner.RefreshNodeEnv(node); rErr == nil && newEnv.IsWindows != env.IsWindows {
+			env = newEnv
+			err = s.syncRemoteWorkspaceToBare(node, branch, env, opts.Force)
+		}
+		if err != nil {
+			return err
+		}
 	}
 
 	var fetchURL string

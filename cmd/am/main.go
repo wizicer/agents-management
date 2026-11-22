@@ -43,7 +43,7 @@ Status & Synchronization Commands:
 Agent Session & Gallery Commands:
   session      Inspect which local Agent sessions (Antigravity, Codex, Devin) operated on projects
   sessions, ss Shortcut to list local Agent sessions (alias for 'am session list')
-  gallery      Organize and index workspace documentation & sites (md, html, pdf, site)
+  gallery, g   Organize and index workspace documentation & sites (md, html, pdf, site)
 
 Access & Node Management Commands:
   ssh          SSH into remote node and land directly inside the workspace directory
@@ -304,6 +304,7 @@ Examples:
 Use 'am node <subcommand> --help' for details on a specific subcommand.`
 
 const galleryHelp = `Usage: am gallery <subcommand> [arguments] [options]
+       am g <subcommand> [arguments] [options]
 
 Organize and index workspace documentation & site entries (md, html, pdf, site) into ~/.config/agents-management/gallery.json.
 
@@ -1035,7 +1036,7 @@ func printHelp(args []string) {
 			return
 		}
 		fmt.Println(sessionHelp)
-	case "gallery":
+	case "gallery", "g":
 		fmt.Println(galleryHelp)
 	case "ssh":
 		fmt.Println(sshHelp)
@@ -1196,7 +1197,7 @@ func main() {
 		handleSession(r, subArgs, showHelp)
 	case "sessions", "ss":
 		handleSessionShortcut(r, subArgs, showHelp)
-	case "gallery":
+	case "gallery", "g":
 		handleGallery(r, subArgs, showHelp)
 	case "ssh":
 		handleSSH(r, cfgMgr, subArgs, showHelp)

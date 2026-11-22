@@ -38,11 +38,11 @@ func TestArchiveTUIModelFilterAndRestoreGuard(t *testing.T) {
 
 	// 归档 repoA 和 repoB
 	mgrA := New(runner.New(false, true), &workspace.Info{RepoRoot: repoA, RelPath: "1-app/alpha", Branch: "main", IsGitRepo: true}, cfg)
-	if err := mgrA.Archive(ArchiveOptions{Purge: true, WithIgnored: true}); err != nil {
+	if err := mgrA.Archive(ArchiveOptions{Force: true, Purge: true, WithIgnored: true}); err != nil {
 		t.Fatalf("archive A failed: %v", err)
 	}
 	mgrB := New(runner.New(false, true), &workspace.Info{RepoRoot: repoB, RelPath: "2-scripts/beta", Branch: "main", IsGitRepo: true}, cfg)
-	if err := mgrB.Archive(ArchiveOptions{Purge: true, WithIgnored: true}); err != nil {
+	if err := mgrB.Archive(ArchiveOptions{Force: true, Purge: true, WithIgnored: true}); err != nil {
 		t.Fatalf("archive B failed: %v", err)
 	}
 

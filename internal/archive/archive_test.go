@@ -95,13 +95,13 @@ func TestArchiveAndUnarchiveRoundTrip(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repoDir, "dirty.txt"), []byte("uncommitted"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := mgr.Archive(ArchiveOptions{Purge: true, WithIgnored: true}); err == nil {
+	if err := mgr.Archive(ArchiveOptions{Force: true, Purge: true, WithIgnored: true}); err == nil {
 		t.Fatalf("expected archive to block on untracked dirty file")
 	}
 	_ = os.Remove(filepath.Join(repoDir, "dirty.txt"))
 
-	// 2. 正常归档 (--purge + --with-ignored)
-	if err := mgr.Archive(ArchiveOptions{Purge: true, WithIgnored: true}); err != nil {
+	// 2. 正常归档 (-f + --purge + --with-ignored)
+	if err := mgr.Archive(ArchiveOptions{Force: true, Purge: true, WithIgnored: true}); err != nil {
 		t.Fatalf("Archive failed: %v", err)
 	}
 
@@ -145,5 +145,60 @@ func TestArchiveAndUnarchiveRoundTrip(t *testing.T) {
 	remoteURL, err := gitOutput(repoDir, "remote", "get-url", "origin")
 	if err != nil || strings.TrimSpace(remoteURL) != "https://example.com/org/repo.git" {
 		t.Fatalf("expected original origin URL restored, got %q (err: %v)", remoteURL, err)
+	}
+}
+
+func TestBundleBackupOnlyModeAndNonTTYConfirmGuard(t *testing.T) {
+	tmpBase := t.TempDir()
+	worksRoot := filepath.Join(tmpBase, "Works")
+	archiveRoot := filepath.Join(tmpBase, "OneDrive", "Backup", "git")
+	repoDir := filepath.Join(worksRoot, "2-scripts", "backup_demo")
+
+	if err := os.MkdirAll(repoDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	initTestRepo(t, repoDir)
+
+	t.Setenv("HOME", tmpBase)
+	t.Setenv("AM_WORKS_ROOT", worksRoot)
+	t.Setenv("AM_ARCHIVE_DIR", archiveRoot)
+
+	cfg, err := config.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := &workspace.Info{
+		RepoRoot:  repoDir,
+		RelPath:   "2-scripts/backup_demo",
+		Branch:    "main",
+		IsGitRepo: true,
+	}
+	mgr := New(runner.New(false, true), ws, cfg)
+
+	// 1. archive 无 -f 在非交互模式下应被拒绝
+	if err := mgr.Archive(ArchiveOptions{}); err == nil {
+		t.Fatalf("expected archive without -f to fail in non-interactive mode")
+	}
+
+	// 2. bundle (BackupOnly) 无需 -f 即可直接备份，且不删除本地目录（即使有脏文件也可备份历史）
+	if err := os.WriteFile(filepath.Join(repoDir, "notes.txt"), []byte("wip"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.Archive(ArchiveOptions{BackupOnly: true}); err != nil {
+		t.Fatalf("BackupOnly bundle failed: %v", err)
+	}
+
+	// 本地目录与文件应完好无损
+	if _, err := os.Stat(filepath.Join(repoDir, "README.md")); err != nil {
+		t.Fatalf("expected README.md untouched after bundle: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(repoDir, "notes.txt")); err != nil {
+		t.Fatalf("expected notes.txt untouched after bundle: %v", err)
+	}
+
+	// OneDrive 备份目录应已生成 bundle
+	versions, err := scanArchivedVersions(filepath.Join(archiveRoot, "2-scripts", "backup_demo"))
+	if err != nil || len(versions) != 1 {
+		t.Fatalf("expected 1 bundle version, got %v (err: %v)", versions, err)
 	}
 }

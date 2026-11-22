@@ -2,6 +2,7 @@ package archive
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
@@ -21,12 +22,14 @@ import (
 	"agents_management/internal/workspace"
 )
 
-// ArchiveOptions 保存 am git archive 命令的参数
+// ArchiveOptions 保存 am git archive / am git bundle 命令的参数
 type ArchiveOptions struct {
-	Force       bool // 跳过远端/脏工作区前置检查 (-f / --force)
-	Purge       bool // 彻底删除本地仓库内容，不进入系统 Trash (--purge)
-	WithIgnored bool // 额外打包 gitignored 文件 (--with-ignored)
-	DryRun      bool // 仅预览检查与将执行的操作 (--dry-run)
+	BackupOnly   bool // 仅生成 bundle 备份，不删除本地目录 (am git bundle 模式)
+	Force        bool // 跳过删除二次确认 (-f / --force / -y)
+	IgnoreChecks bool // 跳过远端未撤离/脏工作区前置安全检查 (--ignore-checks)
+	Purge        bool // 彻底删除本地仓库内容，不进入系统 Trash (--purge)
+	WithIgnored  bool // 额外打包 gitignored 文件 (--with-ignored)
+	DryRun       bool // 仅预览检查与将执行的操作 (--dry-run)
 }
 
 // ArchiveMetadata 记录与 .bundle 配套保存的元数据
@@ -96,12 +99,12 @@ func (m *Manager) Archive(opts ArchiveOptions) error {
 		return fmt.Errorf("cannot archive an empty Git repository (0 commits); commit at least once or remove manually")
 	}
 
-	// 2. 前置检查：所有关联的远端节点必须已不存在该工作区
+	// 2. 前置检查：仅在非 BackupOnly (archive) 模式下检查关联远端节点与本地工作区干净度
 	wsNodes, _ := m.Cfg.GetWorkspaceNodes(m.WS.RelPath)
 	defaultNode, _ := m.Cfg.GetWorkspaceDefaultNode(m.WS.RelPath)
 	associatedNodes := dedupeNodes(wsNodes, defaultNode)
 
-	if len(associatedNodes) > 0 {
+	if !opts.BackupOnly && len(associatedNodes) > 0 {
 		if !m.Runner.Quiet {
 			fmt.Printf("🔍 Checking %d associated remote node(s) before archiving...\n", len(associatedNodes))
 		}
@@ -119,17 +122,17 @@ func (m *Manager) Archive(opts ArchiveOptions) error {
 		}
 
 		if len(remoteBlockers) > 0 {
-			if !opts.Force {
+			if !opts.IgnoreChecks {
 				var sb strings.Builder
 				sb.WriteString("❌ Pre-flight check blocked archive — associated remote(s) not cleared:\n")
 				for _, b := range remoteBlockers {
 					sb.WriteString("   • " + b + "\n")
 				}
-				sb.WriteString("💡 Evacuate all associated remote nodes first, or pass '-f' to force archive.")
+				sb.WriteString("💡 Evacuate all associated remote nodes first, or pass '--ignore-checks' to bypass.")
 				return fmt.Errorf("%s", sb.String())
 			}
 			if !m.Runner.Quiet {
-				fmt.Printf("⚠️  [FORCE] Ignoring %d remote pre-flight warning(s)...\n", len(remoteBlockers))
+				fmt.Printf("⚠️  [--ignore-checks] Ignoring %d remote pre-flight warning(s)...\n", len(remoteBlockers))
 			}
 		}
 	}
@@ -137,18 +140,21 @@ func (m *Manager) Archive(opts ArchiveOptions) error {
 	// 3. 本地工作区状态检查（未提交更改 / 未跟踪文件）
 	statusOut, err := gitOutput(m.WS.RepoRoot, "status", "--porcelain")
 	if err == nil && statusOut != "" {
-		if !opts.Force {
-			return fmt.Errorf("❌ Local workspace has uncommitted or untracked changes:\n%s\n💡 Commit/clean changes first, or pass '-f' to force archive (uncommitted changes are NOT stored in git bundle!).", indentLines(statusOut, "   "))
-		}
-		if !m.Runner.Quiet {
-			fmt.Println("⚠️  [FORCE] Proceeding despite uncommitted/untracked local changes (NOT included in bundle)...")
+		if opts.BackupOnly {
+			if !m.Runner.Quiet {
+				fmt.Println("ℹ️  Note: uncommitted/untracked changes exist locally (git bundle only snapshots committed history).")
+			}
+		} else if !opts.IgnoreChecks {
+			return fmt.Errorf("❌ Local workspace has uncommitted or untracked changes:\n%s\n💡 Commit/clean changes first, use 'am git bundle' for non-destructive backup, or pass '--ignore-checks' to bypass.", indentLines(statusOut, "   "))
+		} else if !m.Runner.Quiet {
+			fmt.Println("⚠️  [--ignore-checks] Proceeding despite uncommitted/untracked local changes (NOT included in bundle)...")
 		}
 	}
 
 	// 4. 扫描 gitignored 文件
 	ignoredFiles := listIgnoredFiles(m.WS.RepoRoot)
-	if len(ignoredFiles) > 0 && opts.Purge && !opts.WithIgnored && !opts.DryRun && !opts.Force {
-		return fmt.Errorf("❌ Local workspace contains %d gitignored file(s) and '--purge' would permanently delete them without backup.\n💡 Pass '--with-ignored' to pack them alongside the bundle, or '-f' to confirm permanent deletion.", len(ignoredFiles))
+	if !opts.BackupOnly && len(ignoredFiles) > 0 && opts.Purge && !opts.WithIgnored && !opts.DryRun && !opts.IgnoreChecks {
+		return fmt.Errorf("❌ Local workspace contains %d gitignored file(s) and '--purge' would permanently delete them without backup.\n💡 Pass '--with-ignored' to pack them alongside the bundle, or '--ignore-checks' to confirm permanent deletion.", len(ignoredFiles))
 	}
 
 	ts := time.Now().Format("20060102-150405")
@@ -158,7 +164,11 @@ func (m *Manager) Archive(opts ArchiveOptions) error {
 	ignoredPath := filepath.Join(destDir, ts+".ignored.tar.gz")
 
 	if opts.DryRun {
-		fmt.Printf("🔍 [DRY-RUN] Archive plan for %s:\n", ui.Bold(m.WS.RelPath))
+		modeLabel := "Archive"
+		if opts.BackupOnly {
+			modeLabel = "Bundle (Backup)"
+		}
+		fmt.Printf("🔍 [DRY-RUN] %s plan for %s:\n", modeLabel, ui.Bold(m.WS.RelPath))
 		fmt.Printf("   • Bundle target:  %s\n", bundlePath)
 		fmt.Printf("   • Metadata file:  %s\n", metaPath)
 		if opts.WithIgnored && len(ignoredFiles) > 0 {
@@ -166,12 +176,34 @@ func (m *Manager) Archive(opts ArchiveOptions) error {
 		} else if len(ignoredFiles) > 0 {
 			fmt.Printf("   • Ignored files:  %d file(s) (skipped; pass --with-ignored to include)\n", len(ignoredFiles))
 		}
-		if opts.Purge {
+		if opts.BackupOnly {
+			fmt.Printf("   • Local cleanup:  NONE (backup only; local directory untouched)\n")
+		} else if opts.Purge {
 			fmt.Printf("   • Local cleanup:  PERMANENTLY PURGE contents inside %s (empty directory preserved)\n", m.WS.RepoRoot)
 		} else {
 			fmt.Printf("   • Local cleanup:  Move contents inside %s to System Trash (empty directory preserved)\n", m.WS.RepoRoot)
 		}
 		return nil
+	}
+
+	// 4.5 删除确认门禁：archive 会清理本地目录，无 -f 时需交互确认，默认为否 [y/N]
+	if !opts.BackupOnly && !opts.Force {
+		fi, statErr := os.Stdin.Stat()
+		if statErr != nil || (fi.Mode()&os.ModeCharDevice) == 0 {
+			return fmt.Errorf("archive will delete local contents inside %q; pass '-f' to confirm in non-interactive mode (or use 'am git bundle' for backup only)", m.WS.RepoRoot)
+		}
+		cleanupAction := "move local contents to System Trash"
+		if opts.Purge {
+			cleanupAction = ui.BoldRed("PERMANENTLY PURGE local contents")
+		}
+		fmt.Printf("⚠️  Archive will create bundle at %s and %s (preserving empty %s).\n", bundlePath, cleanupAction, m.WS.RepoRoot)
+		fmt.Print("Proceed with archive? [y/N]: ")
+		reader := bufio.NewReader(os.Stdin)
+		answer, _ := reader.ReadString('\n')
+		answer = strings.ToLower(strings.TrimSpace(answer))
+		if answer != "y" && answer != "yes" {
+			return fmt.Errorf("archive aborted by user (default: No)")
+		}
 	}
 
 	if err := os.MkdirAll(destDir, 0755); err != nil {
@@ -226,6 +258,13 @@ func (m *Manager) Archive(opts ArchiveOptions) error {
 	}
 	if err := os.WriteFile(metaPath, metaBytes, 0644); err != nil {
 		return fmt.Errorf("failed to write archive metadata %q: %w", metaPath, err)
+	}
+
+	if opts.BackupOnly {
+		if !m.Runner.Quiet {
+			fmt.Printf("✅ Bundled (backup only) %s -> %s\n", ui.BoldCyan(m.WS.RelPath), bundlePath)
+		}
+		return nil
 	}
 
 	// 8. 清理本地目录内容，无论何种情况始终保留最后一级干净的空目录

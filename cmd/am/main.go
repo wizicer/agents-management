@@ -487,8 +487,9 @@ Commands:
   compare [node] [options]    Compare Git status and untracked files with remote node
   evac [node] [options]       Safely evacuate remote workspace to .trash with metadata (alias: evacuate)
   restore [node] [options]    Restore previously evacuated workspace from remote .trash
-  archive [options]           Bundle repo to OneDrive backup and clean local directory (alias: bundle)
-  unarchive [path] [options]  Restore an archived Git repository from OneDrive bundle (alias: unbundle)
+  archive [options]           Bundle repo to OneDrive and clean local contents (requires -f or [y/N] confirmation)
+  bundle [options]            Backup repo as verifiable git bundle to OneDrive (keeps local directory intact)
+  unarchive [path] [options]  Restore an archived/bundled Git repository from OneDrive (alias: unbundle)
   node [subcommand]           Manage workspace-scoped counterpart nodes (default, add, remove, list)
 
 Aliases:
@@ -622,36 +623,55 @@ Examples:
   am git restore -l                      # List restorable trash backups on default node`
 
 const gitArchiveHelp = `Usage: am git archive [options]
-       am git bundle [options]
        am git archive tui
 
 Archive an inactive Git repository into a verifiable timestamped git bundle under ~/OneDrive/Backup/git
 (override via AM_ARCHIVE_DIR), then clean local contents into System Trash while preserving the empty
-last-level directory.
+last-level directory. Without '-f', prompts for [y/N] confirmation (default: No) before deleting.
+(For non-destructive backup without deleting local files, use 'am git bundle'.)
 
 Subcommands:
   tui                    Launch interactive TUI manager to inspect, verify, restore, or trash archives
 
 Pre-flight Checks:
   1. All workspace-associated remote nodes must be reachable and have NO workspace copy remaining (e.g. evacuated).
-  2. Local repository must have >= 1 commit and a clean working tree (unless -f is provided).
+  2. Local repository must have >= 1 commit and a clean working tree (unless --ignore-checks is provided).
 
 Options:
+  -f, --force, -y        Skip interactive [y/N] delete confirmation
+  --ignore-checks        Bypass remote/dirty-tree pre-flight safety checks
   --with-ignored, -i     Additionally pack gitignored files into a companion <ts>.ignored.tar.gz
   --purge                Permanently delete local contents instead of moving to System Trash (still preserves empty dir)
-  -f, --force            Bypass remote/dirty-tree pre-flight checks
   --tui, --interactive   Launch interactive TUI archive manager (same as 'am git archive tui')
   --dry-run              Preview archive plan without creating bundle or deleting local files
   -h, --help             Show this help message
 
-Aliases:
-  archive, bundle
+Examples:
+  am git archive -f                      # Verify remotes & clean tree, bundle to OneDrive, move local to Trash
+  am git archive                         # Same as above, but prompts [y/N] before deleting local contents
+  am git archive tui                     # Open interactive archive manager (auto-focuses current project if archived)
+  am git archive -f --with-ignored       # Also back up gitignored files (.env, data, etc.)
+  am git archive -f --purge              # Permanently delete local contents after verifying bundle`
+
+const gitBundleHelp = `Usage: am git bundle [options]
+       am git bundle tui
+
+Back up the current Git repository as a verifiable timestamped git bundle under ~/OneDrive/Backup/git
+(override via AM_ARCHIVE_DIR) WITHOUT deleting or modifying any local files.
+
+Subcommands:
+  tui                    Launch interactive TUI archive manager
+
+Options:
+  --with-ignored, -i     Additionally pack gitignored files into a companion <ts>.ignored.tar.gz
+  --tui, --interactive   Launch interactive TUI archive manager
+  --dry-run              Preview backup plan without creating bundle files
+  -h, --help             Show this help message
 
 Examples:
-  am git archive                         # Verify remotes & clean tree, bundle to OneDrive, move local to Trash
-  am git archive tui                     # Open interactive archive manager (auto-focuses current project if archived)
-  am git archive --with-ignored          # Also back up gitignored files (.env, data, etc.)
-  am git archive --purge                 # Permanently delete local contents after verifying bundle`
+  am git bundle                          # Create timestamped git bundle backup in OneDrive (local untouched)
+  am git bundle --with-ignored           # Also back up gitignored files (.env, data, etc.)
+  am git bundle tui                      # Browse, verify, or restore existing bundles`
 
 const gitUnarchiveHelp = `Usage: am git unarchive [rel-path] [options]
        am git unbundle [rel-path] [options]
@@ -933,8 +953,11 @@ func printHelp(args []string) {
 			case "restore":
 				fmt.Println(gitRestoreHelp)
 				return
-			case "archive", "bundle":
+			case "archive":
 				fmt.Println(gitArchiveHelp)
+				return
+			case "bundle":
+				fmt.Println(gitBundleHelp)
 				return
 			case "unarchive", "unbundle":
 				fmt.Println(gitUnarchiveHelp)
@@ -1115,8 +1138,10 @@ func main() {
 			handleEvac(r, cfgMgr, gitArgs, showHelp)
 		case "restore":
 			handleRestore(r, cfgMgr, gitArgs, showHelp)
-		case "archive", "bundle":
-			handleArchive(r, cfgMgr, gitArgs, showHelp)
+		case "archive":
+			handleArchive(r, cfgMgr, gitArgs, showHelp, false)
+		case "bundle":
+			handleArchive(r, cfgMgr, gitArgs, showHelp, true)
 		case "unarchive", "unbundle":
 			handleUnarchive(r, cfgMgr, gitArgs, showHelp)
 		case "node":
@@ -1777,22 +1802,32 @@ func handleRestore(r *runner.Runner, cfg *config.Manager, args []string, globalH
 	}
 }
 
-func handleArchive(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
+func handleArchive(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool, backupOnly bool) {
 	var force bool
+	var ignoreChecks bool
 	var purge bool
 	var withIgnored bool
 	var dryRun bool
 	var tuiMode bool
 
+	helpText := gitArchiveHelp
+	cmdLabel := "am git archive"
+	if backupOnly {
+		helpText = gitBundleHelp
+		cmdLabel = "am git bundle"
+	}
+
 	for _, arg := range args {
 		switch arg {
 		case "-h", "--help":
-			fmt.Println(gitArchiveHelp)
+			fmt.Println(helpText)
 			os.Exit(0)
 		case "tui", "--tui", "--interactive":
 			tuiMode = true
-		case "-f", "--force":
+		case "-f", "--force", "-y", "--yes":
 			force = true
+		case "--ignore-checks":
+			ignoreChecks = true
 		case "--purge", "--permanent":
 			purge = true
 		case "--with-ignored", "-i":
@@ -1801,16 +1836,16 @@ func handleArchive(r *runner.Runner, cfg *config.Manager, args []string, globalH
 			dryRun = true
 		default:
 			if strings.HasPrefix(arg, "-") {
-				fmt.Fprintf(os.Stderr, "Error: unknown flag %q for 'am git archive'\n\n%s\n", arg, gitArchiveHelp)
+				fmt.Fprintf(os.Stderr, "Error: unknown flag %q for '%s'\n\n%s\n", arg, cmdLabel, helpText)
 				os.Exit(1)
 			}
-			fmt.Fprintf(os.Stderr, "Error: unknown subcommand %q for 'am git archive'\n\n%s\n", arg, gitArchiveHelp)
+			fmt.Fprintf(os.Stderr, "Error: unknown subcommand %q for '%s'\n\n%s\n", arg, cmdLabel, helpText)
 			os.Exit(1)
 		}
 	}
 
 	if globalHelp {
-		fmt.Println(gitArchiveHelp)
+		fmt.Println(helpText)
 		os.Exit(0)
 	}
 
@@ -1836,10 +1871,12 @@ func handleArchive(r *runner.Runner, cfg *config.Manager, args []string, globalH
 
 	mgr := archive.New(r, ws, cfg)
 	opts := archive.ArchiveOptions{
-		Force:       force,
-		Purge:       purge,
-		WithIgnored: withIgnored,
-		DryRun:      dryRun,
+		BackupOnly:   backupOnly,
+		Force:        force,
+		IgnoreChecks: ignoreChecks,
+		Purge:        purge,
+		WithIgnored:  withIgnored,
+		DryRun:       dryRun,
 	}
 
 	if err := mgr.Archive(opts); err != nil {

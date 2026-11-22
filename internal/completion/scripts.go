@@ -104,8 +104,8 @@ _am() {
                 'compare:Compare Git status and untracked files with remote node'
                 'evac:Safely evacuate remote workspace to .trash'
                 'restore:Restore previously evacuated workspace from .trash'
-                'archive:Bundle repo to OneDrive backup and clean local dir'
-                'bundle:Alias for archive'
+                'archive:Bundle repo to OneDrive and clean local dir (requires -f or [y/N])'
+                'bundle:Backup repo as git bundle to OneDrive (keeps local dir intact)'
                 'unarchive:Restore repo from OneDrive archive bundle'
                 'unbundle:Alias for unarchive'
                 'node:Manage workspace-scoped counterpart nodes'
@@ -161,14 +161,23 @@ _am() {
                         '(--from)'--from'[Specify trash backup directory name]:name:' \
                         '1: :_am_nodes'
                     ;;
-                archive|bundle)
+                archive)
                     _arguments \
                         $global_opts \
                         '(-i --with-ignored)'{-i,--with-ignored}'[Additionally pack gitignored files]' \
                         '(--purge)'--purge'[Permanently delete local contents instead of Trash]' \
-                        '(-f --force)'{-f,--force}'[Bypass remote/dirty-tree pre-flight checks]' \
+                        '(-f --force -y --yes)'{-f,--force,-y,--yes}'[Skip interactive delete confirmation]' \
+                        '(--ignore-checks)'--ignore-checks'[Bypass remote/dirty-tree pre-flight checks]' \
                         '(--tui --interactive)'{--tui,--interactive}'[Launch interactive TUI archive manager]' \
                         '(--dry-run)'--dry-run'[Preview archive plan without modifying files]' \
+                        '1:subcommand:(tui)'
+                    ;;
+                bundle)
+                    _arguments \
+                        $global_opts \
+                        '(-i --with-ignored)'{-i,--with-ignored}'[Additionally pack gitignored files]' \
+                        '(--tui --interactive)'{--tui,--interactive}'[Launch interactive TUI archive manager]' \
+                        '(--dry-run)'--dry-run'[Preview backup plan without creating files]' \
                         '1:subcommand:(tui)'
                     ;;
                 unarchive|unbundle)
@@ -538,9 +547,16 @@ _am_completion() {
                 COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
             fi
             ;;
-        archive|bundle)
+        archive)
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=($(compgen -W "-i --with-ignored --purge -f --force --tui --interactive --dry-run -h --help" -- "$cur"))
+                COMPREPLY=($(compgen -W "-i --with-ignored --purge -f --force -y --yes --ignore-checks --tui --interactive --dry-run -h --help" -- "$cur"))
+            else
+                COMPREPLY=($(compgen -W "tui" -- "$cur"))
+            fi
+            ;;
+        bundle)
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "-i --with-ignored --tui --interactive --dry-run -h --help" -- "$cur"))
             else
                 COMPREPLY=($(compgen -W "tui" -- "$cur"))
             fi

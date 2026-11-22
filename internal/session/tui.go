@@ -47,6 +47,7 @@ type TUIModel struct {
 	ContextRadius   int // 上下文线索半径 (默认 3 轮)
 	ScrollOffset    int // 视口滚动偏移量
 	CachedTurns     map[string][]TurnInfo
+	CodexFileIndex  map[string]string
 	TermRows        int
 	TermCols        int
 }
@@ -503,16 +504,20 @@ func (m *TUIModel) getOrLoadTurns(s SessionMatch) []TurnInfo {
 	}
 
 	home, _ := os.UserHomeDir()
-	files := findSessionFiles(home, RawSession{
-		Product: s.Product,
-		ID:      s.ID,
-	}, nil)
-
 	var targetFile string
 	if s.File != "" {
 		targetFile = s.File
-	} else if len(files) > 0 {
-		targetFile = files[0]
+	} else {
+		if strings.Contains(strings.ToLower(s.Product), "codex") && m.CodexFileIndex == nil {
+			m.CodexFileIndex = buildCodexRolloutIndex(home)
+		}
+		files := findSessionFiles(home, RawSession{
+			Product: s.Product,
+			ID:      s.ID,
+		}, m.CodexFileIndex)
+		if len(files) > 0 {
+			targetFile = files[0]
+		}
 	}
 
 	if targetFile == "" {

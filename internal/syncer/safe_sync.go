@@ -111,6 +111,9 @@ func (s *Syncer) SafeSyncDetailed(node string, comp *compare.Comparator, opts Sa
 		return "", fmt.Errorf("workspace %q is not a Git repository", s.WS.RepoRoot)
 	}
 
+	cleanupSSH := s.Runner.EnsureControlMaster(node)
+	defer cleanupSSH()
+
 	if !s.Runner.Quiet && !opts.Quiet {
 		fmt.Printf("🔍 Checking sync status with counterpart node %s...\n", ui.BoldCyan(node))
 	}

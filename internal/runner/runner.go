@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf16"
 )
 
@@ -17,6 +19,9 @@ type Runner struct {
 	Quiet          bool   // 是否静默非错误输出
 	ConnectTimeout int    // SSH 连接超时秒数 (0 表示使用系统默认)
 	ControlPath    string // SSH ControlMaster 套接字路径 (用于多轮 SSH 命令高效率复用长连接)
+
+	nodeEnvMu    sync.RWMutex
+	nodeEnvCache map[string]*NodeEnv
 }
 
 // Result 保存命令执行结果
@@ -50,6 +55,9 @@ func (r *Runner) RunLocal(dir string, name string, args ...string) (*Result, err
 	cmd := exec.Command(name, args...)
 	if dir != "" {
 		cmd.Dir = dir
+	}
+	if r.ControlPath != "" && name == "git" && os.Getenv("GIT_SSH_COMMAND") == "" {
+		cmd.Env = append(os.Environ(), fmt.Sprintf("GIT_SSH_COMMAND=ssh -S '%s' -o ControlMaster=auto -o ControlPersist=60s", r.ControlPath))
 	}
 
 	var stdoutBuf, stderrBuf bytes.Buffer
@@ -114,6 +122,20 @@ func (r *Runner) RunSSH(node, remoteCmd string) (*Result, error) {
 	return res, nil
 }
 
+// EnsureControlMaster 若尚未开启 ControlPath，则启用临时 SSH ControlMaster 复用连接并返回清理函数；
+// 若外层已配置 ControlPath，则返回空操作，避免提前销毁外层复用通道。
+func (r *Runner) EnsureControlMaster(node string) func() {
+	if r.ControlPath != "" {
+		return func() {}
+	}
+	sockPath := fmt.Sprintf("/tmp/am-ssh-%d-%d.sock", os.Getpid(), time.Now().UnixNano())
+	r.ControlPath = sockPath
+	return func() {
+		r.CloseControlMaster(node)
+		r.ControlPath = ""
+	}
+}
+
 // CloseControlMaster 主动退出并关闭用于连接复用的 SSH ControlMaster socket
 func (r *Runner) CloseControlMaster(node string) {
 	if r.ControlPath != "" {
@@ -131,6 +153,9 @@ func (r *Runner) RunLocalStreamInPipe(dir string, stdin io.Reader, name string, 
 	cmd := exec.Command(name, args...)
 	if dir != "" {
 		cmd.Dir = dir
+	}
+	if r.ControlPath != "" && name == "git" && os.Getenv("GIT_SSH_COMMAND") == "" {
+		cmd.Env = append(os.Environ(), fmt.Sprintf("GIT_SSH_COMMAND=ssh -S '%s' -o ControlMaster=auto -o ControlPersist=60s", r.ControlPath))
 	}
 	cmd.Stdin = stdin
 
@@ -178,17 +203,29 @@ func (r *Runner) RunPowerShell(node, script string) (*Result, error) {
 	return r.RunSSH(node, cmd)
 }
 
-// DetectNodeEnv 动态探测远端目标主机的操作系统类型与环境
+// DetectNodeEnv 动态探测远端目标主机的操作系统类型与环境（进程内缓存同一节点结果，避免重复 SSH 往返）
 func (r *Runner) DetectNodeEnv(node string) (*NodeEnv, error) {
+	r.nodeEnvMu.RLock()
+	if r.nodeEnvCache != nil {
+		if cached, ok := r.nodeEnvCache[node]; ok && cached != nil {
+			r.nodeEnvMu.RUnlock()
+			copyEnv := *cached
+			return &copyEnv, nil
+		}
+	}
+	r.nodeEnvMu.RUnlock()
+
 	// 尝试运行 uname -s 探测 POSIX 系统 (Linux / macOS / FreeBSD / OpenBSD / SunOS 等)
 	res, err := r.RunSSH(node, "uname -s")
 	if err == nil {
 		out := strings.ToLower(strings.TrimSpace(res.Stdout))
 		if out != "" && !strings.Contains(out, "windows") && !strings.Contains(out, "mingw") && !strings.Contains(out, "msys") && !strings.Contains(out, "cygwin") {
-			return &NodeEnv{
+			env := &NodeEnv{
 				OS:        out,
 				IsWindows: false,
-			}, nil
+			}
+			r.cacheNodeEnv(node, env)
+			return env, nil
 		}
 	}
 
@@ -200,12 +237,27 @@ func (r *Runner) DetectNodeEnv(node string) (*NodeEnv, error) {
 		if shPath == "" {
 			shPath = `C:\Program Files\Git\bin\sh.exe`
 		}
-		return &NodeEnv{
+		env := &NodeEnv{
 			OS:        "windows",
 			IsWindows: true,
 			GitShPath: shPath,
-		}, nil
+		}
+		r.cacheNodeEnv(node, env)
+		return env, nil
 	}
 
 	return nil, fmt.Errorf("failed to detect OS environment on node %s (uname error: %v, powershell error: %v)", node, err, psErr)
+}
+
+func (r *Runner) cacheNodeEnv(node string, env *NodeEnv) {
+	if env == nil {
+		return
+	}
+	r.nodeEnvMu.Lock()
+	defer r.nodeEnvMu.Unlock()
+	if r.nodeEnvCache == nil {
+		r.nodeEnvCache = make(map[string]*NodeEnv)
+	}
+	copyEnv := *env
+	r.nodeEnvCache[node] = &copyEnv
 }

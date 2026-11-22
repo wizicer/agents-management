@@ -45,6 +45,9 @@ func (s *Syncer) Push(node string, opts PushOptions) error {
 		branch = s.WS.Branch
 	}
 
+	cleanupSSH := s.Runner.EnsureControlMaster(node)
+	defer cleanupSSH()
+
 	// 1. 自动探测远端节点的操作系统环境
 	env, err := s.Runner.DetectNodeEnv(node)
 	if err != nil {
@@ -152,17 +155,14 @@ func (s *Syncer) pushPOSIX(node, branch string, opts PushOptions) error {
 	remoteBare := fmt.Sprintf("~/Works/.bare/%s.git", s.WS.RelPath)
 	remoteWorkDir := fmt.Sprintf("~/Works/%s", s.WS.RelPath)
 
-	// 1. 探测远端 Bare 库是否存在
-	checkBareCmd := fmt.Sprintf("test -d %s", remoteBare)
-	_, err := s.Runner.RunSSH(node, checkBareCmd)
-	if err != nil {
-		if !s.Runner.Quiet {
-			fmt.Printf("📦 Initializing remote bare repository on %s at %s...\n", node, remoteBare)
-		}
-		initBareCmd := fmt.Sprintf("mkdir -p %s && git init --bare %s", remoteBare, remoteBare)
-		if _, initErr := s.Runner.RunSSH(node, initBareCmd); initErr != nil {
-			return fmt.Errorf("failed to initialize bare repo on %s: %w", node, initErr)
-		}
+	// 1. 探测并在缺失时初始化远端 Bare 库 (合并为单次 SSH 调用)
+	ensureBareCmd := fmt.Sprintf("if [ ! -d %s ]; then echo '__AM_BARE_INIT__'; mkdir -p %s && git init --bare %s; fi", remoteBare, remoteBare, remoteBare)
+	bareRes, bareErr := s.Runner.RunSSH(node, ensureBareCmd)
+	if bareErr != nil {
+		return fmt.Errorf("failed to initialize bare repo on %s: %w", node, bareErr)
+	}
+	if strings.Contains(bareRes.Stdout, "__AM_BARE_INIT__") && !s.Runner.Quiet {
+		fmt.Printf("📦 Initialized remote bare repository on %s at %s.\n", node, remoteBare)
 	}
 
 	// 2. 本地执行 git push 推入远端 Bare 仓库
@@ -189,31 +189,21 @@ func (s *Syncer) pushPOSIX(node, branch string, opts PushOptions) error {
 		return nil
 	}
 
-	// 3. 探测远端工作区是否存在
-	checkWorkDirCmd := fmt.Sprintf("test -d %s", remoteWorkDir)
-	_, workDirErr := s.Runner.RunSSH(node, checkWorkDirCmd)
-	if workDirErr != nil {
-		if !s.Runner.Quiet {
-			fmt.Printf("📂 Remote workspace not found. Automatically cloning to %s...\n", remoteWorkDir)
-		}
-		cloneCmd := fmt.Sprintf("mkdir -p $(dirname %s) && git clone -b %s %s %s && (git -C %s remote remove origin || true)", remoteWorkDir, branch, remoteBare, remoteWorkDir, remoteWorkDir)
-		if _, cloneErr := s.Runner.RunSSH(node, cloneCmd); cloneErr != nil {
-			return fmt.Errorf("failed to clone remote workspace: %w", cloneErr)
-		}
-		if !s.Runner.Quiet {
-			fmt.Printf("✅ Remote workspace successfully cloned to %s on %s.\n", remoteWorkDir, node)
-		}
-		return nil
-	}
-
-	// 4. 远端工作区存在：触发远端本地 fast-forward pull
+	// 3. 探测远端工作区并执行 clone 或 fast-forward pull (合并为单次 SSH 调用)
 	if !s.Runner.Quiet {
 		fmt.Printf("🔄 Updating remote workspace at %s...\n", remoteWorkDir)
 	}
-
-	pullRemoteCmd := fmt.Sprintf("cd %s && git checkout %s && git pull --ff-only %s %s", remoteWorkDir, branch, remoteBare, branch)
-	pullRes, pullErr := s.Runner.RunSSH(node, pullRemoteCmd)
+	updateOrCloneCmd := fmt.Sprintf(
+		"if [ -d %s ]; then cd %s && git checkout %s && git pull --ff-only %s %s; else echo '__AM_CLONE__'; mkdir -p \"$(dirname %s)\" && git clone -b %s %s %s && (git -C %s remote remove origin || true); fi",
+		remoteWorkDir, remoteWorkDir, branch, remoteBare, branch,
+		remoteWorkDir, branch, remoteBare, remoteWorkDir, remoteWorkDir,
+	)
+	pullRes, pullErr := s.Runner.RunSSH(node, updateOrCloneCmd)
+	isCloned := strings.Contains(pullRes.Stdout, "__AM_CLONE__")
 	if pullErr != nil {
+		if isCloned {
+			return fmt.Errorf("failed to clone remote workspace: %w", pullErr)
+		}
 		fmt.Printf("\n⚠️  Remote workspace update at %s on %s skipped due to conflict:\n%s\n", remoteWorkDir, node, pullRes.Stderr)
 		fmt.Println("💡 Notice: Latest commits are safely stored in remote bare repo.")
 		fmt.Println("   Git aborted fast-forward to prevent overwriting conflicting local work.")
@@ -221,11 +211,15 @@ func (s *Syncer) pushPOSIX(node, branch string, opts PushOptions) error {
 	}
 
 	if !s.Runner.Quiet {
-		isWorkspaceUpToDate := strings.Contains(pullRes.Stdout, "Already up to date.")
-		if isPushUpToDate && isWorkspaceUpToDate {
-			fmt.Printf("✨ Remote workspace on %s is already up to date (no new commits to push).\n", node)
+		if isCloned {
+			fmt.Printf("✅ Remote workspace successfully cloned to %s on %s.\n", remoteWorkDir, node)
 		} else {
-			fmt.Printf("✅ Successfully synchronized workspace to %s on %s.\n", remoteWorkDir, node)
+			isWorkspaceUpToDate := strings.Contains(pullRes.Stdout, "Already up to date.")
+			if isPushUpToDate && isWorkspaceUpToDate {
+				fmt.Printf("✨ Remote workspace on %s is already up to date (no new commits to push).\n", node)
+			} else {
+				fmt.Printf("✅ Successfully synchronized workspace to %s on %s.\n", remoteWorkDir, node)
+			}
 		}
 	}
 	return nil
@@ -233,6 +227,9 @@ func (s *Syncer) pushPOSIX(node, branch string, opts PushOptions) error {
 
 // Pull 从远端拉取已提交的变更并合并入本地镜像目录
 func (s *Syncer) Pull(node string, opts PullOptions) error {
+	cleanupSSH := s.Runner.EnsureControlMaster(node)
+	defer cleanupSSH()
+
 	// 若本地目录尚未建立 Git 仓库，执行冷启动原地克隆 (In-place clone)
 	if !s.WS.IsGitRepo {
 		return s.pullColdStartClone(node, opts)
@@ -448,21 +445,14 @@ func (s *Syncer) detectRemoteBranchPOSIX(node string) (string, error) {
 	remoteWorkDir := fmt.Sprintf("~/Works/%s", s.WS.RelPath)
 	remoteBare := fmt.Sprintf("~/Works/.bare/%s.git", s.WS.RelPath)
 
-	// 1. 尝试从远端工作区探测
-	checkBranchCmd := fmt.Sprintf("test -d %s && cd %s && git branch --show-current", remoteWorkDir, remoteWorkDir)
-	res, err := s.Runner.RunSSH(node, checkBranchCmd)
+	// 合并探测远端工作区或 Bare 库当前活跃分支为单次 SSH 调用
+	detectCmd := fmt.Sprintf(
+		"b=\"\"; if [ -d %s ]; then b=$(git -C %s branch --show-current 2>/dev/null); fi; if [ -z \"$b\" ] && [ -d %s ]; then b=$(git --git-dir=%s symbolic-ref --short HEAD 2>/dev/null); fi; printf '%%s' \"$b\"",
+		remoteWorkDir, remoteWorkDir, remoteBare, remoteBare,
+	)
+	res, err := s.Runner.RunSSH(node, detectCmd)
 	if err == nil {
 		b := strings.TrimSpace(res.Stdout)
-		if b != "" {
-			return b, nil
-		}
-	}
-
-	// 2. 尝试从远端 Bare 库 HEAD 探测
-	checkBareCmd := fmt.Sprintf("test -d %s && git --git-dir=%s symbolic-ref --short HEAD", remoteBare, remoteBare)
-	resBare, errBare := s.Runner.RunSSH(node, checkBareCmd)
-	if errBare == nil {
-		b := strings.TrimSpace(resBare.Stdout)
 		if b != "" {
 			return b, nil
 		}
@@ -510,45 +500,49 @@ func (s *Syncer) syncRemoteWorkspaceToBarePOSIX(node, branch string) error {
 	remoteBare := fmt.Sprintf("~/Works/.bare/%s.git", s.WS.RelPath)
 	remoteWorkDir := fmt.Sprintf("~/Works/%s", s.WS.RelPath)
 
-	// 1. 检查远端工作区是否存在
-	checkWorkDirCmd := fmt.Sprintf("test -d %s", remoteWorkDir)
-	if _, err := s.Runner.RunSSH(node, checkWorkDirCmd); err == nil {
-		// 远端工作区存在：检测是否有未提交变更，给予友情提示
-		dirtyCheckCmd := fmt.Sprintf("cd %s && git status --porcelain", remoteWorkDir)
-		if statusRes, statusErr := s.Runner.RunSSH(node, dirtyCheckCmd); statusErr == nil && len(strings.TrimSpace(statusRes.Stdout)) > 0 {
-			if !s.Runner.Quiet {
-				fmt.Printf("ℹ️  Note: Remote workspace on %s has uncommitted changes (only committed changes will be pulled).\n", node)
-			}
-		}
-
-		if !s.Runner.Quiet {
-			fmt.Printf("📤 Syncing commits from remote workspace on %s to bare repository...\n", node)
-		}
-
-		// 确保 bare 目录存在并初始化（若缺失），然后将工作区当前分支提交推送到 bare 仓库
-		var pushRef string
-		if branch != "" {
-			pushRef = " " + branch
-		}
-		pushCmd := fmt.Sprintf("mkdir -p %s && [ ! -d %s/objects ] && git init --bare %s; cd %s && git push %s%s",
-			remoteBare, remoteBare, remoteBare, remoteWorkDir, remoteBare, pushRef)
-		if pushRes, pushErr := s.Runner.RunSSH(node, pushCmd); pushErr != nil {
-			errStr := strings.TrimSpace(pushRes.Stderr + " " + pushRes.Stdout)
-			if strings.Contains(errStr, "src refspec") || strings.Contains(errStr, "unknown revision") {
-				if !s.Runner.Quiet {
-					fmt.Printf("⚠️  Branch %q not found in remote workspace on %s; checking bare repository...\n", branch, node)
-				}
-				return nil
-			}
-			return fmt.Errorf("failed to sync remote workspace commits to bare repository on %s:\n%s\n%w", node, pushRes.Stderr, pushErr)
-		}
-		return nil
+	var pushRef string
+	if branch != "" {
+		pushRef = " " + branch
 	}
 
-	// 远端工作区不存在，检查 Bare 仓库是否存在
-	checkBareCmd := fmt.Sprintf("test -d %s", remoteBare)
-	if _, bareErr := s.Runner.RunSSH(node, checkBareCmd); bareErr != nil {
-		return fmt.Errorf("remote repository not found on %s (neither workspace at %s nor bare repo at %s exists)", node, remoteWorkDir, remoteBare)
+	if !s.Runner.Quiet {
+		fmt.Printf("📤 Syncing commits from remote workspace on %s to bare repository...\n", node)
+	}
+
+	// 将工作区存在性检查、脏树检测、Bare 库初始化及本地到 Bare 的推送合并为单次 SSH 调用
+	combinedCmd := fmt.Sprintf(
+		"if [ -d %s ]; then "+
+			"if [ -n \"$(cd %s && git status --porcelain 2>/dev/null)\" ]; then echo '__AM_DIRTY__'; fi; "+
+			"mkdir -p %s && [ ! -d %s/objects ] && git init --bare %s >/dev/null 2>&1; "+
+			"cd %s && git push %s%s; "+
+			"elif [ -d %s ]; then "+
+			"echo '__AM_BARE_ONLY__'; "+
+			"else "+
+			"echo '__AM_NOT_FOUND__'; exit 12; "+
+			"fi",
+		remoteWorkDir, remoteWorkDir,
+		remoteBare, remoteBare, remoteBare,
+		remoteWorkDir, remoteBare, pushRef,
+		remoteBare,
+	)
+
+	pushRes, pushErr := s.Runner.RunSSH(node, combinedCmd)
+	if strings.Contains(pushRes.Stdout, "__AM_DIRTY__") && !s.Runner.Quiet {
+		fmt.Printf("ℹ️  Note: Remote workspace on %s has uncommitted changes (only committed changes will be pulled).\n", node)
+	}
+
+	if pushErr != nil {
+		if strings.Contains(pushRes.Stdout, "__AM_NOT_FOUND__") {
+			return fmt.Errorf("remote repository not found on %s (neither workspace at %s nor bare repo at %s exists)", node, remoteWorkDir, remoteBare)
+		}
+		errStr := strings.TrimSpace(pushRes.Stderr + " " + pushRes.Stdout)
+		if strings.Contains(errStr, "src refspec") || strings.Contains(errStr, "unknown revision") {
+			if !s.Runner.Quiet {
+				fmt.Printf("⚠️  Branch %q not found in remote workspace on %s; checking bare repository...\n", branch, node)
+			}
+			return nil
+		}
+		return fmt.Errorf("failed to sync remote workspace commits to bare repository on %s:\n%s\n%w", node, pushRes.Stderr, pushErr)
 	}
 
 	return nil

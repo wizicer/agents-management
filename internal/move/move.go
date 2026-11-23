@@ -12,6 +12,7 @@ import (
 	"agents_management/internal/config"
 	"agents_management/internal/gallery"
 	"agents_management/internal/runner"
+	"agents_management/internal/shelf"
 	"agents_management/internal/ui"
 	"agents_management/internal/workspace"
 )
@@ -273,6 +274,9 @@ func Execute(r *runner.Runner, cfg *config.Manager, ws *workspace.Info, opts Opt
 	}
 	if _, err := gallery.RenameRepo(oldRel, newRel); err != nil {
 		fmt.Fprintf(os.Stderr, "⚠️  Warning: moved directories, but failed to update gallery.json: %v\n", err)
+	}
+	if _, err := shelf.RenameRepoRelPath(oldRel, newRel); err != nil {
+		fmt.Fprintf(os.Stderr, "⚠️  Warning: moved directories, but failed to update shelf.json: %v\n", err)
 	}
 	if err := cfg.RecordMove(oldRel, newRel); err != nil {
 		fmt.Fprintf(os.Stderr, "⚠️  Warning: moved directories, but failed to record move_history.json: %v\n", err)

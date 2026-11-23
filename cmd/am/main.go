@@ -16,6 +16,7 @@ import (
 	"agents_management/internal/evac"
 	"agents_management/internal/file"
 	"agents_management/internal/gallery"
+	"agents_management/internal/move"
 	"agents_management/internal/nodestatus"
 	"agents_management/internal/remotessh"
 	"agents_management/internal/runner"
@@ -39,6 +40,7 @@ Status & Synchronization Commands:
   git          Git sync, comparison, evacuation, restore, archive, and workspace node management (push, pull, sync, compare, evac, restore, archive, unarchive, node)
   push         Push Git commits, untracked files (-u), or ignored files (-i) to remote node
   pull         Pull Git commits, untracked files (-u), or ignored files (-i) from remote node
+  move, mv     Relocate/rename workspace across local & remote nodes and record move history
 
 Agent Session & Gallery Commands:
   session      Inspect which local Agent sessions (Antigravity, Codex, Devin) operated on projects
@@ -307,6 +309,30 @@ Supported Keys:
 
 Environment Overrides:
   AM_OLLAMA_URL, AM_OLLAMA_MODEL, AM_OLLAMA_THINKING`
+
+const moveHelp = `Usage: am move [options] <new-path>
+       am mv [options] <new-path>
+
+Relocate or rename the current workspace across local machine and associated remote nodes,
+updating settings.json and recording the relocation in ~/.config/agents-management/move_history.json.
+
+Arguments:
+  <new-path>               Target path relative to Works/ (e.g. 1-playground/proj) or relative to current dir (e.g. ../proj)
+
+Options:
+  -f, --force              Allow moving local & online nodes even when some associated nodes are offline
+  -n, --nodes <n1,n2>      Restrict relocation to specific comma-separated node(s)
+  --reconcile [node]       Reconcile a remote node still at a historical path from move_history.json
+  --history                Display recorded move history (~/.config/agents-management/move_history.json)
+  --dry-run                Preview relocation plan without modifying files
+  -y, --yes                Skip confirmation prompt
+  -h, --help               Show this help message
+
+Examples:
+  am move 1-playground/new_proj
+  am mv ../renamed_proj -f
+  am move --reconcile win-pc
+  am move --history`
 
 const sessionGrepHelp = `Usage: am session grep [options] <keyword> [directory]
        am ss grep [options] <keyword> [directory]
@@ -1089,6 +1115,8 @@ func printHelp(args []string) {
 		fmt.Println(pushHelp)
 	case "pull":
 		fmt.Println(pullHelp)
+	case "move", "mv":
+		fmt.Println(moveHelp)
 	case "session", "sessions", "ss":
 		if len(subArgs) > 0 {
 			switch subArgs[0] {
@@ -1257,6 +1285,8 @@ func main() {
 		handlePush(r, cfgMgr, subArgs, showHelp)
 	case "pull":
 		handlePull(r, cfgMgr, subArgs, showHelp)
+	case "move", "mv":
+		handleMove(r, cfgMgr, subArgs, showHelp)
 	case "session":
 		handleSession(r, subArgs, showHelp)
 	case "sessions", "ss":
@@ -3266,6 +3296,11 @@ func handleGitSync(r *runner.Runner, cfg *config.Manager, args []string, globalH
 		maxSize = cfg.GetNodeMaxSize(targetNode)
 	}
 
+	if _, recErr := move.CheckAndReconcileRemote(r, cfg, targetNode, ws.RelPath, false); recErr != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", recErr)
+		os.Exit(1)
+	}
+
 	s := syncer.New(r, ws)
 	comp := compare.New(r, ws, cfg)
 
@@ -3294,6 +3329,13 @@ func handleGitSync(r *runner.Runner, cfg *config.Manager, args []string, globalH
 	}
 
 	// 单次执行模式 (One-shot safe sync)
+	if !dryRun {
+		if _, recErr := move.CheckAndReconcileRemote(r, cfg, targetNode, ws.RelPath, false); recErr != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", recErr)
+			os.Exit(1)
+		}
+	}
+
 	opts := syncer.SafeSyncOptions{
 		Branch: branch,
 		DryRun: dryRun,
@@ -3352,6 +3394,123 @@ func handleGitSync(r *runner.Runner, cfg *config.Manager, args []string, globalH
 			fmt.Fprintf(os.Stderr, "Error syncing ignored files (pull): %v\n", err)
 			os.Exit(1)
 		}
+	}
+}
+
+func handleMove(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
+	if globalHelp {
+		fmt.Println(moveHelp)
+		return
+	}
+
+	var force bool
+	var dryRun bool
+	var yes bool
+	var showHistory bool
+	var reconcileMode bool
+	var reconcileNode string
+	var nodesList []string
+	var positional []string
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch arg {
+		case "-h", "--help":
+			fmt.Println(moveHelp)
+			return
+		case "-f", "--force":
+			force = true
+		case "--dry-run":
+			dryRun = true
+		case "-y", "--yes":
+			yes = true
+		case "--history":
+			showHistory = true
+		case "--reconcile":
+			reconcileMode = true
+			if i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+				reconcileNode = args[i]
+			}
+		case "-n", "--nodes":
+			if i+1 >= len(args) {
+				fmt.Fprintf(os.Stderr, "Error: %s requires comma-separated node names\n", arg)
+				os.Exit(1)
+			}
+			i++
+			for _, part := range strings.Split(args[i], ",") {
+				if trimmed := strings.TrimSpace(part); trimmed != "" {
+					nodesList = append(nodesList, trimmed)
+				}
+			}
+		default:
+			if strings.HasPrefix(arg, "-") {
+				fmt.Fprintf(os.Stderr, "Error: unknown option %q for 'am move'\n\n%s\n", arg, moveHelp)
+				os.Exit(1)
+			}
+			positional = append(positional, arg)
+		}
+	}
+
+	if showHistory {
+		records, err := cfg.ListMoveHistory()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		if len(records) == 0 {
+			fmt.Println("ℹ️  No workspace move history recorded yet.")
+			return
+		}
+		fmt.Println("Move History (~/.config/agents-management/move_history.json):")
+		for _, rec := range records {
+			fmt.Printf("  %s  %s -> %s\n", ui.Dim(rec.MovedAt), rec.From, ui.Green(rec.To))
+		}
+		return
+	}
+
+	ws, err := workspace.DetectContext()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+
+	if reconcileMode {
+		targetNode := reconcileNode
+		if targetNode == "" {
+			defNode, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
+			if defNode == "" {
+				fmt.Fprintf(os.Stderr, "Error: %s\n", formatMissingNodeError(cfg, "move --reconcile"))
+				os.Exit(1)
+			}
+			targetNode = defNode
+		}
+		reconciled, err := move.CheckAndReconcileRemote(r, cfg, targetNode, ws.RelPath, yes)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		if !reconciled {
+			fmt.Printf("ℹ️  Node %s does not need reconciliation for %s.\n", targetNode, ws.RelPath)
+		}
+		return
+	}
+
+	if len(positional) == 0 {
+		fmt.Fprintf(os.Stderr, "Error: missing <new-path>.\n\n%s\n", moveHelp)
+		os.Exit(1)
+	}
+
+	opts := move.Options{
+		Target: positional[0],
+		Nodes:  nodesList,
+		Force:  force,
+		DryRun: dryRun,
+		Yes:    yes,
+	}
+	if err := move.Execute(r, cfg, ws, opts); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
 	}
 }
 
@@ -3586,6 +3745,11 @@ func handleTransfer(r *runner.Runner, cfg *config.Manager, direction string, arg
 		// 传入了多个位置参数 (例如 am push node-a target/)
 		fmt.Fprintf(os.Stderr, "Error: Git %s only accepts [node], got multiple arguments: %v\n👉 Did you mean: am %s %s -i %s or am %s %s -u %s?\n",
 			direction, positionalBefore, direction, positionalBefore[0], strings.Join(positionalBefore[1:], " "), direction, positionalBefore[0], strings.Join(positionalBefore[1:], " "))
+		os.Exit(1)
+	}
+
+	if _, recErr := move.CheckAndReconcileRemote(r, cfg, targetNode, ws.RelPath, false); recErr != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", recErr)
 		os.Exit(1)
 	}
 

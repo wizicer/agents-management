@@ -362,7 +362,8 @@ Options:
   -h, --help                      Show this help message
 
 Configuration (via 'am config'):
-  shelf-root                      Shelf root directory (default: ~/OneDrive/shelf; env: AM_SHELF_ROOT)`
+  shelf-root                      Shelf root directory (default: ~/OneDrive/shelf; env: AM_SHELF_ROOT)
+  shelf-tree-threshold            Auto-switch TUI to collapsible tree above N items (default: 30)`
 
 const sessionGrepHelp = `Usage: am session grep [options] <keyword> [directory]
        am ss grep [options] <keyword> [directory]
@@ -3190,12 +3191,27 @@ func handleShelf(cfg *config.Manager, args []string, globalHelp bool) {
 
 	case "tui", "ui":
 		allRepos := false
-		for _, a := range subArgs {
-			if a == "-a" || a == "--all" {
+		treeThreshold := 0
+		for i := 0; i < len(subArgs); i++ {
+			a := subArgs[i]
+			switch a {
+			case "-a", "--all":
 				allRepos = true
+			case "--tree-threshold":
+				if i+1 >= len(subArgs) {
+					fmt.Fprintf(os.Stderr, "Error: --tree-threshold requires a positive integer\n")
+					os.Exit(1)
+				}
+				i++
+				n, convErr := strconv.Atoi(subArgs[i])
+				if convErr != nil || n <= 0 {
+					fmt.Fprintf(os.Stderr, "Error: invalid --tree-threshold %q\n", subArgs[i])
+					os.Exit(1)
+				}
+				treeThreshold = n
 			}
 		}
-		if tErr := mgr.RunTUI(allRepos); tErr != nil {
+		if tErr := mgr.RunTUI(allRepos, treeThreshold); tErr != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", tErr)
 			os.Exit(1)
 		}

@@ -230,7 +230,8 @@ func (m *Manager) RunTUI(allRepos bool, treeThreshold int) error {
 			}
 		case "r":
 			if curr := t.selectedItem(); curr != nil {
-				newName, ok := t.promptInput(reader, fmt.Sprintf("Rename %q to", curr.Name))
+				suggestions := SuggestShelfNames(curr.RepoRelPath, curr.SourceRelPath, curr.Type)
+				newName, ok := t.promptSuggestedName(reader, suggestions)
 				if !ok {
 					t.setStatus("Cancelled", false)
 					continue

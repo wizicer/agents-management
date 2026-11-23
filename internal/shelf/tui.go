@@ -109,23 +109,29 @@ func (m *Manager) RunTUI(allRepos bool) error {
 		case "a":
 			if t.Tab == tuiTabScan && t.Selected < len(t.Candidates) {
 				cand := t.Candidates[t.Selected]
+				if cand.Status != StatusNotShelved {
+					t.setStatus(fmt.Sprintf("Already shelved as %s; press [u] to update", cand.ShelfRelPath), true)
+					continue
+				}
 				repoRel := ""
 				if m.WS != nil {
 					repoRel = m.WS.RelPath
 				}
 				suggestions := SuggestShelfNames(repoRel, cand.SourceRelPath, cand.Type)
-				name, ok := t.promptSuggestedName(restore, suggestions)
-				if ok {
-					item, addErr := m.Add(AddOptions{
-						Source: cand.SourceRelPath,
-						Name:   name,
-					})
-					if addErr != nil {
-						t.setStatus(addErr.Error(), true)
-					} else {
-						_ = t.reload()
-						t.setStatus(fmt.Sprintf("Added %s (%s)", item.Name, item.ShelfRelPath), false)
-					}
+				name, ok := t.promptSuggestedName(reader, suggestions)
+				if !ok {
+					t.setStatus("Cancelled", false)
+					continue
+				}
+				item, addErr := m.Add(AddOptions{
+					Source: cand.SourceRelPath,
+					Name:   name,
+				})
+				if addErr != nil {
+					t.setStatus(addErr.Error(), true)
+				} else {
+					_ = t.reload()
+					t.setStatus(fmt.Sprintf("Added %s (%s)", item.Name, item.ShelfRelPath), false)
 				}
 			}
 		case "u":
@@ -147,8 +153,12 @@ func (m *Manager) RunTUI(allRepos bool) error {
 		case "r":
 			if t.Tab == tuiTabShelf && t.Selected < len(t.Items) {
 				curr := t.Items[t.Selected]
-				newName, ok := t.promptInput(restore, fmt.Sprintf("Rename %q to", curr.Name))
-				if ok && strings.TrimSpace(newName) != "" {
+				newName, ok := t.promptInput(reader, fmt.Sprintf("Rename %q to", curr.Name))
+				if !ok {
+					t.setStatus("Cancelled", false)
+					continue
+				}
+				if strings.TrimSpace(newName) != "" {
 					renamed, rErr := m.Rename(curr.Name, newName)
 					if rErr != nil {
 						t.setStatus(rErr.Error(), true)
@@ -161,8 +171,12 @@ func (m *Manager) RunTUI(allRepos bool) error {
 		case "d":
 			if t.Tab == tuiTabShelf && t.Selected < len(t.Items) {
 				curr := t.Items[t.Selected]
-				ans, ok := t.promptInput(restore, fmt.Sprintf("Remove %s from shelf? [y/N]", curr.ShelfRelPath))
-				if ok && (strings.EqualFold(ans, "y") || strings.EqualFold(ans, "yes")) {
+				ans, ok := t.promptInput(reader, fmt.Sprintf("Remove %s from shelf? [y/N]", curr.ShelfRelPath))
+				if !ok {
+					t.setStatus("Cancelled", false)
+					continue
+				}
+				if strings.EqualFold(ans, "y") || strings.EqualFold(ans, "yes") {
 					if _, rmErr := m.Remove(RemoveOptions{Name: curr.ShelfRelPath}); rmErr != nil {
 						t.setStatus(rmErr.Error(), true)
 					} else {
@@ -391,9 +405,8 @@ func extractSiteForPreview(zipPath, itemName, preferredHTML string) (string, err
 	return "", fmt.Errorf("no HTML entry file found inside %s", filepath.Base(zipPath))
 }
 
-func (t *shelfTUI) promptSuggestedName(restore func(), suggestions []string) (string, bool) {
-	restore()
-	fmt.Print("\033[?25h\n  Choose shelf name or type a custom name:\n")
+func (t *shelfTUI) promptSuggestedName(reader *bufio.Reader, suggestions []string) (string, bool) {
+	fmt.Print("\033[?25h\n  Choose shelf name or type a custom name (Esc / Ctrl+C to cancel):\n")
 	for i, s := range suggestions {
 		tag := ""
 		if i == 0 {
@@ -402,17 +415,12 @@ func (t *shelfTUI) promptSuggestedName(restore func(), suggestions []string) (st
 		fmt.Printf("    [%d] %s%s\n", i+1, s, ui.Dim(tag))
 	}
 	fmt.Printf("  Name or [1-%d] (Enter = 1): ", len(suggestions))
-	defer func() {
-		_, _ = enableRawMode()
-		fmt.Print("\033[?25l")
-	}()
+	defer fmt.Print("\033[?25l")
 
-	reader := bufio.NewReader(os.Stdin)
-	line, err := reader.ReadString('\n')
-	if err != nil {
+	ans, ok := readLineRaw(reader)
+	if !ok {
 		return "", false
 	}
-	ans := strings.TrimSpace(line)
 	if ans == "" && len(suggestions) > 0 {
 		return suggestions[0], true
 	}
@@ -422,20 +430,64 @@ func (t *shelfTUI) promptSuggestedName(restore func(), suggestions []string) (st
 	return ans, true
 }
 
-func (t *shelfTUI) promptInput(restore func(), prompt string) (string, bool) {
-	restore()
-	fmt.Printf("\033[?25h\n  %s: ", ui.Cyan(prompt))
+func (t *shelfTUI) promptInput(reader *bufio.Reader, prompt string) (string, bool) {
+	fmt.Printf("\033[?25h\n  %s %s: ", ui.Cyan(prompt), ui.Dim("(Esc / Ctrl+C to cancel)"))
+	defer fmt.Print("\033[?25l")
+	return readLineRaw(reader)
+}
+
+// readLineRaw 在 raw 模式下安全读取一行文本，支持 Esc / Ctrl+C / Ctrl+D 取消并过滤控制/方向键转义序列
+func readLineRaw(reader *bufio.Reader) (string, bool) {
+	cmdDisableSig := exec.Command("stty", "-isig")
+	cmdDisableSig.Stdin = os.Stdin
+	_ = cmdDisableSig.Run()
 	defer func() {
-		_, _ = enableRawMode()
-		fmt.Print("\033[?25l")
+		cmdEnableSig := exec.Command("stty", "isig")
+		cmdEnableSig.Stdin = os.Stdin
+		_ = cmdEnableSig.Run()
 	}()
 
-	reader := bufio.NewReader(os.Stdin)
-	line, err := reader.ReadString('\n')
-	if err != nil {
-		return "", false
+	var runes []rune
+	for {
+		r, _, err := reader.ReadRune()
+		if err != nil {
+			return "", false
+		}
+
+		switch r {
+		case 3, 4: // Ctrl+C, Ctrl+D
+			return "", false
+		case 27: // Esc 或方向键转义序列
+			if reader.Buffered() == 0 {
+				return "", false
+			}
+			next, _, nErr := reader.ReadRune()
+			if nErr != nil || (next != '[' && next != 'O') {
+				return "", false
+			}
+			// 消费方向键/功能键序列直到字母或 '~' 结束
+			for {
+				seq, _, sErr := reader.ReadRune()
+				if sErr != nil || (seq >= 'A' && seq <= 'Z') || (seq >= 'a' && seq <= 'z') || seq == '~' {
+					break
+				}
+			}
+		case '\r', '\n':
+			return strings.TrimSpace(string(runes)), true
+		case 127, 8: // Backspace / Delete
+			if len(runes) > 0 {
+				runes = runes[:len(runes)-1]
+				fmt.Print("\b \b")
+			}
+		default:
+			if r < 32 {
+				// 忽略其他控制字符
+				continue
+			}
+			runes = append(runes, r)
+			fmt.Print(string(r))
+		}
 	}
-	return strings.TrimSpace(line), true
 }
 
 func (t *shelfTUI) render() {

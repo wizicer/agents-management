@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"agents_management/internal/config"
 	"agents_management/internal/runner"
 	"agents_management/internal/ui"
 )
@@ -192,16 +193,15 @@ func (m *EvacManager) Restore(opts RestoreOptions) error {
 			return fmt.Errorf("specified backup %q not found in .trash on %s (run 'am git restore %s -l' to list all)", opts.From, node, node)
 		}
 	} else {
-		// 默认筛选当前工作区 (cleanRel) 的备份
-		var matching []int
-		for i, e := range entries {
-			if e.RelPath == cleanRel {
-				matching = append(matching, i)
-			}
-		}
+		// 默认筛选当前工作区 (cleanRel) 的备份，若无则回溯 move_history.json 中的历史路径
+		cfgMgr, _ := config.New()
+		matching, matchedFrom := findMatchingTrashIndices(entries, cleanRel, cfgMgr)
 
 		if len(matching) == 0 {
 			return fmt.Errorf("no backup found in .trash for workspace %q on %s\n👉 Run 'am git restore %s -l' or 'am node status %s -t' to see all available trash items", cleanRel, node, node, node)
+		}
+		if matchedFrom != "" {
+			fmt.Printf("🕰️  Found .trash backup from historical path %s (moved to %s)\n", ui.Yellow(matchedFrom), ui.Green(cleanRel))
 		}
 
 		// 按 Timestamp 倒序，取最新的一条
@@ -377,4 +377,32 @@ mv "${metaFile}.tmp" "$metaFile"
 	fmt.Printf("   📂 Restored: %s ➔ %s\n", srcPath, ui.Cyan(destPath))
 	fmt.Printf("   📋 Metadata: updated in %s (remaining %d item(s) in trash)\n", metaPath, len(remainingMetadata))
 	return nil
+}
+
+func findMatchingTrashIndices(entries []TrashEntry, cleanRel string, cfgMgr *config.Manager) ([]int, string) {
+	var matching []int
+	for i, e := range entries {
+		if e.RelPath == cleanRel {
+			matching = append(matching, i)
+		}
+	}
+	if len(matching) > 0 || cfgMgr == nil {
+		return matching, ""
+	}
+
+	ancestors, err := cfgMgr.FindHistoricalPathsFor(cleanRel)
+	if err != nil {
+		return nil, ""
+	}
+	for _, anc := range ancestors {
+		for i, e := range entries {
+			if e.RelPath == anc.From {
+				matching = append(matching, i)
+			}
+		}
+		if len(matching) > 0 {
+			return matching, anc.From
+		}
+	}
+	return nil, ""
 }

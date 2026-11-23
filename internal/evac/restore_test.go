@@ -5,6 +5,8 @@ import (
 	"sort"
 	"testing"
 	"time"
+
+	"agents_management/internal/config"
 )
 
 func TestRestoreSelection(t *testing.T) {
@@ -121,5 +123,25 @@ func TestFetchRemoteTrash_MetadataAuthoritative(t *testing.T) {
 	}
 	if entries[0].RelPath != "category/nested-project" {
 		t.Errorf("expected rel_path 'category/nested-project', got %q", entries[0].RelPath)
+	}
+}
+
+func TestFindMatchingTrashIndices_HistoricalFallback(t *testing.T) {
+	t.Setenv("AM_CONFIG_DIR", t.TempDir())
+	cfgMgr, err := config.New()
+	if err != nil {
+		t.Fatalf("config.New: %v", err)
+	}
+	if err := cfgMgr.RecordMove("1-old/proj", "2-new/proj"); err != nil {
+		t.Fatalf("RecordMove: %v", err)
+	}
+
+	entries := []TrashEntry{
+		{RelPath: "1-old/proj", Timestamp: 1700000000},
+	}
+
+	indices, matchedFrom := findMatchingTrashIndices(entries, "2-new/proj", cfgMgr)
+	if len(indices) != 1 || indices[0] != 0 || matchedFrom != "1-old/proj" {
+		t.Fatalf("expected historical fallback match, got indices=%v matchedFrom=%q", indices, matchedFrom)
 	}
 }

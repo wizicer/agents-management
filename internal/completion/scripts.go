@@ -186,17 +186,17 @@ _am() {
                         '(--purge)'--purge'[Permanently delete local contents instead of Trash]' \
                         '(-f --force -y --yes)'{-f,--force,-y,--yes}'[Skip interactive delete confirmation]' \
                         '(--ignore-checks)'--ignore-checks'[Bypass remote/dirty-tree pre-flight checks]' \
-                        '(--tui --interactive)'{--tui,--interactive}'[Launch interactive TUI archive manager]' \
+                        '(--tui --ui --interactive)'{--tui,--ui,--interactive}'[Launch interactive TUI archive manager]' \
                         '(--dry-run)'--dry-run'[Preview archive plan without modifying files]' \
-                        '1:subcommand:(tui)'
+                        '1:subcommand:(tui ui)'
                     ;;
                 bundle)
                     _arguments \
                         $global_opts \
                         '(-i --with-ignored)'{-i,--with-ignored}'[Additionally pack gitignored files]' \
-                        '(--tui --interactive)'{--tui,--interactive}'[Launch interactive TUI archive manager]' \
+                        '(--tui --ui --interactive)'{--tui,--ui,--interactive}'[Launch interactive TUI archive manager]' \
                         '(--dry-run)'--dry-run'[Preview backup plan without creating files]' \
-                        '1:subcommand:(tui)'
+                        '1:subcommand:(tui ui)'
                     ;;
                 unarchive|unbundle)
                     _arguments \
@@ -205,7 +205,7 @@ _am() {
                         '(-l --list)'{-l,--list}'[List available archived versions]' \
                         '(--delete-bundle)'--delete-bundle'[Delete bundle after restore]' \
                         '(-f --force)'{-f,--force}'[Overwrite non-empty target directory]' \
-                        '(--tui --interactive)'{--tui,--interactive}'[Launch interactive TUI archive manager]' \
+                        '(--tui --ui --interactive)'{--tui,--ui,--interactive}'[Launch interactive TUI archive manager]' \
                         '(--dry-run)'--dry-run'[Preview unarchive plan without modifying files]' \
                         '1:rel-path:'
                     ;;
@@ -358,7 +358,7 @@ _am() {
                         '(-a --all)'{-a,--all}'[Scan all active workspaces]' \
                         '(-p --product --agent)'{-p,--product,--agent}'[Filter by product (antigravity/codex/devin)]:product:(antigravity codex devin)' \
                         '(-q --query)'{-q,--query}'[Filter sessions by keyword]:query:' \
-                        '(--interactive --tui)'{--interactive,--tui}'[Interactive TUI session explorer]' \
+                        '(--interactive --tui --ui --ui)'{--interactive,--tui,--ui}'[Interactive TUI session explorer]' \
                         '(--json)'--json'[Output in JSON format]' \
                         '1:directory:_files -/'
                     ;;
@@ -372,7 +372,7 @@ _am() {
                         '(-m --max-count)'{-m,--max-count}'[Max matches per session]:count:' \
                         '(-C --context)'{-C,--context}'[Context radius around match]:chars:' \
                         '(-p --product --agent)'{-p,--product,--agent}'[Filter by product (antigravity/codex/devin)]:product:(antigravity codex devin)' \
-                        '(--interactive --tui)'{--interactive,--tui}'[Interactive TUI session explorer]' \
+                        '(--interactive --tui --ui --ui)'{--interactive,--tui,--ui}'[Interactive TUI session explorer]' \
                         '(--json)'--json'[Output in JSON format]' \
                         '1:keyword:' \
                         '2:directory:_files -/'
@@ -385,7 +385,7 @@ _am() {
                         '(-m --max-count)'{-m,--max-count}'[Max matches per session]:count:' \
                         '(-C --context)'{-C,--context}'[Context radius around match]:chars:' \
                         '(-p --product --agent)'{-p,--product,--agent}'[Filter by product (antigravity/codex/devin)]:product:(antigravity codex devin)' \
-                        '(--interactive --tui)'{--interactive,--tui}'[Interactive TUI session explorer]' \
+                        '(--interactive --tui --ui --ui)'{--interactive,--tui,--ui}'[Interactive TUI session explorer]' \
                         '(--json)'--json'[Output in JSON format]' \
                         '1:query:' \
                         '2:directory:_files -/'
@@ -414,7 +414,7 @@ _am() {
                     '(-m --max-count)'{-m,--max-count}'[Max matches per session]:count:' \
                     '(-C --context)'{-C,--context}'[Context radius around match]:chars:' \
                     '(-p --product --agent)'{-p,--product,--agent}'[Filter by product (antigravity/codex/devin)]:product:(antigravity codex devin)' \
-                    '(--interactive --tui)'{--interactive,--tui}'[Interactive TUI session explorer]' \
+                    '(--interactive --tui --ui --ui)'{--interactive,--tui,--ui}'[Interactive TUI session explorer]' \
                     '(--json)'--json'[Output in JSON format]' \
                     '1:keyword:' \
                     '2:directory:_files -/'
@@ -426,7 +426,7 @@ _am() {
                     '(-m --max-count)'{-m,--max-count}'[Max matches per session]:count:' \
                     '(-C --context)'{-C,--context}'[Context radius around match]:chars:' \
                     '(-p --product --agent)'{-p,--product,--agent}'[Filter by product (antigravity/codex/devin)]:product:(antigravity codex devin)' \
-                    '(--interactive --tui)'{--interactive,--tui}'[Interactive TUI session explorer]' \
+                    '(--interactive --tui --ui --ui)'{--interactive,--tui,--ui}'[Interactive TUI session explorer]' \
                     '(--json)'--json'[Output in JSON format]' \
                     '1:query:' \
                     '2:directory:_files -/'
@@ -436,7 +436,7 @@ _am() {
                     '(-a --all)'{-a,--all}'[Scan all active workspaces]' \
                     '(-p --product --agent)'{-p,--product,--agent}'[Filter by product (antigravity/codex/devin)]:product:(antigravity codex devin)' \
                     '(-q --query)'{-q,--query}'[Filter sessions by keyword]:query:' \
-                    '(--interactive --tui)'{--interactive,--tui}'[Interactive TUI session explorer]' \
+                    '(--interactive --tui --ui --ui)'{--interactive,--tui,--ui}'[Interactive TUI session explorer]' \
                     '(--json)'--json'[Output in JSON format]' \
                     '1:directory:_files -/'
             fi
@@ -516,6 +516,7 @@ _am() {
                     'list:List shelved items'
                     'ls:Alias for list'
                     'tui:Launch interactive shelf TUI'
+                    'ui:Alias for tui'
                 )
                 _describe -t shelf_cmds 'shelf subcommand' shelf_cmds
             else
@@ -532,7 +533,7 @@ _am() {
                 scan|list|ls)
                     _arguments $global_opts '(-a --all)'{-a,--all}'[Include all workspaces]' '(--json)'--json'[Output in JSON format]'
                     ;;
-                tui)
+                tui|ui)
                     _arguments $global_opts '(-a --all)'{-a,--all}'[Include all workspaces]'
                     ;;
                 esac
@@ -691,21 +692,21 @@ _am_completion() {
             ;;
         archive)
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=($(compgen -W "-i --with-ignored --purge -f --force -y --yes --ignore-checks --tui --interactive --dry-run -h --help" -- "$cur"))
+                COMPREPLY=($(compgen -W "-i --with-ignored --purge -f --force -y --yes --ignore-checks --tui --ui --interactive --dry-run -h --help" -- "$cur"))
             else
-                COMPREPLY=($(compgen -W "tui" -- "$cur"))
+                COMPREPLY=($(compgen -W "tui ui" -- "$cur"))
             fi
             ;;
         bundle)
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=($(compgen -W "-i --with-ignored --tui --interactive --dry-run -h --help" -- "$cur"))
+                COMPREPLY=($(compgen -W "-i --with-ignored --tui --ui --interactive --dry-run -h --help" -- "$cur"))
             else
-                COMPREPLY=($(compgen -W "tui" -- "$cur"))
+                COMPREPLY=($(compgen -W "tui ui" -- "$cur"))
             fi
             ;;
         unarchive|unbundle)
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=($(compgen -W "--from -l --list --delete-bundle -f --force --tui --interactive --dry-run -h --help" -- "$cur"))
+                COMPREPLY=($(compgen -W "--from -l --list --delete-bundle -f --force --tui --ui --interactive --dry-run -h --help" -- "$cur"))
             else
                 COMPREPLY=($(compgen -d -- "$cur"))
             fi
@@ -801,7 +802,7 @@ _am_completion() {
             case "${words[2]}" in
             list|ls)
                 if [[ "$cur" == -* ]]; then
-                    COMPREPLY=($(compgen -W "-a --all -p --product --agent -q --query --interactive --tui --json -h --help" -- "$cur"))
+                    COMPREPLY=($(compgen -W "-a --all -p --product --agent -q --query --interactive --tui --ui --json -h --help" -- "$cur"))
                 elif [[ "$prev" == "-p" || "$prev" == "--product" || "$prev" == "--agent" ]]; then
                     COMPREPLY=($(compgen -W "antigravity codex devin" -- "$cur"))
                 else
@@ -810,7 +811,7 @@ _am_completion() {
                 ;;
             grep)
                 if [[ "$cur" == -* ]]; then
-                    COMPREPLY=($(compgen -W "-a --all -i --ignore-case -s --case-sensitive -l --files-with-matches -m --max-count -C --context -p --product --agent --interactive --tui --json -h --help" -- "$cur"))
+                    COMPREPLY=($(compgen -W "-a --all -i --ignore-case -s --case-sensitive -l --files-with-matches -m --max-count -C --context -p --product --agent --interactive --tui --ui --json -h --help" -- "$cur"))
                 elif [[ "$prev" == "-p" || "$prev" == "--product" || "$prev" == "--agent" ]]; then
                     COMPREPLY=($(compgen -W "antigravity codex devin" -- "$cur"))
                 else
@@ -819,7 +820,7 @@ _am_completion() {
                 ;;
             fuzzy)
                 if [[ "$cur" == -* ]]; then
-                    COMPREPLY=($(compgen -W "-a --all -l --files-with-matches -m --max-count -C --context -p --product --agent --interactive --tui --json -h --help" -- "$cur"))
+                    COMPREPLY=($(compgen -W "-a --all -l --files-with-matches -m --max-count -C --context -p --product --agent --interactive --tui --ui --json -h --help" -- "$cur"))
                 elif [[ "$prev" == "-p" || "$prev" == "--product" || "$prev" == "--agent" ]]; then
                     COMPREPLY=($(compgen -W "antigravity codex devin" -- "$cur"))
                 else
@@ -832,7 +833,7 @@ _am_completion() {
     sessions|ss)
         if [[ "${words[2]}" == "grep" ]]; then
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=($(compgen -W "-a --all -i --ignore-case -s --case-sensitive -l --files-with-matches -m --max-count -C --context -p --product --agent --interactive --tui --json -h --help" -- "$cur"))
+                COMPREPLY=($(compgen -W "-a --all -i --ignore-case -s --case-sensitive -l --files-with-matches -m --max-count -C --context -p --product --agent --interactive --tui --ui --json -h --help" -- "$cur"))
             elif [[ "$prev" == "-p" || "$prev" == "--product" || "$prev" == "--agent" ]]; then
                 COMPREPLY=($(compgen -W "antigravity codex devin" -- "$cur"))
             else
@@ -840,7 +841,7 @@ _am_completion() {
             fi
         elif [[ "${words[2]}" == "fuzzy" ]]; then
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=($(compgen -W "-a --all -l --files-with-matches -m --max-count -C --context -p --product --agent --interactive --tui --json -h --help" -- "$cur"))
+                COMPREPLY=($(compgen -W "-a --all -l --files-with-matches -m --max-count -C --context -p --product --agent --interactive --tui --ui --json -h --help" -- "$cur"))
             elif [[ "$prev" == "-p" || "$prev" == "--product" || "$prev" == "--agent" ]]; then
                 COMPREPLY=($(compgen -W "antigravity codex devin" -- "$cur"))
             else
@@ -848,7 +849,7 @@ _am_completion() {
             fi
         else
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=($(compgen -W "-a --all -p --product --agent -q --query --interactive --tui --json -h --help" -- "$cur"))
+                COMPREPLY=($(compgen -W "-a --all -p --product --agent -q --query --interactive --tui --ui --json -h --help" -- "$cur"))
             elif [[ "$prev" == "-p" || "$prev" == "--product" || "$prev" == "--agent" ]]; then
                 COMPREPLY=($(compgen -W "antigravity codex devin" -- "$cur"))
             else
@@ -898,7 +899,7 @@ _am_completion() {
         ;;
     shelf|sh)
         if [ $cword -eq 2 ]; then
-            COMPREPLY=($(compgen -W "scan add update remove rm rename mv move list ls tui -h --help" -- "$cur"))
+            COMPREPLY=($(compgen -W "scan add update remove rm rename mv move list ls tui ui -h --help" -- "$cur"))
         elif [[ "$cur" == -* ]]; then
             COMPREPLY=($(compgen -W "-n --name --as --whole-dir -a --all -f --force --keep-file --json -h --help" -- "$cur"))
         else

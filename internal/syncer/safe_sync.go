@@ -204,6 +204,8 @@ func (s *Syncer) SafeSyncDetailed(node string, comp *compare.Comparator, opts Sa
 // WatchSyncOptions 保存定时轮询自动同步的选项
 type WatchSyncOptions struct {
 	Interval       time.Duration // 轮询周期 (默认 30s)
+	Timeout        time.Duration // 监控总超时 (默认 2h，NoTimeout=true 时无限)
+	NoTimeout      bool          // 是否禁用超时 (--timeout 0)
 	Branch         string        // 同步分支 (空则为当前活动分支)
 	DryRun         bool          // 仅预览变更
 	UntrackedPaths []string      // 若非空，同时双向同步指定路径的 untracked 文件
@@ -239,6 +241,7 @@ func (s *Syncer) WatchSync(node string, comp *compare.Comparator, opts WatchSync
 	defer cleanupTerm()
 
 	triggerChan := make(chan string, 1)
+	adjustChan := make(chan time.Duration, 4)
 	go func() {
 		buf := make([]byte, 16)
 		for {
@@ -254,6 +257,16 @@ func (s *Syncer) WatchSync(node string, comp *compare.Comparator, opts WatchSync
 					case triggerChan <- "key 'r'":
 					default:
 					}
+				case 'e', 'E':
+					select {
+					case adjustChan <- WatchTimeoutStep:
+					default:
+					}
+				case 'd', 'D':
+					select {
+					case adjustChan <- -WatchTimeoutStep:
+					default:
+					}
 				case '\r', '\n':
 					select {
 					case triggerChan <- "Enter":
@@ -267,9 +280,14 @@ func (s *Syncer) WatchSync(node string, comp *compare.Comparator, opts WatchSync
 		}
 	}()
 
+	dlState := newWatchDeadlineState(time.Now(), opts.Timeout, opts.NoTimeout)
 	if !s.Runner.Quiet {
-		fmt.Printf("👀 Watching for updates between local and %s (every %v)...\n", ui.BoldCyan(node), interval)
-		fmt.Println("   Press 'r' to refresh now, 'q' or Ctrl+C to stop.")
+		timeoutLabel := "unlimited"
+		if !dlState.unlimited {
+			timeoutLabel = formatWatchDuration(dlState.remaining(time.Now()))
+		}
+		fmt.Printf("👀 Watching for updates between local and %s (every %v, timeout: %s)...\n", ui.BoldCyan(node), interval, timeoutLabel)
+		fmt.Println("   Press 'r' to refresh, 'e'/'d' to +30m/-30m timeout, 'q' or Ctrl+C to stop.")
 	}
 
 	runCycle := func(quiet bool) (SyncAction, error) {
@@ -341,13 +359,81 @@ func (s *Syncer) WatchSync(node string, comp *compare.Comparator, opts WatchSync
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
+	var deadlineTimer *time.Timer
+	var warnTimer *time.Timer
+	var deadlineCh <-chan time.Time
+	var warnCh <-chan time.Time
+
+	syncTimers := func() {
+		if deadlineTimer != nil {
+			deadlineTimer.Stop()
+			deadlineTimer = nil
+			deadlineCh = nil
+		}
+		if warnTimer != nil {
+			warnTimer.Stop()
+			warnTimer = nil
+			warnCh = nil
+		}
+		if dlState.unlimited {
+			return
+		}
+		now := time.Now()
+		rem := dlState.remaining(now)
+		deadlineTimer = time.NewTimer(rem)
+		deadlineCh = deadlineTimer.C
+		if !dlState.warned30m && rem > WatchTimeoutWarnWindow {
+			warnTimer = time.NewTimer(rem - WatchTimeoutWarnWindow)
+			warnCh = warnTimer.C
+		}
+	}
+	syncTimers()
+	defer func() {
+		if deadlineTimer != nil {
+			deadlineTimer.Stop()
+		}
+		if warnTimer != nil {
+			warnTimer.Stop()
+		}
+	}()
+
 	for {
 		select {
 		case <-sigChan:
 			fmt.Println("\n👋 Stopping sync watch.")
 			return nil
+		case <-deadlineCh:
+			fmt.Printf("\n[%s] ⏰ Watch timeout reached. Stopping sync watch.\n", time.Now().Format("15:04:05"))
+			return nil
+		case <-warnCh:
+			if warn, rem := dlState.shouldWarn30m(time.Now()); warn {
+				fmt.Printf("[%s] ⏰ Watch timeout in %s (press 'e' to extend +30m, 'd' to reduce -30m).\n",
+					time.Now().Format("15:04:05"), ui.Yellow(formatWatchDuration(rem)))
+			}
+		case delta := <-adjustChan:
+			now := time.Now()
+			ts := now.Format("15:04:05")
+			if dlState.unlimited {
+				fmt.Printf("[%s] ℹ️  Watch timeout is unlimited (set '--timeout <minutes>' to enable countdown).\n", ts)
+				continue
+			}
+			expired, rem := dlState.adjust(now, delta)
+			sign := "+30m"
+			if delta < 0 {
+				sign = "-30m"
+			}
+			if expired {
+				fmt.Printf("\n[%s] ⏰ Timeout adjusted (%s) -> expired. Stopping sync watch.\n", ts, sign)
+				return nil
+			}
+			syncTimers()
+			fmt.Printf("[%s] ⏱️  Watch timeout adjusted (%s, remaining: %s)\n", ts, sign, ui.Cyan(formatWatchDuration(rem)))
 		case t := <-ticker.C:
 			ts := t.Format("15:04:05")
+			if warn, rem := dlState.shouldWarn30m(t); warn {
+				fmt.Printf("[%s] ⏰ Watch timeout in %s (press 'e' to extend +30m, 'd' to reduce -30m).\n",
+					ts, ui.Yellow(formatWatchDuration(rem)))
+			}
 			action, err := runCycle(true)
 			if err != nil {
 				fmt.Printf("[%s] ⚠️  %v\n", ts, err)

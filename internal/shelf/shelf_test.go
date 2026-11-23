@@ -164,13 +164,27 @@ func TestShelf_AddScanUpdateRenameRemove(t *testing.T) {
 		t.Fatalf("unexpected dist zip entries: %+v", distEntries)
 	}
 
-	// 4. Scan should show up_to_date for added and not_shelved for report.pdf
+	// 3b. Any subdirectory with index.html (not only dist/) is scanned as a directory site candidate
+	_ = os.MkdirAll(filepath.Join(repoDir, "japan_dc_registry"), 0755)
+	_ = os.WriteFile(filepath.Join(repoDir, "japan_dc_registry", "index.html"), []byte("<h1>Registry</h1>"), 0644)
+	_ = os.WriteFile(filepath.Join(repoDir, "japan_dc_registry", "data.json"), []byte(`{"ok":true}`), 0644)
+
+	// 4. Scan should show up_to_date for added and not_shelved for report.pdf & japan_dc_registry
 	cands, err := mgr.Scan()
 	if err != nil {
 		t.Fatalf("Scan failed: %v", err)
 	}
-	if len(cands) != 4 {
-		t.Fatalf("expected 4 candidates, got %d: %+v", len(cands), cands)
+	if len(cands) != 5 {
+		t.Fatalf("expected 5 candidates, got %d: %+v", len(cands), cands)
+	}
+	foundRegistryDir := false
+	for _, c := range cands {
+		if c.SourceRelPath == "japan_dc_registry" && c.Type == TypeSite {
+			foundRegistryDir = true
+		}
+	}
+	if !foundRegistryDir {
+		t.Fatalf("expected japan_dc_registry directory as TypeSite candidate, got: %+v", cands)
 	}
 
 	// 5. Modify assets/style.css -> Scan shows outdated -> Update refreshes view.zip

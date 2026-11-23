@@ -236,17 +236,21 @@ func (m *EvacManager) Evacuate(opts EvacOptions) error {
 	}
 
 	if env.IsWindows {
-		psScript := fmt.Sprintf(`$src = '%s'
+		psScript := fmt.Sprintf(`$ErrorActionPreference = 'Stop'
+$src = '%s'
 $dest = '%s'
 $metaFile = '%s'
 $destParent = Split-Path $dest -Parent
-if (-not (Test-Path $destParent)) {
-    New-Item -ItemType Directory -Force -Path $destParent | Out-Null
+if (-not (Test-Path -LiteralPath $destParent)) {
+    New-Item -ItemType Directory -Force -Path $destParent -ErrorAction Stop | Out-Null
 }
-Move-Item -Path $src -Destination $dest -Force
+Move-Item -LiteralPath $src -Destination $dest -Force -ErrorAction Stop
+if (Test-Path -LiteralPath $src) {
+    throw "source directory still exists after Move-Item (may be locked by a Windows process): $src"
+}
 $metaParent = Split-Path $metaFile -Parent
-if (-not (Test-Path $metaParent)) {
-    New-Item -ItemType Directory -Force -Path $metaParent | Out-Null
+if (-not (Test-Path -LiteralPath $metaParent)) {
+    New-Item -ItemType Directory -Force -Path $metaParent -ErrorAction Stop | Out-Null
 }
 $jsonContent = @'
 %s

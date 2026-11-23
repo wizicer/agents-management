@@ -258,3 +258,30 @@ func TestNodeStatusReport_TrashJSON(t *testing.T) {
 		t.Errorf("unexpected trash entry: %+v", parsed.Trash[0])
 	}
 }
+
+func TestParseSSHConfigOutput(t *testing.T) {
+	raw := `user testuser
+hostname 198.51.100.20
+port 2201
+identityfile ~/.ssh/id_ed25519
+identityfile ~/.ssh/id_rsa
+identityfile ~/.ssh/id_ed25519
+proxyjump bastion
+proxycommand none
+controlmaster auto
+forwardagent yes
+`
+	info := ParseSSHConfigOutput(raw)
+	if info.HostName != "198.51.100.20" || info.User != "testuser" || info.Port != "2201" {
+		t.Fatalf("unexpected basic ssh fields: %+v", info)
+	}
+	if len(info.IdentityFiles) != 2 {
+		t.Fatalf("expected 2 deduplicated identity files, got %v", info.IdentityFiles)
+	}
+	if info.ProxyJump != "bastion" || info.ProxyCommand != "" {
+		t.Fatalf("unexpected proxy fields: %+v", info)
+	}
+	if info.ControlMaster != "auto" || info.ForwardAgent != "yes" {
+		t.Fatalf("unexpected control/agent fields: %+v", info)
+	}
+}

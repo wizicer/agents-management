@@ -68,6 +68,19 @@ type RemoteNodeInfo struct {
 	Error          string          `json:"error,omitempty"`
 }
 
+// SSHConfigInfo 记录通过本地 ssh -G <node> 解析出的连接配置信息
+type SSHConfigInfo struct {
+	HostName      string   `json:"hostname,omitempty"`
+	User          string   `json:"user,omitempty"`
+	Port          string   `json:"port,omitempty"`
+	IdentityFiles []string `json:"identity_files,omitempty"`
+	ProxyJump     string   `json:"proxy_jump,omitempty"`
+	ProxyCommand  string   `json:"proxy_command,omitempty"`
+	ControlMaster string   `json:"control_master,omitempty"`
+	ForwardAgent  string   `json:"forward_agent,omitempty"`
+	Error         string   `json:"error,omitempty"`
+}
+
 // NodeStatusReport 汇聚目标节点完整的本地与远程状态报告
 type NodeStatusReport struct {
 	Node            string            `json:"node"`
@@ -77,6 +90,7 @@ type NodeStatusReport struct {
 	SpeedProfile    string            `json:"speed_profile"`
 	AssociatedRepos []RepoAssociation `json:"associated_repos"`
 	Permissions     NodePermissions   `json:"permissions"`
+	SSHConfig       *SSHConfigInfo    `json:"ssh_config,omitempty"`
 	Remote          *RemoteNodeInfo   `json:"remote,omitempty"`
 	Trash           []evac.TrashEntry `json:"trash,omitempty"`
 }
@@ -98,6 +112,7 @@ func New(r *runner.Runner, cfg *config.Manager) *Inspector {
 // Options 探测参数
 type Options struct {
 	Node       string
+	SSH        bool
 	Remote     bool
 	Trash      bool
 	JSON       bool
@@ -206,6 +221,10 @@ func (i *Inspector) BuildReport(opts Options) (*NodeStatusReport, error) {
 		} else if i.Runner.ConnectTimeout == 0 {
 			i.Runner.ConnectTimeout = 5
 		}
+	}
+
+	if opts.SSH {
+		report.SSHConfig = i.resolveLocalSSHConfig(node)
 	}
 
 	if opts.Remote {
@@ -606,6 +625,40 @@ func PrintReport(report *NodeStatusReport) {
 		}
 	}
 
+	// 3b. 本地 SSH Config 解析 (当指定 --ssh 时)
+	if report.SSHConfig != nil {
+		fmt.Println()
+		fmt.Printf("🔌 SSH Config (ssh -G %s):\n", report.Node)
+		if report.SSHConfig.Error != "" {
+			fmt.Printf("  ⚠️  %s\n", ui.Yellow(report.SSHConfig.Error))
+		} else {
+			if report.SSHConfig.HostName != "" {
+				fmt.Printf("  • HostName:      %s\n", ui.BoldCyan(report.SSHConfig.HostName))
+			}
+			if report.SSHConfig.User != "" {
+				fmt.Printf("  • User:          %s\n", report.SSHConfig.User)
+			}
+			if report.SSHConfig.Port != "" {
+				fmt.Printf("  • Port:          %s\n", report.SSHConfig.Port)
+			}
+			if report.SSHConfig.ProxyJump != "" {
+				fmt.Printf("  • ProxyJump:     %s\n", report.SSHConfig.ProxyJump)
+			}
+			if report.SSHConfig.ProxyCommand != "" {
+				fmt.Printf("  • ProxyCommand:  %s\n", report.SSHConfig.ProxyCommand)
+			}
+			if len(report.SSHConfig.IdentityFiles) > 0 {
+				fmt.Printf("  • IdentityFile:  %s\n", strings.Join(report.SSHConfig.IdentityFiles, ", "))
+			}
+			if report.SSHConfig.ControlMaster != "" && report.SSHConfig.ControlMaster != "no" && report.SSHConfig.ControlMaster != "false" {
+				fmt.Printf("  • ControlMaster: %s\n", report.SSHConfig.ControlMaster)
+			}
+			if report.SSHConfig.ForwardAgent == "yes" || report.SSHConfig.ForwardAgent == "true" {
+				fmt.Printf("  • ForwardAgent:  %s\n", report.SSHConfig.ForwardAgent)
+			}
+		}
+	}
+
 	// 4. 远端 .trash 归档内容 (当指定 -t / --trash 时)
 	if report.Trash != nil {
 		fmt.Printf("\n🗑️  Remote Trash Contents on %s (.trash):\n", ui.BoldCyan(report.Node))
@@ -698,4 +751,59 @@ func PrintReport(report *NodeStatusReport) {
 	if report.Trash == nil {
 		fmt.Printf("\n💡 Tip: Run 'am node status %s -t' (or --trash) to inspect remote .trash contents.\n", report.Node)
 	}
+}
+
+func (i *Inspector) resolveLocalSSHConfig(node string) *SSHConfigInfo {
+	res, err := i.Runner.RunLocal("", "ssh", "-G", node)
+	if err != nil {
+		return &SSHConfigInfo{
+			Error: fmt.Sprintf("failed to resolve local SSH config via 'ssh -G %s': %v", node, err),
+		}
+	}
+	return ParseSSHConfigOutput(res.Stdout)
+}
+
+// ParseSSHConfigOutput 解析 `ssh -G <node>` 标准输出中的核心连接参数
+func ParseSSHConfigOutput(raw string) *SSHConfigInfo {
+	info := &SSHConfigInfo{}
+	seenID := make(map[string]bool)
+
+	for _, line := range strings.Split(raw, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		parts := strings.SplitN(trimmed, " ", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(parts[0]))
+		val := strings.TrimSpace(parts[1])
+		if val == "" || strings.EqualFold(val, "none") {
+			continue
+		}
+
+		switch key {
+		case "hostname":
+			info.HostName = val
+		case "user":
+			info.User = val
+		case "port":
+			info.Port = val
+		case "identityfile":
+			if !seenID[val] {
+				seenID[val] = true
+				info.IdentityFiles = append(info.IdentityFiles, val)
+			}
+		case "proxyjump":
+			info.ProxyJump = val
+		case "proxycommand":
+			info.ProxyCommand = val
+		case "controlmaster":
+			info.ControlMaster = val
+		case "forwardagent":
+			info.ForwardAgent = val
+		}
+	}
+	return info
 }

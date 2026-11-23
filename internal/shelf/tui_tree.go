@@ -3,6 +3,7 @@ package shelf
 import (
 	"path/filepath"
 	"sort"
+	"strings"
 )
 
 // tuiRow 表示 Shelf / Scan 视图中的一行（可能是可展开分组节点，也可能是具体文件条目）
@@ -15,6 +16,48 @@ type tuiRow struct {
 	Expanded  bool
 	Item      *ShelfItem
 	Candidate *ScanCandidate
+}
+
+// isHiddenPath 判断路径中是否包含以 '.' 开头的隐藏文件或隐藏目录
+func isHiddenPath(p string) bool {
+	norm := filepath.ToSlash(strings.TrimSpace(p))
+	if norm == "" {
+		return false
+	}
+	for _, seg := range strings.Split(norm, "/") {
+		if len(seg) > 1 && strings.HasPrefix(seg, ".") && seg != ".." {
+			return true
+		}
+	}
+	return false
+}
+
+func filterItemsByVisibility(items []ShelfItem, showHidden bool) []ShelfItem {
+	if showHidden {
+		return items
+	}
+	var out []ShelfItem
+	for _, it := range items {
+		if isHiddenPath(it.Name) || isHiddenPath(it.SourceRelPath) {
+			continue
+		}
+		out = append(out, it)
+	}
+	return out
+}
+
+func filterCandidatesByVisibility(cands []ScanCandidate, showHidden bool) []ScanCandidate {
+	if showHidden {
+		return cands
+	}
+	var out []ScanCandidate
+	for _, c := range cands {
+		if isHiddenPath(c.SourceRelPath) {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 func filterItemsByType(items []ShelfItem, typeFilter ItemType) []ShelfItem {

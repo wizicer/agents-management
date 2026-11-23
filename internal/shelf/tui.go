@@ -26,6 +26,7 @@ type shelfTUI struct {
 	Mgr           *Manager
 	Tab           int
 	AllRepos      bool
+	ShowHidden    bool
 	TypeFilter    ItemType
 	TreeThreshold int
 	TreeOverride  *bool
@@ -126,6 +127,15 @@ func (m *Manager) RunTUI(allRepos bool, treeThreshold int) error {
 			t.TreeOverride = &next
 			t.Selected = 0
 			t.rebuildRows()
+		case ".":
+			t.ShowHidden = !t.ShowHidden
+			t.Selected = 0
+			t.rebuildRows()
+			state := "hidden"
+			if t.ShowHidden {
+				state = "shown"
+			}
+			t.setStatus(fmt.Sprintf("Dot-files: %s", state), false)
 		case "enter", " ", "right", "l":
 			if row := t.selectedRow(); row != nil {
 				if row.IsGroup {
@@ -290,22 +300,30 @@ func (t *shelfTUI) reload() error {
 	return nil
 }
 
+func (t *shelfTUI) visibleItems() []ShelfItem {
+	return filterItemsByVisibility(t.Items, t.ShowHidden)
+}
+
+func (t *shelfTUI) visibleCandidates() []ScanCandidate {
+	return filterCandidatesByVisibility(t.Candidates, t.ShowHidden)
+}
+
 func (t *shelfTUI) isTreeMode() bool {
 	if t.TreeOverride != nil {
 		return *t.TreeOverride
 	}
 	if t.Tab == tuiTabShelf {
-		return len(filterItemsByType(t.Items, t.TypeFilter)) > t.TreeThreshold
+		return len(filterItemsByType(t.visibleItems(), t.TypeFilter)) > t.TreeThreshold
 	}
-	return len(filterCandidatesByType(t.Candidates, t.TypeFilter)) > t.TreeThreshold
+	return len(filterCandidatesByType(t.visibleCandidates(), t.TypeFilter)) > t.TreeThreshold
 }
 
 func (t *shelfTUI) rebuildRows() {
 	treeMode := t.isTreeMode()
 	if t.Tab == tuiTabShelf {
-		t.Rows = buildShelfRows(t.Items, t.TypeFilter, treeMode, t.Expanded)
+		t.Rows = buildShelfRows(t.visibleItems(), t.TypeFilter, treeMode, t.Expanded)
 	} else {
-		t.Rows = buildScanRows(t.Candidates, t.TypeFilter, treeMode, t.Expanded)
+		t.Rows = buildScanRows(t.visibleCandidates(), t.TypeFilter, treeMode, t.Expanded)
 	}
 	t.clampSelection()
 }
@@ -745,9 +763,9 @@ func (t *shelfTUI) render() {
 	}
 
 	if t.Tab == tuiTabShelf {
-		sb.WriteString(" [↑/↓] Move  [Space] QuickLook  [o/O] Open/Reveal  [t] Type  [T] Tree  [u/U] Update  [r] Rename  [d] Remove  [A] Scope  [q] Quit\n")
+		sb.WriteString(" [↑/↓] Move  [Space] QuickLook  [o/O] Open/Reveal  [t] Type  [T] Tree  [.] Hidden  [u/U] Update  [r] Rename  [d] Remove  [A] Scope  [q] Quit\n")
 	} else {
-		sb.WriteString(" [↑/↓] Move  [Space] QuickLook  [o/O] Open/Reveal  [t] Type  [T] Tree  [a] Add  [u/U] Update  [q] Quit\n")
+		sb.WriteString(" [↑/↓] Move  [Space] QuickLook  [o/O] Open/Reveal  [t] Type  [T] Tree  [.] Hidden  [a] Add  [u/U] Update  [q] Quit\n")
 	}
 
 	fmt.Print(sb.String())
@@ -757,11 +775,13 @@ func (t *shelfTUI) renderFilterBar() string {
 	var counts map[ItemType]int
 	total := 0
 	if t.Tab == tuiTabShelf {
-		counts = countItemsByType(t.Items)
-		total = len(t.Items)
+		vis := t.visibleItems()
+		counts = countItemsByType(vis)
+		total = len(vis)
 	} else {
-		counts = countCandidatesByType(t.Candidates)
-		total = len(t.Candidates)
+		vis := t.visibleCandidates()
+		counts = countCandidatesByType(vis)
+		total = len(vis)
 	}
 
 	pill := func(label string, tf ItemType, count int) string {
@@ -774,15 +794,20 @@ func (t *shelfTUI) renderFilterBar() string {
 
 	modeTag := fmt.Sprintf("Flat (≤%d)", t.TreeThreshold)
 	if t.isTreeMode() {
-		modeTag = ui.Cyan(fmt.Sprintf("Tree (>%d, [e/c] expand/collapse)", t.TreeThreshold))
+		modeTag = ui.Cyan(fmt.Sprintf("Tree (>%d, [e/c])", t.TreeThreshold))
+	}
+	hiddenTag := ui.Dim(".*:off")
+	if t.ShowHidden {
+		hiddenTag = ui.Yellow(".*:on")
 	}
 
-	return fmt.Sprintf("Filter: %s %s %s %s   View: %s",
+	return fmt.Sprintf("Filter: %s %s %s %s   View: %s   %s",
 		pill("All", "", total),
 		pill("md", TypeMD, counts[TypeMD]),
 		pill("pdf", TypePDF, counts[TypePDF]),
 		pill("site", TypeSite, counts[TypeSite]),
 		modeTag,
+		hiddenTag,
 	)
 }
 

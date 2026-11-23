@@ -68,3 +68,24 @@ func TestScanTree_DirectoryGrouping(t *testing.T) {
 		t.Fatalf("expected 4 rows after expanding docs/, got %d", len(rows))
 	}
 }
+
+func TestHiddenDotPathFiltering(t *testing.T) {
+	if !isHiddenPath(".github/README.md") || !isHiddenPath("docs/.secret.md") || !isHiddenPath(".hidden") {
+		t.Fatal("expected dot-prefixed paths to be detected as hidden")
+	}
+	if isHiddenPath("docs/README.md") || isHiddenPath("./README.md") {
+		t.Fatal("expected normal paths not to be detected as hidden")
+	}
+
+	cands := []ScanCandidate{
+		{SourceRelPath: "README.md", Type: TypeMD},
+		{SourceRelPath: ".github/PULL_REQUEST_TEMPLATE.md", Type: TypeMD},
+		{SourceRelPath: "docs/.draft.md", Type: TypeMD},
+	}
+	if got := filterCandidatesByVisibility(cands, false); len(got) != 1 || got[0].SourceRelPath != "README.md" {
+		t.Fatalf("expected only README.md when showHidden=false, got %+v", got)
+	}
+	if got := filterCandidatesByVisibility(cands, true); len(got) != 3 {
+		t.Fatalf("expected all 3 when showHidden=true, got %d", len(got))
+	}
+}

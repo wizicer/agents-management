@@ -8,6 +8,7 @@ import (
 
 	"agents_management/internal/compare"
 	"agents_management/internal/config"
+	"agents_management/internal/evac"
 	"agents_management/internal/runner"
 	"agents_management/internal/ui"
 	"agents_management/internal/untracked"
@@ -29,6 +30,7 @@ type NodeStatusReport struct {
 	RemoteOS        string                     `json:"remote_os"`
 	Online          bool                       `json:"online"`
 	WorkspaceExists bool                       `json:"workspace_exists"`
+	Evacuated       *evac.TrashEntry           `json:"evacuated,omitempty"`
 	ErrorMessage    string                     `json:"error_message,omitempty"`
 	LocalBranch     string                     `json:"local_branch"`
 	RemoteBranch    string                     `json:"remote_branch,omitempty"`
@@ -160,7 +162,8 @@ func (m *StatusManager) inspectSingleNode(node string, isDefault bool, comp *com
 		report.RemoteSize = &cmpRes.Size.Remote
 	}
 
-	if cmpRes.ErrorMessage != "" {
+	isMissingWorkspace := !cmpRes.WorkspaceExists && strings.HasPrefix(cmpRes.ErrorMessage, "remote workspace does not exist")
+	if cmpRes.ErrorMessage != "" && !isMissingWorkspace {
 		report.Online = false
 		report.UpstreamState = "unreachable"
 		report.ErrorMessage = cmpRes.ErrorMessage
@@ -173,6 +176,13 @@ func (m *StatusManager) inspectSingleNode(node string, isDefault bool, comp *com
 	report.WorkspaceExists = cmpRes.WorkspaceExists
 
 	if !cmpRes.WorkspaceExists {
+		if entry := findEvacuatedTrashEntry(m.Runner, m.Cfg, node, m.WS.RelPath); entry != nil {
+			report.Evacuated = entry
+			report.UpstreamState = "evacuated"
+			report.RelationSummary = fmt.Sprintf("Evacuated to .trash (%s)", entry.TrashPath)
+			report.Suggestion = fmt.Sprintf("Run 'am git restore %s' to restore from .trash, or 'am push %s' to re-initialize.", node, node)
+			return report
+		}
 		report.UpstreamState = "workspace_missing"
 		report.RelationSummary = "Remote workspace not initialized"
 		report.Suggestion = fmt.Sprintf("Run 'am push %s' to initialize and clone workspace on remote node", node)
@@ -234,9 +244,13 @@ func (r *NodeStatusReport) CollectDifferences() []string {
 		return diffs
 	}
 
-	// 2. 远端工作区未初始化
+	// 2. 远端工作区未初始化或已撤离至 .trash
 	if !r.WorkspaceExists {
-		diffs = append(diffs, ui.Badge("Workspace", "Remote Not Initialized", "yellow"))
+		if r.Evacuated != nil {
+			diffs = append(diffs, ui.Badge("Workspace", "Evacuated (in .trash)", "cyan"))
+		} else {
+			diffs = append(diffs, ui.Badge("Workspace", "Remote Not Initialized", "yellow"))
+		}
 		return diffs
 	}
 
@@ -327,7 +341,16 @@ func (m *StatusManager) printDashboard(reports []*NodeStatusReport, defaultNode 
 		fmt.Printf("   🌐 Remote Path:   %s\n", r.RemotePath)
 
 		if !r.WorkspaceExists {
-			fmt.Printf("   📂 Workspace:     %s\n", ui.BoldYellow("⚠️  Not Created Yet"))
+			if r.Evacuated != nil {
+				fmt.Printf("   📂 Workspace:     %s\n", ui.Cyan("🗑️  Evacuated (in .trash)"))
+				evacDetail := r.Evacuated.TrashPath
+				if r.Evacuated.EvacuatedAt != "" {
+					evacDetail += fmt.Sprintf(" (evacuated: %s)", r.Evacuated.EvacuatedAt)
+				}
+				fmt.Printf("   🗑️  Trash Path:    %s\n", evacDetail)
+			} else {
+				fmt.Printf("   📂 Workspace:     %s\n", ui.BoldYellow("⚠️  Not Created Yet"))
+			}
 			fmt.Printf("   💡 Suggestion:    %s\n\n", r.Suggestion)
 			continue
 		}
@@ -406,4 +429,41 @@ func (m *StatusManager) printDashboard(reports []*NodeStatusReport, defaultNode 
 		}
 	}
 	fmt.Println()
+}
+
+func findEvacuatedTrashEntry(r *runner.Runner, cfg *config.Manager, node, relPath string) *evac.TrashEntry {
+	entries, err := evac.FetchRemoteTrash(r, node)
+	if err != nil || len(entries) == 0 {
+		return nil
+	}
+	return matchTrashEntry(entries, relPath, cfg)
+}
+
+func matchTrashEntry(entries []evac.TrashEntry, relPath string, cfg *config.Manager) *evac.TrashEntry {
+	pickLatest := func(target string) *evac.TrashEntry {
+		var best *evac.TrashEntry
+		for i := range entries {
+			if entries[i].RelPath == target {
+				if best == nil || entries[i].Timestamp > best.Timestamp {
+					cp := entries[i]
+					best = &cp
+				}
+			}
+		}
+		return best
+	}
+
+	if best := pickLatest(relPath); best != nil {
+		return best
+	}
+	if cfg != nil {
+		if ancestors, err := cfg.FindHistoricalPathsFor(relPath); err == nil {
+			for _, anc := range ancestors {
+				if best := pickLatest(anc.From); best != nil {
+					return best
+				}
+			}
+		}
+	}
+	return nil
 }

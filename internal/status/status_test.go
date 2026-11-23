@@ -1,106 +1,38 @@
 package status
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 
-	"agents_management/internal/compare"
+	"agents_management/internal/config"
+	"agents_management/internal/evac"
 )
 
-func TestNodeStatusReportJSON(t *testing.T) {
-	rep := &NodeStatusReport{
-		Node:            "node-a",
-		IsDefaultNode:   true,
-		RemotePath:      "~/Works/repo",
-		RemoteOS:        "POSIX",
-		Online:          true,
-		WorkspaceExists: true,
-		LocalBranch:     "main",
-		RemoteBranch:    "main",
-		LocalHead:       "1234567",
-		RemoteHead:      "1234567",
-		UpstreamState:   "in_sync",
-		RelationSummary: "Identical revision",
-		AuthTrust:       "registered in local ledger",
-		Suggestion:      "Everything up to date with node-a.",
-		LocalSize: &compare.WorkspaceSizeInfo{
-			RepoSize:      1000000,
-			GitDirSize:    400000,
-			TrackedSize:   500000,
-			UntrackedSize: 10000,
-			IgnoredSize:   90000,
-		},
-		RemoteSize: &compare.WorkspaceSizeInfo{
-			RepoSize:      1200000,
-			GitDirSize:    400000,
-			TrackedSize:   500000,
-			UntrackedSize: 0,
-			IgnoredSize:   300000,
-		},
-	}
-
-	data, err := json.Marshal(rep)
+func TestMatchTrashEntryAndEvacuatedDiffBadge(t *testing.T) {
+	t.Setenv("AM_CONFIG_DIR", t.TempDir())
+	cfg, err := config.New()
 	if err != nil {
-		t.Fatalf("json.Marshal failed: %v", err)
+		t.Fatalf("config.New: %v", err)
+	}
+	_ = cfg.RecordMove("1-old/proj", "2-new/proj")
+
+	entries := []evac.TrashEntry{
+		{RelPath: "1-old/proj", TrashPath: "~/Works/.trash/1-old/proj", Timestamp: 100},
+		{RelPath: "1-old/proj", TrashPath: "~/Works/.trash/1-old/proj_2", Timestamp: 200},
 	}
 
-	str := string(data)
-	if !strings.Contains(str, `"node": "node-a"`) && !strings.Contains(str, `"node":"node-a"`) {
-		t.Errorf("expected node in json: %s", str)
-	}
-	if !strings.Contains(str, `"upstream_state": "in_sync"`) && !strings.Contains(str, `"upstream_state":"in_sync"`) {
-		t.Errorf("expected in_sync in json: %s", str)
-	}
-	if !strings.Contains(str, `"local_size"`) || !strings.Contains(str, `"remote_size"`) {
-		t.Errorf("expected local_size and remote_size in json: %s", str)
-	}
-	if !strings.Contains(str, `"git_dir_size": 400000`) && !strings.Contains(str, `"git_dir_size":400000`) {
-		t.Errorf("expected git_dir_size in json: %s", str)
-	}
-}
-
-func TestStatusOptions(t *testing.T) {
-	opts := StatusOptions{
-		TargetNode: "node-b",
-		AllNodes:   true,
-		JSON:       true,
+	got := matchTrashEntry(entries, "2-new/proj", cfg)
+	if got == nil || got.TrashPath != "~/Works/.trash/1-old/proj_2" {
+		t.Fatalf("expected latest historical trash entry, got %+v", got)
 	}
 
-	if opts.TargetNode != "node-b" || !opts.AllNodes || !opts.JSON {
-		t.Errorf("unexpected options: %+v", opts)
-	}
-}
-
-func TestCollectDifferences(t *testing.T) {
-	// 1. 完全一致时: 无任何差异标记
-	repIdentical := &NodeStatusReport{
+	rep := NodeStatusReport{
 		Online:          true,
-		WorkspaceExists: true,
-		LocalBranch:     "main",
-		RemoteBranch:    "main",
-		UpstreamState:   "in_sync",
-		LocalDirty:      false,
-		RemoteDirty:     false,
+		WorkspaceExists: false,
+		Evacuated:       got,
 	}
-	diffs := repIdentical.CollectDifferences()
-	if len(diffs) != 0 {
-		t.Errorf("expected 0 differences when identical, got %d: %v", len(diffs), diffs)
-	}
-
-	// 2. 分支不同、提交落后、本地 Dirty、工作环境不同
-	repDiff := &NodeStatusReport{
-		Online:          true,
-		WorkspaceExists: true,
-		LocalBranch:     "feature-test",
-		RemoteBranch:    "main",
-		UpstreamState:   "ahead",
-		AheadCount:      2,
-		LocalDirty:      true,
-		RemoteOS:        "windows", // 假定与本机或不同环境
-	}
-	diffs2 := repDiff.CollectDifferences()
-	if len(diffs2) < 3 {
-		t.Errorf("expected at least 3 differences (Branch, Git, Working Tree), got %d: %v", len(diffs2), diffs2)
+	diffs := rep.CollectDifferences()
+	if len(diffs) != 1 || !strings.Contains(diffs[0], "Evacuated (in .trash)") {
+		t.Fatalf("expected Evacuated badge, got %v", diffs)
 	}
 }

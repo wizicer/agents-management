@@ -195,12 +195,13 @@ func (m *Manager) RunTUI(allRepos bool, treeThreshold int) error {
 				_ = t.reload()
 				t.setStatus(fmt.Sprintf("Scope: %s", scopeLabel(t.AllRepos, m)), false)
 			}
-		case "a":
+		case "a", "w":
 			if cand := t.selectedCandidate(); cand != nil {
 				if cand.Status != StatusNotShelved {
 					t.setStatus(fmt.Sprintf("Already shelved as %s; press [u] to update", cand.ShelfRelPath), true)
 					continue
 				}
+				wholeDir := key == "w"
 				repoRel := ""
 				if m.WS != nil {
 					repoRel = m.WS.RelPath
@@ -212,8 +213,9 @@ func (m *Manager) RunTUI(allRepos bool, treeThreshold int) error {
 					continue
 				}
 				item, addErr := m.Add(AddOptions{
-					Source: cand.SourceRelPath,
-					Name:   name,
+					Source:   cand.SourceRelPath,
+					Name:     name,
+					WholeDir: wholeDir,
 				})
 				if addErr != nil {
 					t.setStatus(addErr.Error(), true)
@@ -774,7 +776,7 @@ func (t *shelfTUI) render() {
 	if t.Tab == tuiTabShelf {
 		sb.WriteString(" [↑/↓] Move  [Space] QuickLook  [o/O] Open/Reveal  [t] Type  [T] Tree  [.] Hidden  [u/U] Update  [r] Rename  [d] Remove  [A] Scope  [q] Quit\n")
 	} else {
-		sb.WriteString(" [↑/↓] Move  [Space] QuickLook  [o/O] Open/Reveal  [t] Type  [T] Tree  [.] Hidden  [a] Add  [u/U] Update  [q] Quit\n")
+		sb.WriteString(" [↑/↓] Move  [Space] QuickLook  [o/O] Open/Reveal  [t] Type  [T] Tree  [.] Hidden  [a/w] Add/Dir  [u/U] Update  [q] Quit\n")
 	}
 
 	fmt.Print(sb.String())

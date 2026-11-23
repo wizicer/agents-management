@@ -1,8 +1,10 @@
 package shelf
 
 import (
+	"archive/zip"
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -169,6 +171,8 @@ func (m *Manager) RunTUI(allRepos bool) error {
 			}
 		case "o":
 			t.handleOpen()
+		case "O":
+			t.handleReveal()
 		}
 	}
 	return nil
@@ -240,6 +244,45 @@ func (t *shelfTUI) handleUpdateSingle() {
 }
 
 func (t *shelfTUI) handleOpen() {
+	if t.Tab == tuiTabShelf && t.Selected < len(t.Items) {
+		it := t.Items[t.Selected]
+		shelfFile := filepath.Join(t.Mgr.ShelfRoot, filepath.FromSlash(it.ShelfRelPath))
+		if it.Type == TypeSite {
+			entryHTML, err := extractSiteForPreview(shelfFile, it.Name, filepath.Base(filepath.FromSlash(it.SourceRelPath)))
+			if err != nil {
+				t.setStatus(fmt.Sprintf("preview failed: %v", err), true)
+				return
+			}
+			if err := openWithDefaultApp(entryHTML); err != nil {
+				t.setStatus(fmt.Sprintf("open failed: %v", err), true)
+				return
+			}
+			t.setStatus(fmt.Sprintf("Opened %s in browser", filepath.Base(entryHTML)), false)
+			return
+		}
+		if err := openWithDefaultApp(shelfFile); err != nil {
+			t.setStatus(fmt.Sprintf("open failed: %v", err), true)
+			return
+		}
+		t.setStatus(fmt.Sprintf("Opened %s", it.ShelfRelPath), false)
+		return
+	}
+
+	if t.Tab == tuiTabScan && t.Selected < len(t.Candidates) && t.Mgr.WS != nil {
+		cand := t.Candidates[t.Selected]
+		localPath := filepath.Join(t.Mgr.WS.RepoRoot, filepath.FromSlash(cand.SourceRelPath))
+		if info, err := os.Stat(localPath); err == nil && info.IsDir() {
+			localPath = filepath.Join(localPath, "index.html")
+		}
+		if err := openWithDefaultApp(localPath); err != nil {
+			t.setStatus(fmt.Sprintf("open failed: %v", err), true)
+			return
+		}
+		t.setStatus(fmt.Sprintf("Opened %s", cand.SourceRelPath), false)
+	}
+}
+
+func (t *shelfTUI) handleReveal() {
 	var targetPath string
 	if t.Tab == tuiTabShelf && t.Selected < len(t.Items) {
 		targetPath = filepath.Join(t.Mgr.ShelfRoot, filepath.FromSlash(t.Items[t.Selected].ShelfRelPath))
@@ -259,10 +302,91 @@ func (t *shelfTUI) handleOpen() {
 		cmd = exec.Command("xdg-open", filepath.Dir(targetPath))
 	}
 	if err := cmd.Start(); err != nil {
-		t.setStatus(fmt.Sprintf("open failed: %v", err), true)
+		t.setStatus(fmt.Sprintf("reveal failed: %v", err), true)
 	} else {
-		t.setStatus("Opened in file manager", false)
+		t.setStatus("Revealed in file manager", false)
 	}
+}
+
+func openWithDefaultApp(targetPath string) error {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", targetPath)
+	case "windows":
+		cmd = exec.Command("cmd", "/c", "start", "", targetPath)
+	default:
+		cmd = exec.Command("xdg-open", targetPath)
+	}
+	return cmd.Start()
+}
+
+func extractSiteForPreview(zipPath, itemName, preferredHTML string) (string, error) {
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return "", err
+	}
+	defer zr.Close()
+
+	previewDir := filepath.Join(os.TempDir(), "am-shelf-preview", itemName)
+	_ = os.RemoveAll(previewDir)
+	if err := os.MkdirAll(previewDir, 0755); err != nil {
+		return "", err
+	}
+
+	var firstHTML, indexHTML, matchedHTML string
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() {
+			continue
+		}
+		cleanRel := filepath.Clean(filepath.FromSlash(f.Name))
+		if strings.HasPrefix(cleanRel, "..") || filepath.IsAbs(cleanRel) {
+			continue
+		}
+		dst := filepath.Join(previewDir, cleanRel)
+		if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+			return "", err
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return "", err
+		}
+		outFile, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
+		if err != nil {
+			rc.Close()
+			return "", err
+		}
+		_, cpErr := io.Copy(outFile, rc)
+		outFile.Close()
+		rc.Close()
+		if cpErr != nil {
+			return "", cpErr
+		}
+
+		ext := strings.ToLower(filepath.Ext(dst))
+		if ext == ".html" || ext == ".htm" {
+			if firstHTML == "" {
+				firstHTML = dst
+			}
+			if strings.EqualFold(filepath.Base(dst), "index.html") && indexHTML == "" {
+				indexHTML = dst
+			}
+			if preferredHTML != "" && strings.EqualFold(filepath.Base(dst), preferredHTML) && matchedHTML == "" {
+				matchedHTML = dst
+			}
+		}
+	}
+
+	if matchedHTML != "" {
+		return matchedHTML, nil
+	}
+	if indexHTML != "" {
+		return indexHTML, nil
+	}
+	if firstHTML != "" {
+		return firstHTML, nil
+	}
+	return "", fmt.Errorf("no HTML entry file found inside %s", filepath.Base(zipPath))
 }
 
 func (t *shelfTUI) promptInput(restore func(), prompt string) (string, bool) {
@@ -384,9 +508,9 @@ func (t *shelfTUI) render() {
 	}
 
 	if t.Tab == tuiTabShelf {
-		sb.WriteString(" [↑/↓] Move  [Tab] Scan  [u/U] Update(All)  [r] Rename  [d] Remove  [o] Open  [A] Scope  [q] Quit\n")
+		sb.WriteString(" [↑/↓] Move  [Tab] Scan  [u/U] Update(All)  [r] Rename  [d] Remove  [o] Open  [O] Reveal  [A] Scope  [q] Quit\n")
 	} else {
-		sb.WriteString(" [↑/↓] Move  [Tab] Shelf  [a] Add to Shelf  [u/U] Update(All)  [o] Open  [q] Quit\n")
+		sb.WriteString(" [↑/↓] Move  [Tab] Shelf  [a] Add to Shelf  [u/U] Update(All)  [o] Open  [O] Reveal  [q] Quit\n")
 	}
 
 	fmt.Print(sb.String())

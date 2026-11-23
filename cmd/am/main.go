@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	"agents_management/internal/remotessh"
 	"agents_management/internal/runner"
 	"agents_management/internal/session"
+	"agents_management/internal/shelf"
 	"agents_management/internal/status"
 	"agents_management/internal/syncer"
 	"agents_management/internal/ui"
@@ -46,6 +48,7 @@ Agent Session & Gallery Commands:
   session      Inspect which local Agent sessions (Antigravity, Codex, Devin) operated on projects
   sessions, ss Shortcut to list local Agent sessions (alias for 'am session list')
   gallery, g   Organize and index workspace documentation & sites (md, html, pdf, site)
+  shelf, sh    Publish & update repository deliverables (md, pdf, site zip) to ~/OneDrive/shelf
 
 Access & Node Management Commands:
   ssh          SSH into remote node and land directly inside the workspace directory
@@ -333,6 +336,33 @@ Examples:
   am mv ../renamed_proj -f
   am move --reconcile win-pc
   am move --history`
+
+const shelfHelp = `Usage: am shelf <subcommand> [arguments] [options]
+       am sh <subcommand> [arguments] [options]
+
+Publish and maintain repository deliverables (md, pdf, site zip) in ~/OneDrive/shelf.
+Items are stored strictly by type under md/, pdf/, and site/ (all HTML/static sites become .zip).
+
+Subcommands:
+  scan [options]                  Discover md/pdf/html/site deliverables in current workspace
+  add <source> [options]          Add a file or site directory onto the shelf
+  update [name] [options]         Re-copy/re-pack items whose source hash changed
+  remove, rm <name> [options]     Remove an item from the shelf (and shelf.json)
+  rename, mv, move <old> <new>    Rename a shelved item without touching local source files
+  list, ls [options]              List shelved items
+  tui [options]                   Launch interactive TUI browser & manager
+
+Options:
+  --name, -n <name>               Custom shelf name (add only; no slashes allowed)
+  --whole-dir                     Pack HTML file's entire parent directory into site zip (add only)
+  -a, --all                       Include all workspaces (update/list/tui)
+  -f, --force                     Overwrite existing target (add) or force re-pack (update)
+  --keep-file                     Unregister from shelf.json without deleting shelf file (remove)
+  --json                          Output JSON (scan/list)
+  -h, --help                      Show this help message
+
+Configuration (via 'am config'):
+  shelf-root                      Shelf root directory (default: ~/OneDrive/shelf; env: AM_SHELF_ROOT)`
 
 const sessionGrepHelp = `Usage: am session grep [options] <keyword> [directory]
        am ss grep [options] <keyword> [directory]
@@ -1131,6 +1161,8 @@ func printHelp(args []string) {
 		fmt.Println(sessionHelp)
 	case "gallery", "g":
 		fmt.Println(galleryHelp)
+	case "shelf", "sh":
+		fmt.Println(shelfHelp)
 	case "ssh":
 		fmt.Println(sshHelp)
 	case "grant":
@@ -1293,6 +1325,8 @@ func main() {
 		handleSessionShortcut(r, subArgs, showHelp)
 	case "gallery", "g":
 		handleGallery(r, subArgs, showHelp)
+	case "shelf", "sh":
+		handleShelf(cfgMgr, subArgs, showHelp)
 	case "ssh":
 		handleSSH(r, cfgMgr, subArgs, showHelp)
 	case "node":
@@ -2933,6 +2967,241 @@ func handleConfig(cfgMgr *config.Manager, args []string, globalHelp bool) {
 			return
 		}
 		fmt.Fprintf(os.Stderr, "Error: too many arguments for 'am config'\n\n%s\n", configHelp)
+		os.Exit(1)
+	}
+}
+
+func handleShelf(cfg *config.Manager, args []string, globalHelp bool) {
+	if globalHelp || len(args) == 0 {
+		fmt.Println(shelfHelp)
+		return
+	}
+
+	subCmd := args[0]
+	subArgs := args[1:]
+	if subCmd == "-h" || subCmd == "--help" {
+		fmt.Println(shelfHelp)
+		return
+	}
+
+	for _, a := range subArgs {
+		if a == "-h" || a == "--help" {
+			fmt.Println(shelfHelp)
+			return
+		}
+	}
+
+	ws, wsErr := workspace.DetectContext()
+	if wsErr != nil {
+		ws = nil
+	}
+	mgr, err := shelf.New(cfg, ws)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+
+	switch subCmd {
+	case "scan":
+		jsonOut := false
+		for _, a := range subArgs {
+			if a == "--json" {
+				jsonOut = true
+			}
+		}
+		cands, sErr := mgr.Scan()
+		if sErr != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", sErr)
+			os.Exit(1)
+		}
+		if jsonOut {
+			data, _ := json.MarshalIndent(cands, "", "  ")
+			fmt.Println(string(data))
+			return
+		}
+		if len(cands) == 0 {
+			fmt.Println("ℹ️  No deliverable candidates (md, pdf, html, dist) found in current workspace.")
+			return
+		}
+		fmt.Printf("🔍 Found %d deliverable candidate(s) in %s:\n", len(cands), ws.RelPath)
+		for _, c := range cands {
+			statusTag := ui.Dim("[not shelved]")
+			switch c.Status {
+			case shelf.StatusUpToDate:
+				statusTag = ui.Green("[synced: " + c.ShelfRelPath + "]")
+			case shelf.StatusOutdated:
+				statusTag = ui.Yellow("[outdated: " + c.ShelfRelPath + "]")
+			}
+			fmt.Printf("  [%-4s] %-36s %s (default: %s)\n", c.Type, c.SourceRelPath, statusTag, c.SuggestedName)
+		}
+
+	case "add":
+		var customName string
+		var wholeDir, force bool
+		var positional []string
+		for i := 0; i < len(subArgs); i++ {
+			a := subArgs[i]
+			switch a {
+			case "--name", "-n", "--as":
+				if i+1 >= len(subArgs) {
+					fmt.Fprintf(os.Stderr, "Error: %s requires a name\n", a)
+					os.Exit(1)
+				}
+				i++
+				customName = subArgs[i]
+			case "--whole-dir":
+				wholeDir = true
+			case "-f", "--force":
+				force = true
+			default:
+				if strings.HasPrefix(a, "-") {
+					fmt.Fprintf(os.Stderr, "Error: unknown option %q for 'am shelf add'\n", a)
+					os.Exit(1)
+				}
+				positional = append(positional, a)
+			}
+		}
+		if len(positional) == 0 {
+			fmt.Fprintf(os.Stderr, "Error: 'am shelf add' requires <source>\n\n%s\n", shelfHelp)
+			os.Exit(1)
+		}
+		item, addErr := mgr.Add(shelf.AddOptions{
+			Source:   positional[0],
+			Name:     customName,
+			WholeDir: wholeDir,
+			Force:    force,
+		})
+		if addErr != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", addErr)
+			os.Exit(1)
+		}
+		fmt.Printf("✅ Shelved %s -> %s (%s)\n", item.SourceRelPath, ui.Green(item.ShelfRelPath), filepath.Join(mgr.ShelfRoot, filepath.FromSlash(item.ShelfRelPath)))
+
+	case "update":
+		var targetName string
+		var allRepos, force bool
+		for _, a := range subArgs {
+			switch a {
+			case "-a", "--all":
+				allRepos = true
+			case "-f", "--force":
+				force = true
+			default:
+				if strings.HasPrefix(a, "-") {
+					fmt.Fprintf(os.Stderr, "Error: unknown option %q for 'am shelf update'\n", a)
+					os.Exit(1)
+				}
+				targetName = a
+			}
+		}
+		results, uErr := mgr.Update(shelf.UpdateOptions{
+			Name:  targetName,
+			All:   allRepos,
+			Force: force,
+		})
+		if uErr != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", uErr)
+			os.Exit(1)
+		}
+		if len(results) == 0 {
+			fmt.Println("ℹ️  No matching shelved items to update.")
+			return
+		}
+		for _, r := range results {
+			switch r.Action {
+			case "updated":
+				fmt.Printf("🔄 Updated %s (%s)\n", ui.Green(r.Item.ShelfRelPath), r.Item.SourceRelPath)
+			case "unchanged":
+				fmt.Printf("✓  Unchanged %s\n", ui.Dim(r.Item.ShelfRelPath))
+			case "missing_source":
+				fmt.Printf("⚠️  Missing source for %s (%s/%s)\n", r.Item.ShelfRelPath, r.Item.RepoRelPath, r.Item.SourceRelPath)
+			}
+		}
+
+	case "remove", "rm":
+		var keepFile bool
+		var positional []string
+		for _, a := range subArgs {
+			switch a {
+			case "--keep-file":
+				keepFile = true
+			default:
+				if strings.HasPrefix(a, "-") {
+					fmt.Fprintf(os.Stderr, "Error: unknown option %q for 'am shelf remove'\n", a)
+					os.Exit(1)
+				}
+				positional = append(positional, a)
+			}
+		}
+		if len(positional) == 0 {
+			fmt.Fprintf(os.Stderr, "Error: 'am shelf remove' requires <name>\n\n%s\n", shelfHelp)
+			os.Exit(1)
+		}
+		removed, rmErr := mgr.Remove(shelf.RemoveOptions{
+			Name:     positional[0],
+			KeepFile: keepFile,
+		})
+		if rmErr != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", rmErr)
+			os.Exit(1)
+		}
+		fmt.Printf("🗑️  Removed %s from shelf\n", removed.ShelfRelPath)
+
+	case "rename", "mv", "move":
+		if len(subArgs) < 2 {
+			fmt.Fprintf(os.Stderr, "Error: 'am shelf rename' requires <old_name> <new_name>\n\n%s\n", shelfHelp)
+			os.Exit(1)
+		}
+		renamed, rnErr := mgr.Rename(subArgs[0], subArgs[1])
+		if rnErr != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", rnErr)
+			os.Exit(1)
+		}
+		fmt.Printf("✅ Renamed -> %s\n", ui.Green(renamed.ShelfRelPath))
+
+	case "list", "ls":
+		var allRepos, jsonOut bool
+		for _, a := range subArgs {
+			switch a {
+			case "-a", "--all":
+				allRepos = true
+			case "--json":
+				jsonOut = true
+			}
+		}
+		items, lErr := mgr.List(allRepos)
+		if lErr != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", lErr)
+			os.Exit(1)
+		}
+		if jsonOut {
+			data, _ := json.MarshalIndent(items, "", "  ")
+			fmt.Println(string(data))
+			return
+		}
+		if len(items) == 0 {
+			fmt.Println("ℹ️  No shelved items found.")
+			return
+		}
+		fmt.Printf("📚 Shelf (%s):\n", mgr.ShelfRoot)
+		for _, it := range items {
+			fmt.Printf("  [%-4s] %-28s  <- %s (%s)\n", it.Type, it.ShelfRelPath, it.SourceRelPath, it.RepoRelPath)
+		}
+
+	case "tui":
+		allRepos := false
+		for _, a := range subArgs {
+			if a == "-a" || a == "--all" {
+				allRepos = true
+			}
+		}
+		if tErr := mgr.RunTUI(allRepos); tErr != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", tErr)
+			os.Exit(1)
+		}
+
+	default:
+		fmt.Fprintf(os.Stderr, "Error: unknown shelf subcommand %q\n\n%s\n", subCmd, shelfHelp)
 		os.Exit(1)
 	}
 }

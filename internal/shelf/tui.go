@@ -23,20 +23,25 @@ const (
 )
 
 type shelfTUI struct {
-	Mgr        *Manager
-	Tab        int
-	AllRepos   bool
-	Items      []ShelfItem
-	Candidates []ScanCandidate
-	Selected   int
-	TermRows   int
-	TermCols   int
-	StatusMsg  string
-	StatusErr  bool
+	Mgr           *Manager
+	Tab           int
+	AllRepos      bool
+	TypeFilter    ItemType
+	TreeThreshold int
+	TreeOverride  *bool
+	Expanded      map[string]bool
+	Items         []ShelfItem
+	Candidates    []ScanCandidate
+	Rows          []tuiRow
+	Selected      int
+	TermRows      int
+	TermCols      int
+	StatusMsg     string
+	StatusErr     bool
 }
 
 // RunTUI 启动 am shelf 交互式终端界面
-func (m *Manager) RunTUI(allRepos bool) error {
+func (m *Manager) RunTUI(allRepos bool, treeThreshold int) error {
 	restore, err := enableRawMode()
 	if err != nil {
 		return fmt.Errorf("failed to initialize interactive TUI: %w", err)
@@ -52,13 +57,22 @@ func (m *Manager) RunTUI(allRepos bool) error {
 		os.Exit(0)
 	}()
 
+	if treeThreshold <= 0 && m.Cfg != nil {
+		treeThreshold = m.Cfg.GetShelfTreeThreshold()
+	}
+	if treeThreshold <= 0 {
+		treeThreshold = 30
+	}
+
 	rows, cols := getTermSize()
 	t := &shelfTUI{
-		Mgr:      m,
-		Tab:      tuiTabShelf,
-		AllRepos: allRepos || m.WS == nil,
-		TermRows: rows,
-		TermCols: cols,
+		Mgr:           m,
+		Tab:           tuiTabShelf,
+		AllRepos:      allRepos || m.WS == nil,
+		TreeThreshold: treeThreshold,
+		Expanded:      make(map[string]bool),
+		TermRows:      rows,
+		TermCols:      cols,
 	}
 	if err := t.reload(); err != nil {
 		return err
@@ -67,6 +81,7 @@ func (m *Manager) RunTUI(allRepos bool) error {
 	// 若当前在工作区内且架子上暂无本仓库条目，默认切到 Scan 视图方便直接上架
 	if len(t.Items) == 0 && len(t.Candidates) > 0 {
 		t.Tab = tuiTabScan
+		t.rebuildRows()
 	}
 
 	fmt.Print("\033[?1049h\033[?25l")
@@ -92,7 +107,69 @@ func (m *Manager) RunTUI(allRepos bool) error {
 				t.Tab = tuiTabShelf
 			}
 			t.Selected = 0
-			t.clampSelection()
+			t.rebuildRows()
+		case "t":
+			switch t.TypeFilter {
+			case "":
+				t.TypeFilter = TypeMD
+			case TypeMD:
+				t.TypeFilter = TypePDF
+			case TypePDF:
+				t.TypeFilter = TypeSite
+			default:
+				t.TypeFilter = ""
+			}
+			t.Selected = 0
+			t.rebuildRows()
+		case "T":
+			next := !t.isTreeMode()
+			t.TreeOverride = &next
+			t.Selected = 0
+			t.rebuildRows()
+		case "enter", " ", "right", "l":
+			if row := t.selectedRow(); row != nil {
+				if row.IsGroup {
+					t.Expanded[row.GroupID] = !row.Expanded
+					t.rebuildRows()
+				} else if key == "enter" {
+					t.handleOpen()
+				}
+			}
+		case "left", "h":
+			if row := t.selectedRow(); row != nil {
+				if row.IsGroup && row.Expanded {
+					t.Expanded[row.GroupID] = false
+					t.rebuildRows()
+				} else if row.Depth > 0 {
+					for idx := t.Selected - 1; idx >= 0; idx-- {
+						if t.Rows[idx].IsGroup && t.Rows[idx].Depth < row.Depth {
+							t.Selected = idx
+							break
+						}
+					}
+				}
+			}
+		case "e":
+			if t.isTreeMode() {
+				for _, r := range t.Rows {
+					if r.IsGroup {
+						t.Expanded[r.GroupID] = true
+					}
+				}
+				t.rebuildRows()
+				for _, r := range t.Rows {
+					if r.IsGroup {
+						t.Expanded[r.GroupID] = true
+					}
+				}
+				t.rebuildRows()
+			}
+		case "c":
+			if t.isTreeMode() {
+				t.Expanded = make(map[string]bool)
+				t.Selected = 0
+				t.rebuildRows()
+			}
 		case "up", "k":
 			if t.Selected > 0 {
 				t.Selected--
@@ -107,8 +184,7 @@ func (m *Manager) RunTUI(allRepos bool) error {
 				t.setStatus(fmt.Sprintf("Scope: %s", scopeLabel(t.AllRepos, m)), false)
 			}
 		case "a":
-			if t.Tab == tuiTabScan && t.Selected < len(t.Candidates) {
-				cand := t.Candidates[t.Selected]
+			if cand := t.selectedCandidate(); cand != nil {
 				if cand.Status != StatusNotShelved {
 					t.setStatus(fmt.Sprintf("Already shelved as %s; press [u] to update", cand.ShelfRelPath), true)
 					continue
@@ -133,6 +209,8 @@ func (m *Manager) RunTUI(allRepos bool) error {
 					_ = t.reload()
 					t.setStatus(fmt.Sprintf("Added %s (%s)", item.Name, item.ShelfRelPath), false)
 				}
+			} else if row := t.selectedRow(); row != nil && row.IsGroup {
+				t.setStatus("Select a file item (press Enter to expand group)", true)
 			}
 		case "u":
 			t.handleUpdateSingle()
@@ -151,8 +229,7 @@ func (m *Manager) RunTUI(allRepos bool) error {
 				t.setStatus(fmt.Sprintf("Checked %d item(s), updated %d", len(res), updated), false)
 			}
 		case "r":
-			if t.Tab == tuiTabShelf && t.Selected < len(t.Items) {
-				curr := t.Items[t.Selected]
+			if curr := t.selectedItem(); curr != nil {
 				newName, ok := t.promptInput(reader, fmt.Sprintf("Rename %q to", curr.Name))
 				if !ok {
 					t.setStatus("Cancelled", false)
@@ -169,8 +246,7 @@ func (m *Manager) RunTUI(allRepos bool) error {
 				}
 			}
 		case "d":
-			if t.Tab == tuiTabShelf && t.Selected < len(t.Items) {
-				curr := t.Items[t.Selected]
+			if curr := t.selectedItem(); curr != nil {
 				ans, ok := t.promptInput(reader, fmt.Sprintf("Remove %s from shelf? [y/N]", curr.ShelfRelPath))
 				if !ok {
 					t.setStatus("Cancelled", false)
@@ -207,15 +283,53 @@ func (t *shelfTUI) reload() error {
 			t.Candidates = cands
 		}
 	}
+	t.rebuildRows()
+	return nil
+}
+
+func (t *shelfTUI) isTreeMode() bool {
+	if t.TreeOverride != nil {
+		return *t.TreeOverride
+	}
+	if t.Tab == tuiTabShelf {
+		return len(filterItemsByType(t.Items, t.TypeFilter)) > t.TreeThreshold
+	}
+	return len(filterCandidatesByType(t.Candidates, t.TypeFilter)) > t.TreeThreshold
+}
+
+func (t *shelfTUI) rebuildRows() {
+	treeMode := t.isTreeMode()
+	if t.Tab == tuiTabShelf {
+		t.Rows = buildShelfRows(t.Items, t.TypeFilter, treeMode, t.Expanded)
+	} else {
+		t.Rows = buildScanRows(t.Candidates, t.TypeFilter, treeMode, t.Expanded)
+	}
 	t.clampSelection()
+}
+
+func (t *shelfTUI) selectedRow() *tuiRow {
+	if t.Selected >= 0 && t.Selected < len(t.Rows) {
+		return &t.Rows[t.Selected]
+	}
+	return nil
+}
+
+func (t *shelfTUI) selectedItem() *ShelfItem {
+	if row := t.selectedRow(); row != nil && !row.IsGroup {
+		return row.Item
+	}
+	return nil
+}
+
+func (t *shelfTUI) selectedCandidate() *ScanCandidate {
+	if row := t.selectedRow(); row != nil && !row.IsGroup {
+		return row.Candidate
+	}
 	return nil
 }
 
 func (t *shelfTUI) clampSelection() {
-	n := len(t.Items)
-	if t.Tab == tuiTabScan {
-		n = len(t.Candidates)
-	}
+	n := len(t.Rows)
 	if n == 0 {
 		t.Selected = 0
 		return
@@ -235,10 +349,9 @@ func (t *shelfTUI) setStatus(msg string, isErr bool) {
 
 func (t *shelfTUI) handleUpdateSingle() {
 	var targetName string
-	if t.Tab == tuiTabShelf && t.Selected < len(t.Items) {
-		targetName = t.Items[t.Selected].ShelfRelPath
-	} else if t.Tab == tuiTabScan && t.Selected < len(t.Candidates) {
-		cand := t.Candidates[t.Selected]
+	if it := t.selectedItem(); it != nil {
+		targetName = it.ShelfRelPath
+	} else if cand := t.selectedCandidate(); cand != nil {
 		if cand.ShelfRelPath == "" {
 			t.setStatus("Item is not shelved yet; press [a] to add", true)
 			return
@@ -260,8 +373,7 @@ func (t *shelfTUI) handleUpdateSingle() {
 }
 
 func (t *shelfTUI) handleOpen() {
-	if t.Tab == tuiTabShelf && t.Selected < len(t.Items) {
-		it := t.Items[t.Selected]
+	if it := t.selectedItem(); it != nil {
 		shelfFile := filepath.Join(t.Mgr.ShelfRoot, filepath.FromSlash(it.ShelfRelPath))
 		if it.Type == TypeSite {
 			entryHTML, err := extractSiteForPreview(shelfFile, it.Name, filepath.Base(filepath.FromSlash(it.SourceRelPath)))
@@ -284,8 +396,7 @@ func (t *shelfTUI) handleOpen() {
 		return
 	}
 
-	if t.Tab == tuiTabScan && t.Selected < len(t.Candidates) && t.Mgr.WS != nil {
-		cand := t.Candidates[t.Selected]
+	if cand := t.selectedCandidate(); cand != nil && t.Mgr.WS != nil {
 		localPath := filepath.Join(t.Mgr.WS.RepoRoot, filepath.FromSlash(cand.SourceRelPath))
 		if info, err := os.Stat(localPath); err == nil && info.IsDir() {
 			localPath = filepath.Join(localPath, "index.html")
@@ -300,10 +411,10 @@ func (t *shelfTUI) handleOpen() {
 
 func (t *shelfTUI) handleReveal() {
 	var targetPath string
-	if t.Tab == tuiTabShelf && t.Selected < len(t.Items) {
-		targetPath = filepath.Join(t.Mgr.ShelfRoot, filepath.FromSlash(t.Items[t.Selected].ShelfRelPath))
-	} else if t.Tab == tuiTabScan && t.Selected < len(t.Candidates) && t.Candidates[t.Selected].ShelfRelPath != "" {
-		targetPath = filepath.Join(t.Mgr.ShelfRoot, filepath.FromSlash(t.Candidates[t.Selected].ShelfRelPath))
+	if it := t.selectedItem(); it != nil {
+		targetPath = filepath.Join(t.Mgr.ShelfRoot, filepath.FromSlash(it.ShelfRelPath))
+	} else if cand := t.selectedCandidate(); cand != nil && cand.ShelfRelPath != "" {
+		targetPath = filepath.Join(t.Mgr.ShelfRoot, filepath.FromSlash(cand.ShelfRelPath))
 	} else {
 		targetPath = t.Mgr.ShelfRoot
 	}
@@ -511,58 +622,49 @@ func (t *shelfTUI) render() {
 	}
 
 	sb.WriteString(fmt.Sprintf(" 📚 Shelf: %s   %s  |  %s\n", t.Mgr.ShelfRoot, shelfTab, scanTab))
+	sb.WriteString(" " + t.renderFilterBar() + "\n")
 	sb.WriteString(div + "\n")
 
-	maxDisplay := t.TermRows - 7
+	maxDisplay := t.TermRows - 8
 	if maxDisplay < 3 {
 		maxDisplay = 3
 	}
 
-	if t.Tab == tuiTabShelf {
-		if len(t.Items) == 0 {
-			sb.WriteString("\n  ℹ️  No shelved items in current scope. Press [Tab] to scan workspace or [A] for all.\n\n")
+	if len(t.Rows) == 0 {
+		if t.Tab == tuiTabShelf {
+			sb.WriteString("\n  ℹ️  No shelved items matching current filter/scope. Press [t] filter, [Tab] Scan, or [A] all.\n\n")
 		} else {
-			start := 0
-			if t.Selected >= maxDisplay {
-				start = t.Selected - maxDisplay + 1
-			}
-			end := start + maxDisplay
-			if end > len(t.Items) {
-				end = len(t.Items)
-			}
-			for i := start; i < end; i++ {
-				it := t.Items[i]
-				cursor := "  "
-				if i == t.Selected {
-					cursor = "👉"
-				}
-				line := fmt.Sprintf("%s [%-4s] %-26s  %8s  ← %s (%s)",
-					cursor, it.Type, it.Name, formatBytes(it.SizeBytes), it.SourceRelPath, it.RepoRelPath)
-				if i == t.Selected {
-					sb.WriteString(ui.BoldCyan(line) + "\n")
-				} else {
-					sb.WriteString(line + "\n")
-				}
-			}
+			sb.WriteString("\n  ℹ️  No deliverable candidates matching current filter.\n\n")
 		}
 	} else {
-		if len(t.Candidates) == 0 {
-			sb.WriteString("\n  ℹ️  No deliverable candidates found in workspace.\n\n")
-		} else {
-			start := 0
-			if t.Selected >= maxDisplay {
-				start = t.Selected - maxDisplay + 1
+		start := 0
+		if t.Selected >= maxDisplay {
+			start = t.Selected - maxDisplay + 1
+		}
+		end := start + maxDisplay
+		if end > len(t.Rows) {
+			end = len(t.Rows)
+		}
+		for i := start; i < end; i++ {
+			row := t.Rows[i]
+			cursor := "  "
+			if i == t.Selected {
+				cursor = "👉"
 			}
-			end := start + maxDisplay
-			if end > len(t.Candidates) {
-				end = len(t.Candidates)
-			}
-			for i := start; i < end; i++ {
-				c := t.Candidates[i]
-				cursor := "  "
-				if i == t.Selected {
-					cursor = "👉"
+			indent := strings.Repeat("  ", row.Depth)
+			var line string
+			if row.IsGroup {
+				arrow := "▸"
+				if row.Expanded {
+					arrow = "▾"
 				}
+				line = fmt.Sprintf("%s %s%s 📁 %s (%d)", cursor, indent, arrow, row.Label, row.Count)
+			} else if row.Item != nil {
+				it := row.Item
+				line = fmt.Sprintf("%s %s[%-4s] %-26s  %8s  ← %s (%s)",
+					cursor, indent, it.Type, it.Name, formatBytes(it.SizeBytes), it.SourceRelPath, it.RepoRelPath)
+			} else if row.Candidate != nil {
+				c := row.Candidate
 				statusBadge := ui.Dim("[new]")
 				switch c.Status {
 				case StatusUpToDate:
@@ -570,13 +672,13 @@ func (t *shelfTUI) render() {
 				case StatusOutdated:
 					statusBadge = ui.Yellow("[outdated]")
 				}
-				line := fmt.Sprintf("%s [%-4s] %-34s  %s  (as: %s)",
-					cursor, c.Type, c.SourceRelPath, statusBadge, c.SuggestedName)
-				if i == t.Selected {
-					sb.WriteString(ui.BoldCyan(line) + "\n")
-				} else {
-					sb.WriteString(line + "\n")
-				}
+				line = fmt.Sprintf("%s %s[%-4s] %-34s  %s  (as: %s)",
+					cursor, indent, c.Type, c.SourceRelPath, statusBadge, c.SuggestedName)
+			}
+			if i == t.Selected {
+				sb.WriteString(ui.BoldCyan(line) + "\n")
+			} else {
+				sb.WriteString(line + "\n")
 			}
 		}
 	}
@@ -593,12 +695,45 @@ func (t *shelfTUI) render() {
 	}
 
 	if t.Tab == tuiTabShelf {
-		sb.WriteString(" [↑/↓] Move  [Tab] Scan  [u/U] Update(All)  [r] Rename  [d] Remove  [o] Open  [O] Reveal  [A] Scope  [q] Quit\n")
+		sb.WriteString(" [↑/↓] Move  [Enter/←/→] Tree  [t] Type  [T] Tree/Flat  [u/U] Update  [r] Rename  [d] Remove  [o/O] Open/Reveal  [A] Scope  [q] Quit\n")
 	} else {
-		sb.WriteString(" [↑/↓] Move  [Tab] Shelf  [a] Add to Shelf  [u/U] Update(All)  [o] Open  [O] Reveal  [q] Quit\n")
+		sb.WriteString(" [↑/↓] Move  [Enter/←/→] Tree  [t] Type  [T] Tree/Flat  [a] Add  [u/U] Update  [o/O] Open/Reveal  [q] Quit\n")
 	}
 
 	fmt.Print(sb.String())
+}
+
+func (t *shelfTUI) renderFilterBar() string {
+	var counts map[ItemType]int
+	total := 0
+	if t.Tab == tuiTabShelf {
+		counts = countItemsByType(t.Items)
+		total = len(t.Items)
+	} else {
+		counts = countCandidatesByType(t.Candidates)
+		total = len(t.Candidates)
+	}
+
+	pill := func(label string, tf ItemType, count int) string {
+		txt := fmt.Sprintf("[%s:%d]", label, count)
+		if t.TypeFilter == tf {
+			return ui.BoldGreen(txt)
+		}
+		return ui.Dim(txt)
+	}
+
+	modeTag := fmt.Sprintf("Flat (≤%d)", t.TreeThreshold)
+	if t.isTreeMode() {
+		modeTag = ui.Cyan(fmt.Sprintf("Tree (>%d, [e/c] expand/collapse)", t.TreeThreshold))
+	}
+
+	return fmt.Sprintf("Filter: %s %s %s %s   View: %s",
+		pill("All", "", total),
+		pill("md", TypeMD, counts[TypeMD]),
+		pill("pdf", TypePDF, counts[TypePDF]),
+		pill("site", TypeSite, counts[TypeSite]),
+		modeTag,
+	)
 }
 
 func scopeLabel(all bool, m *Manager) string {
@@ -666,6 +801,8 @@ func readTUIKey(reader *bufio.Reader) (string, error) {
 	switch b {
 	case '\t':
 		return "tab", nil
+	case '\r', '\n':
+		return "enter", nil
 	case 27:
 		if reader.Buffered() == 0 {
 			return "esc", nil
@@ -678,6 +815,10 @@ func readTUIKey(reader *bufio.Reader) (string, error) {
 				return "up", nil
 			case 'B':
 				return "down", nil
+			case 'C':
+				return "right", nil
+			case 'D':
+				return "left", nil
 			}
 		}
 		return "esc", nil

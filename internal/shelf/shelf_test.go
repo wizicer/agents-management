@@ -75,7 +75,13 @@ func TestValidateShelfNameAndDefaultName(t *testing.T) {
 	}
 
 	sugs := SuggestShelfNames("2-scripts/demo_repo", "docs/architecture.pdf", TypePDF)
-	expected := []string{"architecture", "demo_repo_architecture", "2-scripts_demo_repo_docs_architecture"}
+	expected := []string{
+		"architecture",
+		"docs_architecture",
+		"demo_repo_architecture",
+		"demo_repo_docs_architecture",
+		"2-scripts_demo_repo_docs_architecture",
+	}
 	if len(sugs) != len(expected) {
 		t.Fatalf("expected %v, got %v", expected, sugs)
 	}

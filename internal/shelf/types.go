@@ -106,23 +106,32 @@ func DefaultShelfName(repoRelPath, sourceRelPath string, t ItemType) string {
 	return base
 }
 
-// SuggestShelfNames 为 TUI 上架生成去重后的候选名称列表：默认名、带仓库名、带完整相对路径名
+// SuggestShelfNames 为 TUI 上架生成去重后的候选名称列表：默认名、仓库内相对路径、带仓库名、带完整路径名
 func SuggestShelfNames(repoRelPath, sourceRelPath string, t ItemType) []string {
 	base := cleanBaseWithoutExt(sourceRelPath, t)
 	repoBase := filepath.Base(filepath.FromSlash(repoRelPath))
 
-	var rawCandidates []string
-	rawCandidates = append(rawCandidates, DefaultShelfName(repoRelPath, sourceRelPath, t))
-
-	if repoBase != "" && repoBase != "." {
-		rawCandidates = append(rawCandidates, repoBase+"_"+base)
-	}
-
-	// 完整路径形式：将 repo_rel_path 与 source_rel_path 中的 '/' 转为 '_'
 	srcNoExt := filepath.ToSlash(sourceRelPath)
 	if t != TypeSite || strings.HasSuffix(strings.ToLower(srcNoExt), ".html") || strings.HasSuffix(strings.ToLower(srcNoExt), ".htm") {
 		srcNoExt = strings.TrimSuffix(srcNoExt, filepath.Ext(srcNoExt))
 	}
+	inRepoRel := strings.ReplaceAll(strings.Trim(srcNoExt, "/"), "/", "_")
+
+	var rawCandidates []string
+	rawCandidates = append(rawCandidates, DefaultShelfName(repoRelPath, sourceRelPath, t))
+
+	if inRepoRel != "" {
+		rawCandidates = append(rawCandidates, inRepoRel)
+	}
+
+	if repoBase != "" && repoBase != "." {
+		rawCandidates = append(rawCandidates, repoBase+"_"+base)
+		if inRepoRel != "" {
+			rawCandidates = append(rawCandidates, repoBase+"_"+inRepoRel)
+		}
+	}
+
+	// 完整路径形式：将 repo_rel_path 与 source_rel_path 中的 '/' 转为 '_'
 	fullJoined := strings.Trim(filepath.ToSlash(repoRelPath)+"/"+srcNoExt, "/")
 	fullJoined = strings.ReplaceAll(fullJoined, "/", "_")
 	if fullJoined != "" {

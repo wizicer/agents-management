@@ -634,6 +634,14 @@ func stripMarkdown(raw string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
+// ExtractHTMLSummary 从 HTML 内容中提取标题与摘要，供 gallery 与 shelf 共用
+func ExtractHTMLSummary(raw, fallbackRelPath string, summaryLen int) (string, string) {
+	if summaryLen <= 0 {
+		summaryLen = DefaultSummaryLen
+	}
+	return extractHTMLInfo(raw, fallbackRelPath, summaryLen)
+}
+
 func extractHTMLInfo(raw, relPath string, summaryLen int) (string, string) {
 	title := ""
 	if m := reHTMLTitle.FindStringSubmatch(raw); len(m) > 1 {

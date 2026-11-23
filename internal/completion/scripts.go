@@ -243,6 +243,7 @@ _am() {
                         status|s)
                             _arguments \
                                 $global_opts \
+                                '(--ssh)'--ssh'[Display resolved local SSH config (HostName, User, Port, Proxy)]' \
                                 '(-r --remote)'{-r,--remote}'[Probe remote host in real-time]' \
                                 '(-t --trash)'{-t,--trash}'[List all trash contents in .trash]' \
                                 '(--json)'--json'[Output in JSON format]' \
@@ -732,7 +733,7 @@ _am_completion() {
                     ;;
                 status|s)
                     if [[ "$cur" == -* ]]; then
-                        COMPREPLY=($(compgen -W "-r --remote -t --trash --json -h --help" -- "$cur"))
+                        COMPREPLY=($(compgen -W "--ssh -r --remote -t --trash --json -h --help" -- "$cur"))
                     else
                         COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
                     fi
@@ -760,7 +761,7 @@ _am_completion() {
         case "$node_subcmd" in
         status|s)
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=($(compgen -W "-r --remote -t --trash --json -h --help" -- "$cur"))
+                COMPREPLY=($(compgen -W "--ssh -r --remote -t --trash --json -h --help" -- "$cur"))
             else
                 COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
             fi

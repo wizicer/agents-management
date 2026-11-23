@@ -89,11 +89,7 @@ func NormalizeBaseName(t ItemType, rawName string) (string, error) {
 
 // DefaultShelfName 根据源文件/目录与仓库名推导默认上架名称
 func DefaultShelfName(repoRelPath, sourceRelPath string, t ItemType) string {
-	base := filepath.Base(filepath.FromSlash(sourceRelPath))
-	if t != TypeSite || strings.HasSuffix(strings.ToLower(base), ".html") || strings.HasSuffix(strings.ToLower(base), ".htm") {
-		ext := filepath.Ext(base)
-		base = strings.TrimSuffix(base, ext)
-	}
+	base := cleanBaseWithoutExt(sourceRelPath, t)
 	low := strings.ToLower(base)
 	generic := low == "readme" || low == "index" || low == "dist" || low == "build" || low == "out" || low == "site" || low == "docs"
 	if generic && repoRelPath != "" {
@@ -101,6 +97,53 @@ func DefaultShelfName(repoRelPath, sourceRelPath string, t ItemType) string {
 		if repoBase != "" && repoBase != "." {
 			return repoBase + "_" + base
 		}
+	}
+	return base
+}
+
+// SuggestShelfNames 为 TUI 上架生成去重后的候选名称列表：默认名、带仓库名、带完整相对路径名
+func SuggestShelfNames(repoRelPath, sourceRelPath string, t ItemType) []string {
+	base := cleanBaseWithoutExt(sourceRelPath, t)
+	repoBase := filepath.Base(filepath.FromSlash(repoRelPath))
+
+	var rawCandidates []string
+	rawCandidates = append(rawCandidates, DefaultShelfName(repoRelPath, sourceRelPath, t))
+
+	if repoBase != "" && repoBase != "." {
+		rawCandidates = append(rawCandidates, repoBase+"_"+base)
+	}
+
+	// 完整路径形式：将 repo_rel_path 与 source_rel_path 中的 '/' 转为 '_'
+	srcNoExt := filepath.ToSlash(sourceRelPath)
+	if t != TypeSite || strings.HasSuffix(strings.ToLower(srcNoExt), ".html") || strings.HasSuffix(strings.ToLower(srcNoExt), ".htm") {
+		srcNoExt = strings.TrimSuffix(srcNoExt, filepath.Ext(srcNoExt))
+	}
+	fullJoined := strings.Trim(filepath.ToSlash(repoRelPath)+"/"+srcNoExt, "/")
+	fullJoined = strings.ReplaceAll(fullJoined, "/", "_")
+	if fullJoined != "" {
+		rawCandidates = append(rawCandidates, fullJoined)
+	}
+
+	seen := make(map[string]bool)
+	var out []string
+	for _, c := range rawCandidates {
+		if c == "" || seen[c] {
+			continue
+		}
+		if _, err := ValidateShelfName(c); err != nil {
+			continue
+		}
+		seen[c] = true
+		out = append(out, c)
+	}
+	return out
+}
+
+func cleanBaseWithoutExt(sourceRelPath string, t ItemType) string {
+	base := filepath.Base(filepath.FromSlash(sourceRelPath))
+	if t != TypeSite || strings.HasSuffix(strings.ToLower(base), ".html") || strings.HasSuffix(strings.ToLower(base), ".htm") {
+		ext := filepath.Ext(base)
+		base = strings.TrimSuffix(base, ext)
 	}
 	return base
 }

@@ -71,6 +71,17 @@ func TestValidateShelfNameAndDefaultName(t *testing.T) {
 	if got := DefaultShelfName("2-scripts/demo_repo", "docs/architecture.pdf", TypePDF); got != "architecture" {
 		t.Fatalf("expected architecture, got %q", got)
 	}
+
+	sugs := SuggestShelfNames("2-scripts/demo_repo", "docs/architecture.pdf", TypePDF)
+	expected := []string{"architecture", "demo_repo_architecture", "2-scripts_demo_repo_docs_architecture"}
+	if len(sugs) != len(expected) {
+		t.Fatalf("expected %v, got %v", expected, sugs)
+	}
+	for i := range expected {
+		if sugs[i] != expected[i] {
+			t.Fatalf("sugs[%d]=%q, want %q", i, sugs[i], expected[i])
+		}
+	}
 }
 
 func TestShelf_AddScanUpdateRenameRemove(t *testing.T) {

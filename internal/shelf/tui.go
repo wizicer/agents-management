@@ -109,11 +109,13 @@ func (m *Manager) RunTUI(allRepos bool) error {
 		case "a":
 			if t.Tab == tuiTabScan && t.Selected < len(t.Candidates) {
 				cand := t.Candidates[t.Selected]
-				name, ok := t.promptInput(restore, fmt.Sprintf("Shelf name (Enter for %q)", cand.SuggestedName))
+				repoRel := ""
+				if m.WS != nil {
+					repoRel = m.WS.RelPath
+				}
+				suggestions := SuggestShelfNames(repoRel, cand.SourceRelPath, cand.Type)
+				name, ok := t.promptSuggestedName(restore, suggestions)
 				if ok {
-					if name == "" {
-						name = cand.SuggestedName
-					}
 					item, addErr := m.Add(AddOptions{
 						Source: cand.SourceRelPath,
 						Name:   name,
@@ -387,6 +389,37 @@ func extractSiteForPreview(zipPath, itemName, preferredHTML string) (string, err
 		return firstHTML, nil
 	}
 	return "", fmt.Errorf("no HTML entry file found inside %s", filepath.Base(zipPath))
+}
+
+func (t *shelfTUI) promptSuggestedName(restore func(), suggestions []string) (string, bool) {
+	restore()
+	fmt.Print("\033[?25h\n  Choose shelf name or type a custom name:\n")
+	for i, s := range suggestions {
+		tag := ""
+		if i == 0 {
+			tag = " (default)"
+		}
+		fmt.Printf("    [%d] %s%s\n", i+1, s, ui.Dim(tag))
+	}
+	fmt.Printf("  Name or [1-%d] (Enter = 1): ", len(suggestions))
+	defer func() {
+		_, _ = enableRawMode()
+		fmt.Print("\033[?25l")
+	}()
+
+	reader := bufio.NewReader(os.Stdin)
+	line, err := reader.ReadString('\n')
+	if err != nil {
+		return "", false
+	}
+	ans := strings.TrimSpace(line)
+	if ans == "" && len(suggestions) > 0 {
+		return suggestions[0], true
+	}
+	if idx, convErr := strconv.Atoi(ans); convErr == nil && idx >= 1 && idx <= len(suggestions) {
+		return suggestions[idx-1], true
+	}
+	return ans, true
 }
 
 func (t *shelfTUI) promptInput(restore func(), prompt string) (string, bool) {

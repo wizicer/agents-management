@@ -33,11 +33,12 @@ _am_commands() {
         'node:Manage registered counterpart nodes and SSH authorization'
         'grant:Grant node A permission to access node B'
         'revoke:Revoke node A access to node B'
-        'session:Manage and inspect AI Agent sessions (subcommands: list, grep)'
+        'session:Manage and inspect AI Agent sessions (subcommands: list, grep, fuzzy)'
         'sessions:List AI Agent sessions (shortcut for am session list)'
         'ss:List AI Agent sessions (shortcut for am session list)'
         'gallery:Organize and index workspace documentation (md, html, pdf, site)'
         'g:Alias for gallery'
+        'config:Manage global client settings (Ollama URL, model, thinking, etc.)'
         'install:Install am CLI shell completions and configuration'
         'completion:Generate shell completion script (bash or zsh)'
         'version:Show am version'
@@ -331,6 +332,7 @@ _am() {
                     'list:List AI Agent sessions for current workspace or specified directory'
                     'ls:Alias for list'
                     'grep:Search for keyword across Agent session transcripts and messages'
+                    'fuzzy:Expand query via local Ollama LLM and search sessions semantically'
                 )
                 _describe -t session_cmds 'subcommand' session_cmds
             else
@@ -360,6 +362,19 @@ _am() {
                         '1:keyword:' \
                         '2:directory:_files -/'
                     ;;
+                fuzzy)
+                    _arguments \
+                        $global_opts \
+                        '(-a --all)'{-a,--all}'[Search across all active workspaces]' \
+                        '(-l --files-with-matches)'{-l,--files-with-matches}'[Only print matching session summary]' \
+                        '(-m --max-count)'{-m,--max-count}'[Max matches per session]:count:' \
+                        '(-C --context)'{-C,--context}'[Context radius around match]:chars:' \
+                        '(-p --product --agent)'{-p,--product,--agent}'[Filter by product (antigravity/codex/devin)]:product:(antigravity codex devin)' \
+                        '(--interactive --tui)'{--interactive,--tui}'[Interactive TUI session explorer]' \
+                        '(--json)'--json'[Output in JSON format]' \
+                        '1:query:' \
+                        '2:directory:_files -/'
+                    ;;
                 esac
             fi
             ;;
@@ -370,6 +385,7 @@ _am() {
                     'list:List AI Agent sessions'
                     'ls:Alias for list'
                     'grep:Search for keyword across Agent sessions'
+                    'fuzzy:Expand query via local Ollama LLM and search sessions semantically'
                 )
                 _describe -t ss_cmds 'subcommand' ss_cmds
             fi
@@ -387,6 +403,18 @@ _am() {
                     '(--json)'--json'[Output in JSON format]' \
                     '1:keyword:' \
                     '2:directory:_files -/'
+            elif [[ "$words[2]" == "fuzzy" ]]; then
+                _arguments \
+                    $global_opts \
+                    '(-a --all)'{-a,--all}'[Search across all active workspaces]' \
+                    '(-l --files-with-matches)'{-l,--files-with-matches}'[Only print matching session summary]' \
+                    '(-m --max-count)'{-m,--max-count}'[Max matches per session]:count:' \
+                    '(-C --context)'{-C,--context}'[Context radius around match]:chars:' \
+                    '(-p --product --agent)'{-p,--product,--agent}'[Filter by product (antigravity/codex/devin)]:product:(antigravity codex devin)' \
+                    '(--interactive --tui)'{--interactive,--tui}'[Interactive TUI session explorer]' \
+                    '(--json)'--json'[Output in JSON format]' \
+                    '1:query:' \
+                    '2:directory:_files -/'
             else
                 _arguments \
                     $global_opts \
@@ -396,6 +424,42 @@ _am() {
                     '(--interactive --tui)'{--interactive,--tui}'[Interactive TUI session explorer]' \
                     '(--json)'--json'[Output in JSON format]' \
                     '1:directory:_files -/'
+            fi
+            ;;
+        config)
+            if (( CURRENT == 2 )); then
+                local -a config_cmds
+                config_cmds=(
+                    'list:List all global config keys and values'
+                    'get:Get a config key value'
+                    'set:Set a config key value'
+                    'unset:Reset a config key to default'
+                    'ollama-url:Ollama API base URL'
+                    'ollama-model:Ollama model name'
+                    'ollama-thinking:Enable Ollama thinking mode (true/false)'
+                    'ollama-timeout:Ollama request timeout in seconds'
+                    'fuzzy-max-terms:Max expanded terms for session fuzzy'
+                )
+                _describe -t config_cmds 'config action or key' config_cmds
+            elif (( CURRENT == 3 )); then
+                case $words[2] in
+                get|set|unset)
+                    local -a config_keys
+                    config_keys=(
+                        'ollama-url:Ollama API base URL'
+                        'ollama-model:Ollama model name'
+                        'ollama-thinking:Enable Ollama thinking mode (true/false)'
+                        'ollama-timeout:Ollama request timeout in seconds'
+                        'fuzzy-max-terms:Max expanded terms for session fuzzy'
+                    )
+                    _describe -t config_keys 'config key' config_keys
+                    ;;
+                ollama-thinking)
+                    _values 'boolean' true false
+                    ;;
+                esac
+            elif (( CURRENT == 4 )) && [[ "$words[2]" == "set" ]] && [[ "$words[3]" == "ollama-thinking" ]]; then
+                _values 'boolean' true false
             fi
             ;;
         gallery|g)
@@ -479,7 +543,7 @@ _am_completion() {
         cword=$COMP_CWORD
     fi
 
-    local commands="status s sync git push pull ssh node grant revoke session sessions ss gallery g install completion version help"
+    local commands="status s sync git push pull ssh node grant revoke session sessions ss gallery g config install completion version help"
     local nodes=$(_am_get_nodes)
 
     if [ $cword -eq 1 ]; then
@@ -678,7 +742,7 @@ _am_completion() {
         ;;
     session)
         if [ $cword -eq 2 ]; then
-            COMPREPLY=($(compgen -W "list ls grep -h --help" -- "$cur"))
+            COMPREPLY=($(compgen -W "list ls grep fuzzy -h --help" -- "$cur"))
         elif [ $cword -ge 3 ]; then
             case "${words[2]}" in
             list|ls)
@@ -699,6 +763,15 @@ _am_completion() {
                     COMPREPLY=($(compgen -d -- "$cur"))
                 fi
                 ;;
+            fuzzy)
+                if [[ "$cur" == -* ]]; then
+                    COMPREPLY=($(compgen -W "-a --all -l --files-with-matches -m --max-count -C --context -p --product --agent --interactive --tui --json -h --help" -- "$cur"))
+                elif [[ "$prev" == "-p" || "$prev" == "--product" || "$prev" == "--agent" ]]; then
+                    COMPREPLY=($(compgen -W "antigravity codex devin" -- "$cur"))
+                else
+                    COMPREPLY=($(compgen -d -- "$cur"))
+                fi
+                ;;
             esac
         fi
         ;;
@@ -711,14 +784,38 @@ _am_completion() {
             else
                 COMPREPLY=($(compgen -d -- "$cur"))
             fi
+        elif [[ "${words[2]}" == "fuzzy" ]]; then
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "-a --all -l --files-with-matches -m --max-count -C --context -p --product --agent --interactive --tui --json -h --help" -- "$cur"))
+            elif [[ "$prev" == "-p" || "$prev" == "--product" || "$prev" == "--agent" ]]; then
+                COMPREPLY=($(compgen -W "antigravity codex devin" -- "$cur"))
+            else
+                COMPREPLY=($(compgen -d -- "$cur"))
+            fi
         else
             if [[ "$cur" == -* ]]; then
                 COMPREPLY=($(compgen -W "-a --all -p --product --agent -q --query --interactive --tui --json -h --help" -- "$cur"))
             elif [[ "$prev" == "-p" || "$prev" == "--product" || "$prev" == "--agent" ]]; then
                 COMPREPLY=($(compgen -W "antigravity codex devin" -- "$cur"))
             else
-                COMPREPLY=($(compgen -W "list ls grep" -- "$cur") $(compgen -d -- "$cur"))
+                COMPREPLY=($(compgen -W "list ls grep fuzzy" -- "$cur") $(compgen -d -- "$cur"))
             fi
+        fi
+        ;;
+    config)
+        if [ $cword -eq 2 ]; then
+            COMPREPLY=($(compgen -W "list get set unset ollama-url ollama-model ollama-thinking ollama-timeout fuzzy-max-terms -h --help" -- "$cur"))
+        elif [ $cword -eq 3 ]; then
+            case "${words[2]}" in
+            get|set|unset)
+                COMPREPLY=($(compgen -W "ollama-url ollama-model ollama-thinking ollama-timeout fuzzy-max-terms" -- "$cur"))
+                ;;
+            ollama-thinking)
+                COMPREPLY=($(compgen -W "true false" -- "$cur"))
+                ;;
+            esac
+        elif [ $cword -eq 4 ] && [[ "${words[2]}" == "set" ]] && [[ "${words[3]}" == "ollama-thinking" ]]; then
+            COMPREPLY=($(compgen -W "true false" -- "$cur"))
         fi
         ;;
     gallery|g)

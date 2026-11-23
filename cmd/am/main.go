@@ -52,6 +52,7 @@ Access & Node Management Commands:
   revoke       Revoke node A's permission to access node B (alias: am node revoke)
 
 System & Shell Commands:
+  config       Manage global client settings (Ollama URL, model, thinking, etc.)
   install      Install am shell completions (bash/zsh) and configure environment
   completion   Generate shell completion scripts (bash or zsh)
 
@@ -211,6 +212,7 @@ Inspect which AI Agent sessions (Antigravity, Codex, Devin) have operated on pro
 Subcommands:
   list, ls [directory] [options]          List AI Agent sessions for current workspace or specified directory
   grep [options] <keyword> [directory]    Search for keyword across Agent session transcripts and messages
+  fuzzy [options] <query> [directory]     Expand query via local Ollama LLM and search sessions semantically
 
 Shortcuts:
   am ss [options]                         Shortcut for 'am session list'
@@ -247,6 +249,64 @@ Examples:
   am session grep "git commit"            # Search for keyword in current project's Agent sessions
   am ss grep "auth token" --tui           # Interactively navigate keyword matches and expand clues
   am ss grep "error" -l                   # List only matching session names`
+
+const sessionFuzzyHelp = `Usage: am session fuzzy [options] <query> [directory]
+       am ss fuzzy [options] <query> [directory]
+
+Use a local Ollama LLM to expand your query into related terms/synonyms and search Agent sessions.
+
+Arguments:
+  <query>                     Keyword or natural-language phrase to expand (required)
+  [directory]                 Target project directory (default: current workspace repository root)
+
+Options:
+  -a, --all                   Search across all sessions in all project directories
+  -l, --files-with-matches    Only print matching session summary without snippets
+  -m, --max-count <n>         Max match snippets to display per session (default: 5)
+  -C, --context <n>           Character context length around match (default: 60)
+  --agent, --product <name>   Filter by specific Agent product ("Antigravity", "Codex", "Devin")
+  --interactive, --tui        Launch interactive TUI browser to navigate matches
+  --json                      Output results in machine-readable JSON format
+  -h, --help                  Show this help message
+
+Configuration (via 'am config'):
+  ollama-url                  Ollama API base URL (default: http://127.0.0.1:11434)
+  ollama-model                Ollama model name (e.g. openbmb/minicpm5:q8_0)
+  ollama-thinking             Enable model thinking mode: true/false (default: false)
+  ollama-timeout              Ollama request timeout in seconds (default: 30)
+  fuzzy-max-terms             Max expanded keywords from LLM (default: 8)
+
+Examples:
+  am config ollama-model openbmb/minicpm5:q8_0
+  am session fuzzy "git history rewrite"
+  am ss fuzzy "pdf extraction" --all --tui`
+
+const configHelp = `Usage: am config [subcommand] [key] [value]
+       am config <key> [value]
+
+Manage global client settings stored in ~/.config/agents-management/settings.json.
+(Note: Workspace counterpart nodes are managed via 'am git node'.)
+
+Subcommands:
+  list                        List all global config keys, effective values, and defaults
+  get <key>                   Get effective value for a config key
+  set <key> <value>           Set a config key
+  unset <key>                 Reset a config key back to its default
+
+Shortcut forms:
+  am config                   Same as 'am config list'
+  am config <key>             Same as 'am config get <key>'
+  am config <key> <value>     Same as 'am config set <key> <value>'
+
+Supported Keys:
+  ollama-url                  Ollama API base URL (default: http://127.0.0.1:11434)
+  ollama-model                Ollama model name (e.g. openbmb/minicpm5:q8_0)
+  ollama-thinking             Enable model thinking mode (default: false)
+  ollama-timeout              Request timeout in seconds (default: 30)
+  fuzzy-max-terms             Max expanded terms for 'am session fuzzy' (default: 8)
+
+Environment Overrides:
+  AM_OLLAMA_URL, AM_OLLAMA_MODEL, AM_OLLAMA_THINKING`
 
 const sessionGrepHelp = `Usage: am session grep [options] <keyword> [directory]
        am ss grep [options] <keyword> [directory]
@@ -1022,8 +1082,7 @@ func printHelp(args []string) {
 		}
 		fmt.Println(gitHelp)
 	case "config":
-		fmt.Fprintf(os.Stderr, "Error: 'am config' has been removed.\n👉 Use 'am git node' to manage workspace counterpart nodes (e.g. 'am git node default [node]').\n")
-		os.Exit(1)
+		fmt.Println(configHelp)
 	case "sync":
 		fmt.Println(syncHelp)
 	case "push":
@@ -1031,9 +1090,15 @@ func printHelp(args []string) {
 	case "pull":
 		fmt.Println(pullHelp)
 	case "session", "sessions", "ss":
-		if len(subArgs) > 0 && subArgs[0] == "grep" {
-			fmt.Println(sessionGrepHelp)
-			return
+		if len(subArgs) > 0 {
+			switch subArgs[0] {
+			case "grep":
+				fmt.Println(sessionGrepHelp)
+				return
+			case "fuzzy":
+				fmt.Println(sessionFuzzyHelp)
+				return
+			}
 		}
 		fmt.Println(sessionHelp)
 	case "gallery", "g":
@@ -1185,8 +1250,7 @@ func main() {
 			os.Exit(1)
 		}
 	case "config":
-		fmt.Fprintf(os.Stderr, "Error: 'am config' has been removed.\n👉 Use 'am git node' to manage workspace counterpart nodes (e.g. 'am git node default [node]').\n")
-		os.Exit(1)
+		handleConfig(cfgMgr, subArgs, showHelp)
 	case "sync":
 		handleGitSync(r, cfgMgr, subArgs, showHelp)
 	case "push":
@@ -2423,6 +2487,8 @@ func handleSession(r *runner.Runner, args []string, globalHelp bool) {
 		executeSessionList(r, subArgs, false)
 	case "grep":
 		executeSessionGrep(r, subArgs, false)
+	case "fuzzy":
+		executeSessionFuzzy(r, subArgs, false)
 	default:
 		fmt.Fprintf(os.Stderr, "Error: unknown session subcommand %q\n\n%s\n", subCmd, sessionHelp)
 		os.Exit(1)
@@ -2451,6 +2517,8 @@ func handleSessionShortcut(r *runner.Runner, args []string, globalHelp bool) {
 		executeSessionList(r, args[1:], false)
 	case "grep":
 		executeSessionGrep(r, args[1:], false)
+	case "fuzzy":
+		executeSessionFuzzy(r, args[1:], false)
 	default:
 		// am ss [cmd] / am sessions [cmd]: 若不是已知子命令，作为 am session list 的参数透明透传
 		// 例如 am ss --all, am ss -q keyword, am ss /path/to/project
@@ -2635,6 +2703,206 @@ func executeSessionGrep(r *runner.Runner, args []string, globalHelp bool) {
 
 	if err := mgr.Grep(opts); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func executeSessionFuzzy(r *runner.Runner, args []string, globalHelp bool) {
+	if globalHelp {
+		fmt.Println(sessionFuzzyHelp)
+		return
+	}
+
+	var allDirs bool
+	var listOnly bool
+	var jsonOutput bool
+	var interactive bool
+	var productFilter string
+	maxCount := 5
+	contextLen := 60
+	var positional []string
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch arg {
+		case "-h", "--help":
+			fmt.Println(sessionFuzzyHelp)
+			return
+		case "-a", "--all":
+			allDirs = true
+		case "-l", "--files-with-matches":
+			listOnly = true
+		case "--json":
+			jsonOutput = true
+		case "--interactive", "--tui":
+			interactive = true
+		case "-m", "--max-count":
+			if i+1 >= len(args) {
+				fmt.Fprintf(os.Stderr, "Error: %s requires a number\n", arg)
+				os.Exit(1)
+			}
+			i++
+			n, err := strconv.Atoi(args[i])
+			if err != nil || n <= 0 {
+				fmt.Fprintf(os.Stderr, "Error: invalid max-count %q\n", args[i])
+				os.Exit(1)
+			}
+			maxCount = n
+		case "-C", "--context":
+			if i+1 >= len(args) {
+				fmt.Fprintf(os.Stderr, "Error: %s requires a number\n", arg)
+				os.Exit(1)
+			}
+			i++
+			n, err := strconv.Atoi(args[i])
+			if err != nil || n <= 0 {
+				fmt.Fprintf(os.Stderr, "Error: invalid context length %q\n", args[i])
+				os.Exit(1)
+			}
+			contextLen = n
+		case "--agent", "--product":
+			if i+1 >= len(args) {
+				fmt.Fprintf(os.Stderr, "Error: %s requires an agent name\n", arg)
+				os.Exit(1)
+			}
+			i++
+			productFilter = args[i]
+		default:
+			if strings.HasPrefix(arg, "-") {
+				fmt.Fprintf(os.Stderr, "Error: unknown option %q for 'am session fuzzy'\n\n%s\n", arg, sessionFuzzyHelp)
+				os.Exit(1)
+			}
+			positional = append(positional, arg)
+		}
+	}
+
+	if len(positional) == 0 {
+		fmt.Fprintf(os.Stderr, "Error: missing search query.\n\n%s\n", sessionFuzzyHelp)
+		os.Exit(1)
+	}
+
+	query := positional[0]
+	var targetDir string
+	if len(positional) > 1 {
+		targetDir = positional[1]
+	}
+
+	var wsInfo *workspace.Info
+	if targetDir == "" && !allDirs {
+		ws, err := workspace.DetectContext()
+		if err == nil {
+			wsInfo = ws
+			targetDir = ws.RepoRoot
+		} else {
+			cwd, _ := os.Getwd()
+			targetDir = cwd
+		}
+	}
+
+	mgr := session.New(r, wsInfo)
+	opts := session.FuzzyOptions{
+		Query:       query,
+		TargetDir:   targetDir,
+		AllDirs:     allDirs,
+		Product:     productFilter,
+		MaxCount:    maxCount,
+		ContextLen:  contextLen,
+		ListOnly:    listOnly,
+		JSON:        jsonOutput,
+		Interactive: interactive,
+	}
+
+	if err := mgr.Fuzzy(opts); err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func handleConfig(cfgMgr *config.Manager, args []string, globalHelp bool) {
+	if globalHelp {
+		fmt.Println(configHelp)
+		return
+	}
+
+	for _, a := range args {
+		if a == "-h" || a == "--help" {
+			fmt.Println(configHelp)
+			return
+		}
+	}
+
+	if len(args) == 0 || args[0] == "list" {
+		items, err := cfgMgr.ListConfig()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println("Global configuration (~/.config/agents-management/settings.json):")
+		for _, it := range items {
+			val := it.Value
+			if val == "" {
+				val = "(unset)"
+			}
+			tag := "(set)"
+			if it.IsDefault {
+				tag = "(default)"
+			}
+			fmt.Printf("  %-18s %-28s %s\n", it.Key, val, ui.Dim(tag))
+		}
+		return
+	}
+
+	switch args[0] {
+	case "get":
+		if len(args) < 2 {
+			fmt.Fprintf(os.Stderr, "Error: 'am config get' requires <key>\n\n%s\n", configHelp)
+			os.Exit(1)
+		}
+		val, _, err := cfgMgr.GetConfigValue(args[1])
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println(val)
+	case "set":
+		if len(args) < 3 {
+			fmt.Fprintf(os.Stderr, "Error: 'am config set' requires <key> <value>\n\n%s\n", configHelp)
+			os.Exit(1)
+		}
+		if err := cfgMgr.SetConfigValue(args[1], args[2]); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("✅ Set %s = %s\n", args[1], args[2])
+	case "unset":
+		if len(args) < 2 {
+			fmt.Fprintf(os.Stderr, "Error: 'am config unset' requires <key>\n\n%s\n", configHelp)
+			os.Exit(1)
+		}
+		if err := cfgMgr.UnsetConfigValue(args[1]); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("✅ Unset %s (reverted to default)\n", args[1])
+	default:
+		if len(args) == 1 {
+			val, _, err := cfgMgr.GetConfigValue(args[0])
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Println(val)
+			return
+		}
+		if len(args) == 2 {
+			if err := cfgMgr.SetConfigValue(args[0], args[1]); err != nil {
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				os.Exit(1)
+			}
+			fmt.Printf("✅ Set %s = %s\n", args[0], args[1])
+			return
+		}
+		fmt.Fprintf(os.Stderr, "Error: too many arguments for 'am config'\n\n%s\n", configHelp)
 		os.Exit(1)
 	}
 }

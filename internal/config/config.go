@@ -130,9 +130,35 @@ type WorkspaceSettings struct {
 	UpdatedAt   string   `json:"updated_at,omitempty"`
 }
 
-// Settings 记录客户端首选项配置 (按工作区目录隔离)
+// OllamaConfig 保存本地 Ollama / LLM 联想检索配置
+type OllamaConfig struct {
+	URL           string `json:"url,omitempty"`
+	Model         string `json:"model,omitempty"`
+	Thinking      *bool  `json:"thinking,omitempty"`
+	TimeoutSec    int    `json:"timeout_sec,omitempty"`
+	FuzzyMaxTerms int    `json:"fuzzy_max_terms,omitempty"`
+}
+
+// EffectiveOllamaConfig 返回填充默认值与环境变量覆盖后的有效 Ollama 配置
+type EffectiveOllamaConfig struct {
+	URL           string
+	Model         string
+	Thinking      bool
+	TimeoutSec    int
+	FuzzyMaxTerms int
+}
+
+// ConfigItem 用于展示全局配置项的当前值与来源
+type ConfigItem struct {
+	Key       string
+	Value     string
+	IsDefault bool
+}
+
+// Settings 记录客户端首选项配置 (按工作区目录隔离 + 全局 LLM 配置)
 type Settings struct {
 	Workspaces map[string]WorkspaceSettings `json:"workspaces,omitempty"`
+	Ollama     OllamaConfig                 `json:"ollama,omitempty"`
 	UpdatedAt  string                       `json:"updated_at,omitempty"`
 }
 
@@ -772,4 +798,181 @@ func (m *Manager) saveSettingsUnlocked(s *Settings) error {
 		return err
 	}
 	return os.WriteFile(m.settingsFilePath(), data, 0644)
+}
+
+const (
+	DefaultOllamaURL           = "http://127.0.0.1:11434"
+	DefaultOllamaTimeoutSec    = 30
+	DefaultFuzzyMaxTerms       = 8
+)
+
+// GetOllamaConfig 返回生效的 Ollama 配置（配置文件 + 默认值 + 环境变量覆盖）
+func (m *Manager) GetOllamaConfig() (EffectiveOllamaConfig, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	s, err := m.loadSettingsUnlocked()
+	if err != nil {
+		return EffectiveOllamaConfig{}, err
+	}
+
+	eff := EffectiveOllamaConfig{
+		URL:           DefaultOllamaURL,
+		Model:         strings.TrimSpace(s.Ollama.Model),
+		Thinking:      false,
+		TimeoutSec:    DefaultOllamaTimeoutSec,
+		FuzzyMaxTerms: DefaultFuzzyMaxTerms,
+	}
+	if u := strings.TrimSpace(s.Ollama.URL); u != "" {
+		eff.URL = strings.TrimRight(u, "/")
+	}
+	if s.Ollama.Thinking != nil {
+		eff.Thinking = *s.Ollama.Thinking
+	}
+	if s.Ollama.TimeoutSec > 0 {
+		eff.TimeoutSec = s.Ollama.TimeoutSec
+	}
+	if s.Ollama.FuzzyMaxTerms > 0 {
+		eff.FuzzyMaxTerms = s.Ollama.FuzzyMaxTerms
+	}
+
+	if envURL := strings.TrimSpace(os.Getenv("AM_OLLAMA_URL")); envURL != "" {
+		eff.URL = strings.TrimRight(envURL, "/")
+	}
+	if envModel := strings.TrimSpace(os.Getenv("AM_OLLAMA_MODEL")); envModel != "" {
+		eff.Model = envModel
+	}
+	if envThink := strings.TrimSpace(os.Getenv("AM_OLLAMA_THINKING")); envThink != "" {
+		if b, pErr := strconv.ParseBool(envThink); pErr == nil {
+			eff.Thinking = b
+		}
+	}
+
+	return eff, nil
+}
+
+// GetConfigValue 读取指定配置键的当前生效值
+func (m *Manager) GetConfigValue(key string) (string, bool, error) {
+	eff, err := m.GetOllamaConfig()
+	if err != nil {
+		return "", false, err
+	}
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "ollama-url":
+		return eff.URL, true, nil
+	case "ollama-model":
+		return eff.Model, true, nil
+	case "ollama-thinking":
+		return strconv.FormatBool(eff.Thinking), true, nil
+	case "ollama-timeout":
+		return strconv.Itoa(eff.TimeoutSec), true, nil
+	case "fuzzy-max-terms":
+		return strconv.Itoa(eff.FuzzyMaxTerms), true, nil
+	default:
+		return "", false, fmt.Errorf("unknown config key %q (valid keys: ollama-url, ollama-model, ollama-thinking, ollama-timeout, fuzzy-max-terms)", key)
+	}
+}
+
+// SetConfigValue 设置全局配置项并持久化至 settings.json
+func (m *Manager) SetConfigValue(key, value string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	s, err := m.loadSettingsUnlocked()
+	if err != nil {
+		return err
+	}
+
+	trimmedVal := strings.TrimSpace(value)
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "ollama-url":
+		if trimmedVal == "" {
+			return fmt.Errorf("ollama-url cannot be empty")
+		}
+		s.Ollama.URL = strings.TrimRight(trimmedVal, "/")
+	case "ollama-model":
+		if trimmedVal == "" {
+			return fmt.Errorf("ollama-model cannot be empty")
+		}
+		s.Ollama.Model = trimmedVal
+	case "ollama-thinking":
+		b, pErr := strconv.ParseBool(trimmedVal)
+		if pErr != nil {
+			return fmt.Errorf("invalid boolean for ollama-thinking: %q (expected true/false)", value)
+		}
+		s.Ollama.Thinking = &b
+	case "ollama-timeout":
+		n, pErr := strconv.Atoi(trimmedVal)
+		if pErr != nil || n <= 0 {
+			return fmt.Errorf("invalid integer for ollama-timeout: %q (expected positive seconds)", value)
+		}
+		s.Ollama.TimeoutSec = n
+	case "fuzzy-max-terms":
+		n, pErr := strconv.Atoi(trimmedVal)
+		if pErr != nil || n <= 0 {
+			return fmt.Errorf("invalid integer for fuzzy-max-terms: %q (expected positive integer)", value)
+		}
+		s.Ollama.FuzzyMaxTerms = n
+	default:
+		return fmt.Errorf("unknown config key %q (valid keys: ollama-url, ollama-model, ollama-thinking, ollama-timeout, fuzzy-max-terms)", key)
+	}
+
+	s.UpdatedAt = time.Now().Format(time.RFC3339)
+	return m.saveSettingsUnlocked(s)
+}
+
+// UnsetConfigValue 重置指定全局配置项为默认值
+func (m *Manager) UnsetConfigValue(key string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	s, err := m.loadSettingsUnlocked()
+	if err != nil {
+		return err
+	}
+
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "ollama-url":
+		s.Ollama.URL = ""
+	case "ollama-model":
+		s.Ollama.Model = ""
+	case "ollama-thinking":
+		s.Ollama.Thinking = nil
+	case "ollama-timeout":
+		s.Ollama.TimeoutSec = 0
+	case "fuzzy-max-terms":
+		s.Ollama.FuzzyMaxTerms = 0
+	default:
+		return fmt.Errorf("unknown config key %q (valid keys: ollama-url, ollama-model, ollama-thinking, ollama-timeout, fuzzy-max-terms)", key)
+	}
+
+	s.UpdatedAt = time.Now().Format(time.RFC3339)
+	return m.saveSettingsUnlocked(s)
+}
+
+// ListConfig 返回所有支持的配置项及其当前值和是否为默认状态
+func (m *Manager) ListConfig() ([]ConfigItem, error) {
+	m.mu.RLock()
+	s, err := m.loadSettingsUnlocked()
+	m.mu.RUnlock()
+	if err != nil {
+		return nil, err
+	}
+	eff, err := m.GetOllamaConfig()
+	if err != nil {
+		return nil, err
+	}
+
+	modelDisplay := eff.Model
+	if modelDisplay == "" {
+		modelDisplay = "(not set)"
+	}
+
+	return []ConfigItem{
+		{Key: "ollama-url", Value: eff.URL, IsDefault: s.Ollama.URL == "" && os.Getenv("AM_OLLAMA_URL") == ""},
+		{Key: "ollama-model", Value: modelDisplay, IsDefault: eff.Model == ""},
+		{Key: "ollama-thinking", Value: strconv.FormatBool(eff.Thinking), IsDefault: s.Ollama.Thinking == nil && os.Getenv("AM_OLLAMA_THINKING") == ""},
+		{Key: "ollama-timeout", Value: strconv.Itoa(eff.TimeoutSec) + "s", IsDefault: s.Ollama.TimeoutSec <= 0},
+		{Key: "fuzzy-max-terms", Value: strconv.Itoa(eff.FuzzyMaxTerms), IsDefault: s.Ollama.FuzzyMaxTerms <= 0},
+	}, nil
 }

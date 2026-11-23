@@ -36,14 +36,19 @@ type ShelfIndex struct {
 	Items []ShelfItem `json:"items"`
 }
 
-// ValidateShelfName 校验上架名称：禁止包含路径分隔符或 ..，确保 shelf_rel_path 严格保持 <type>/<name>.<ext>
+// ValidateShelfName 校验上架名称：禁止路径分隔符、控制字符与非法文件名字符
 func ValidateShelfName(name string) (string, error) {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
 		return "", fmt.Errorf("shelf item name cannot be empty")
 	}
-	if strings.ContainsAny(trimmed, `/\`) || trimmed == "." || trimmed == ".." || strings.Contains(trimmed, "..") {
-		return "", fmt.Errorf("invalid shelf name %q: directory prefixes ('/', '\\', '..') are not allowed; items are organized strictly by type (md/, pdf/, site/)", name)
+	if strings.ContainsAny(trimmed, `/\:*?"<>|`) || trimmed == "." || trimmed == ".." || strings.Contains(trimmed, "..") {
+		return "", fmt.Errorf("invalid shelf name %q: directory prefixes ('/', '\\', '..') and special characters are not allowed", name)
+	}
+	for _, r := range trimmed {
+		if r < 32 || r == 127 {
+			return "", fmt.Errorf("invalid shelf name %q: control characters are not allowed", name)
+		}
 	}
 	return trimmed, nil
 }

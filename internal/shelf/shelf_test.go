@@ -56,7 +56,7 @@ func zipFileEntries(t *testing.T, zipPath string) map[string]bool {
 }
 
 func TestValidateShelfNameAndDefaultName(t *testing.T) {
-	for _, bad := range []string{"", " ", "2026/report", `a\b`, "../x", ".."} {
+	for _, bad := range []string{"", " ", "2026/report", `a\b`, "../x", "..", "foo\x03bar", "foo\x1bbar"} {
 		if _, err := ValidateShelfName(bad); err == nil {
 			t.Fatalf("expected error for invalid shelf name %q", bad)
 		}
@@ -105,6 +105,11 @@ func TestShelf_AddScanUpdateRenameRemove(t *testing.T) {
 	}
 	if mdItem.ShelfRelPath != "md/my-notes.md" {
 		t.Fatalf("unexpected md ShelfRelPath: %q", mdItem.ShelfRelPath)
+	}
+
+	// 1b. Adding the exact same source again with a different name must be blocked unless -f
+	if _, dupErr := mgr.Add(AddOptions{Source: "notes.md", Name: "my-notes-dup"}); dupErr == nil || !strings.Contains(dupErr.Error(), "already shelved") {
+		t.Fatalf("expected duplicate source error, got: %v", dupErr)
 	}
 
 	// 2. Add html (parsed assets -> site/view.zip containing view.html + assets/style.css, NOT unused.txt)

@@ -243,9 +243,25 @@ func (m *Manager) Add(opts AddOptions) (*ShelfItem, error) {
 
 	existingIdx := -1
 	for i, it := range idx.Items {
-		if it.ShelfRelPath == shelfRel {
+		if it.RepoRelPath == m.WS.RelPath && it.SourceRelPath == sourceRel {
+			if !opts.Force {
+				return nil, fmt.Errorf("source %q is already shelved as %q (use 'update'/'rename' or -f to replace)", sourceRel, it.ShelfRelPath)
+			}
+			// 若 -f 强制重新上架同一源文件且换了新名字，先移除旧条目与旧文件
+			if it.ShelfRelPath != shelfRel {
+				oldAbs := filepath.Join(m.ShelfRoot, filepath.FromSlash(it.ShelfRelPath))
+				_ = os.Remove(oldAbs)
+			}
 			existingIdx = i
 			break
+		}
+	}
+	if existingIdx == -1 {
+		for i, it := range idx.Items {
+			if it.ShelfRelPath == shelfRel {
+				existingIdx = i
+				break
+			}
 		}
 	}
 

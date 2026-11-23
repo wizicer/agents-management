@@ -455,6 +455,7 @@ _am() {
                     'ollama-timeout:Ollama request timeout in seconds'
                     'fuzzy-max-terms:Max expanded terms for session fuzzy'
                     'shelf-root:Shelf storage root directory (default ~/OneDrive/shelf)'
+                    'shelf-tree-threshold:Auto-switch shelf TUI to tree view above N items (default 30)'
                 )
                 _describe -t config_cmds 'config action or key' config_cmds
             elif (( CURRENT == 3 )); then
@@ -468,6 +469,8 @@ _am() {
                         'ollama-timeout:Ollama request timeout in seconds'
                         'fuzzy-max-terms:Max expanded terms for session fuzzy'
                         'shelf-root:Shelf storage root directory (default ~/OneDrive/shelf)'
+                        'shelf-tree-threshold:Auto-switch shelf TUI to tree view above N items (default 30)'
+                    'shelf-tree-threshold:Auto-switch shelf TUI to tree view above N items (default 30)'
                     )
                     _describe -t config_keys 'config key' config_keys
                     ;;
@@ -534,7 +537,7 @@ _am() {
                     _arguments $global_opts '(-a --all)'{-a,--all}'[Include all workspaces]' '(--json)'--json'[Output in JSON format]'
                     ;;
                 tui|ui)
-                    _arguments $global_opts '(-a --all)'{-a,--all}'[Include all workspaces]'
+                    _arguments $global_opts '(-a --all)'{-a,--all}'[Include all workspaces]' '(--tree-threshold)'--tree-threshold'[Auto-switch to tree view above N items]:count:'
                     ;;
                 esac
             fi
@@ -859,11 +862,11 @@ _am_completion() {
         ;;
     config)
         if [ $cword -eq 2 ]; then
-            COMPREPLY=($(compgen -W "list get set unset ollama-url ollama-model ollama-thinking ollama-timeout fuzzy-max-terms shelf-root -h --help" -- "$cur"))
+            COMPREPLY=($(compgen -W "list get set unset ollama-url ollama-model ollama-thinking ollama-timeout fuzzy-max-terms shelf-root shelf-tree-threshold -h --help" -- "$cur"))
         elif [ $cword -eq 3 ]; then
             case "${words[2]}" in
             get|set|unset)
-                COMPREPLY=($(compgen -W "ollama-url ollama-model ollama-thinking ollama-timeout fuzzy-max-terms shelf-root" -- "$cur"))
+                COMPREPLY=($(compgen -W "ollama-url ollama-model ollama-thinking ollama-timeout fuzzy-max-terms shelf-root shelf-tree-threshold" -- "$cur"))
                 ;;
             ollama-thinking)
                 COMPREPLY=($(compgen -W "true false" -- "$cur"))

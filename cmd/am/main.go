@@ -231,7 +231,7 @@ Options for 'list':
   --all                                   List all discovered system-wide directories and their Agent sessions
   --agent, --product <name>               Filter by specific Agent product ("Antigravity", "Codex", "Devin")
   -q, --query <kw>                        Filter sessions matching keyword (title, directory, session ID, agent)
-  --interactive, --tui                    Launch interactive TUI browser to inspect sessions and conversation turns
+  --interactive, --tui, --ui              Launch interactive TUI browser to inspect sessions and conversation turns
   --json                                  Output results in machine-readable JSON format
   -h, --help                              Show this help message
 
@@ -243,7 +243,7 @@ Options for 'grep':
   -m, --max-count <n>                     Max match snippets to display per session (default: 5)
   -C, --context <n>                       Character context length around match (default: 60)
   --agent, --product <name>               Filter by specific Agent product ("Antigravity", "Codex", "Devin")
-  --interactive, --tui                    Launch interactive TUI browser to navigate matches and expand clues
+  --interactive, --tui, --ui              Launch interactive TUI browser to navigate matches and expand clues
   --json                                  Output results in machine-readable JSON format
 
 Examples:
@@ -270,7 +270,7 @@ Options:
   -m, --max-count <n>         Max match snippets to display per session (default: 5)
   -C, --context <n>           Character context length around match (default: 60)
   --agent, --product <name>   Filter by specific Agent product ("Antigravity", "Codex", "Devin")
-  --interactive, --tui        Launch interactive TUI browser to navigate matches
+  --interactive, --tui, --ui  Launch interactive TUI browser to navigate matches
   --json                      Output results in machine-readable JSON format
   -h, --help                  Show this help message
 
@@ -350,7 +350,7 @@ Subcommands:
   remove, rm <name> [options]     Remove an item from the shelf (and shelf.json)
   rename, mv, move <old> <new>    Rename a shelved item without touching local source files
   list, ls [options]              List shelved items
-  tui [options]                   Launch interactive TUI browser & manager
+  tui, ui [options]               Launch interactive TUI browser & manager
 
 Options:
   --name, -n <name>               Custom shelf name (add only; no slashes allowed)
@@ -381,7 +381,7 @@ Options:
   -m, --max-count <n>                     Max match snippets to display per session (default: 5)
   -C, --context <n>                       Character context length around match (default: 60)
   --agent, --product <name>               Filter by specific Agent product ("Antigravity", "Codex", "Devin")
-  --interactive, --tui                    Launch interactive TUI browser to navigate matches and expand clues
+  --interactive, --tui, --ui              Launch interactive TUI browser to navigate matches and expand clues
   --json                                  Output results in machine-readable JSON format
   -h, --help                              Show this help message
 
@@ -774,7 +774,7 @@ last-level directory. Without '-f', prompts for [y/N] confirmation (default: No)
 (For non-destructive backup without deleting local files, use 'am git bundle'.)
 
 Subcommands:
-  tui                    Launch interactive TUI manager to inspect, verify, restore, or trash archives
+  tui, ui                Launch interactive TUI manager to inspect, verify, restore, or trash archives
 
 Pre-flight Checks:
   1. All workspace-associated remote nodes must be reachable and have NO workspace copy remaining (e.g. evacuated).
@@ -785,7 +785,7 @@ Options:
   --ignore-checks        Bypass remote/dirty-tree pre-flight safety checks
   --with-ignored, -i     Additionally pack gitignored files into a companion <ts>.ignored.tar.gz
   --purge                Permanently delete local contents instead of moving to System Trash (still preserves empty dir)
-  --tui, --interactive   Launch interactive TUI archive manager (same as 'am git archive tui')
+  --tui, --ui, --interactive   Launch interactive TUI archive manager (same as 'am git archive tui')
   --dry-run              Preview archive plan without creating bundle or deleting local files
   -h, --help             Show this help message
 
@@ -803,11 +803,11 @@ Back up the current Git repository as a verifiable timestamped git bundle under 
 (override via AM_ARCHIVE_DIR) WITHOUT deleting or modifying any local files.
 
 Subcommands:
-  tui                    Launch interactive TUI archive manager
+  tui, ui                Launch interactive TUI archive manager
 
 Options:
   --with-ignored, -i     Additionally pack gitignored files into a companion <ts>.ignored.tar.gz
-  --tui, --interactive   Launch interactive TUI archive manager
+  --tui, --ui, --interactive   Launch interactive TUI archive manager
   --dry-run              Preview backup plan without creating bundle files
   -h, --help             Show this help message
 
@@ -830,7 +830,7 @@ Options:
   -l, --list             List available archived repositories or timestamped versions
   --delete-bundle        Delete the archived snapshot from OneDrive after successful restore
   -f, --force            Overwrite target directory contents if non-empty
-  --tui, --interactive   Launch interactive TUI archive manager
+  --tui, --ui, --interactive   Launch interactive TUI archive manager
   --dry-run              Preview restoration plan without modifying disk
   -h, --help             Show this help message
 
@@ -1982,7 +1982,7 @@ func handleArchive(r *runner.Runner, cfg *config.Manager, args []string, globalH
 		case "-h", "--help":
 			fmt.Println(helpText)
 			os.Exit(0)
-		case "tui", "--tui", "--interactive":
+		case "tui", "ui", "--tui", "--ui", "--interactive":
 			tuiMode = true
 		case "-f", "--force", "-y", "--yes":
 			force = true
@@ -2059,7 +2059,7 @@ func handleUnarchive(r *runner.Runner, cfg *config.Manager, args []string, globa
 		if arg == "-h" || arg == "--help" || globalHelp {
 			fmt.Println(gitUnarchiveHelp)
 			os.Exit(0)
-		} else if arg == "--tui" || arg == "--interactive" {
+		} else if arg == "--tui" || arg == "--ui" || arg == "--interactive" {
 			tuiMode = true
 		} else if arg == "-l" || arg == "--list" {
 			listOnly = true
@@ -2607,7 +2607,7 @@ func executeSessionList(r *runner.Runner, args []string, globalHelp bool) {
 			allDirs = true
 		} else if arg == "--json" {
 			jsonOutput = true
-		} else if arg == "--interactive" || arg == "--tui" {
+		} else if arg == "--interactive" || arg == "--tui" || arg == "--ui" {
 			interactive = true
 		} else if arg == "--agent" || arg == "--product" {
 			if i+1 < len(args) {
@@ -2683,7 +2683,7 @@ func executeSessionGrep(r *runner.Runner, args []string, globalHelp bool) {
 			allDirs = true
 		} else if arg == "--json" {
 			jsonOutput = true
-		} else if arg == "--interactive" || arg == "--tui" {
+		} else if arg == "--interactive" || arg == "--tui" || arg == "--ui" {
 			interactive = true
 		} else if arg == "-l" || arg == "--files-with-matches" {
 			listOnly = true
@@ -2798,7 +2798,7 @@ func executeSessionFuzzy(r *runner.Runner, args []string, globalHelp bool) {
 			listOnly = true
 		case "--json":
 			jsonOutput = true
-		case "--interactive", "--tui":
+		case "--interactive", "--tui", "--ui":
 			interactive = true
 		case "-m", "--max-count":
 			if i+1 >= len(args) {
@@ -3188,7 +3188,7 @@ func handleShelf(cfg *config.Manager, args []string, globalHelp bool) {
 			fmt.Printf("  [%-4s] %-28s  <- %s (%s)\n", it.Type, it.ShelfRelPath, it.SourceRelPath, it.RepoRelPath)
 		}
 
-	case "tui":
+	case "tui", "ui":
 		allRepos := false
 		for _, a := range subArgs {
 			if a == "-a" || a == "--all" {

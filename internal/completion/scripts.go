@@ -40,6 +40,8 @@ _am_commands() {
         'ss:List AI Agent sessions (shortcut for am session list)'
         'gallery:Organize and index workspace documentation (md, html, pdf, site)'
         'g:Alias for gallery'
+        'shelf:Publish and update workspace deliverables (md, pdf, site zip) to shelf'
+        'sh:Alias for shelf'
         'config:Manage global client settings (Ollama URL, model, thinking, etc.)'
         'install:Install am CLI shell completions and configuration'
         'completion:Generate shell completion script (bash or zsh)'
@@ -452,6 +454,7 @@ _am() {
                     'ollama-thinking:Enable Ollama thinking mode (true/false)'
                     'ollama-timeout:Ollama request timeout in seconds'
                     'fuzzy-max-terms:Max expanded terms for session fuzzy'
+                    'shelf-root:Shelf storage root directory (default ~/OneDrive/shelf)'
                 )
                 _describe -t config_cmds 'config action or key' config_cmds
             elif (( CURRENT == 3 )); then
@@ -464,6 +467,7 @@ _am() {
                         'ollama-thinking:Enable Ollama thinking mode (true/false)'
                         'ollama-timeout:Ollama request timeout in seconds'
                         'fuzzy-max-terms:Max expanded terms for session fuzzy'
+                        'shelf-root:Shelf storage root directory (default ~/OneDrive/shelf)'
                     )
                     _describe -t config_keys 'config key' config_keys
                     ;;
@@ -493,6 +497,43 @@ _am() {
                     ;;
                 list|ls)
                     _arguments $global_opts '(--json)'--json'[Output in JSON format]' '1:rel-path:'
+                    ;;
+                esac
+            fi
+            ;;
+        shelf|sh)
+            if (( CURRENT == 2 )); then
+                local -a shelf_cmds
+                shelf_cmds=(
+                    'scan:Discover deliverables in current workspace'
+                    'add:Publish a file or site directory to the shelf'
+                    'update:Re-pack/copy items whose source hash changed'
+                    'remove:Remove an item from the shelf'
+                    'rm:Alias for remove'
+                    'rename:Rename a shelved item'
+                    'mv:Alias for rename'
+                    'move:Alias for rename'
+                    'list:List shelved items'
+                    'ls:Alias for list'
+                    'tui:Launch interactive shelf TUI'
+                )
+                _describe -t shelf_cmds 'shelf subcommand' shelf_cmds
+            else
+                case $words[2] in
+                add)
+                    _arguments $global_opts '(-n --name --as)'{-n,--name,--as}'[Custom shelf name]:name:' '(--whole-dir)'--whole-dir'[Pack whole parent directory]' '(-f --force)'{-f,--force}'[Overwrite existing]' '1:source:_files'
+                    ;;
+                update)
+                    _arguments $global_opts '(-a --all)'{-a,--all}'[Update across all workspaces]' '(-f --force)'{-f,--force}'[Force re-pack]' '1:name:'
+                    ;;
+                remove|rm)
+                    _arguments $global_opts '(--keep-file)'--keep-file'[Keep physical file]' '1:name:'
+                    ;;
+                scan|list|ls)
+                    _arguments $global_opts '(-a --all)'{-a,--all}'[Include all workspaces]' '(--json)'--json'[Output in JSON format]'
+                    ;;
+                tui)
+                    _arguments $global_opts '(-a --all)'{-a,--all}'[Include all workspaces]'
                     ;;
                 esac
             fi
@@ -556,7 +597,7 @@ _am_completion() {
         cword=$COMP_CWORD
     fi
 
-    local commands="status s sync git push pull move mv ssh node grant revoke session sessions ss gallery g config install completion version help"
+    local commands="status s sync git push pull move mv ssh node grant revoke session sessions ss gallery g shelf sh config install completion version help"
     local nodes=$(_am_get_nodes)
 
     if [ $cword -eq 1 ]; then
@@ -817,11 +858,11 @@ _am_completion() {
         ;;
     config)
         if [ $cword -eq 2 ]; then
-            COMPREPLY=($(compgen -W "list get set unset ollama-url ollama-model ollama-thinking ollama-timeout fuzzy-max-terms -h --help" -- "$cur"))
+            COMPREPLY=($(compgen -W "list get set unset ollama-url ollama-model ollama-thinking ollama-timeout fuzzy-max-terms shelf-root -h --help" -- "$cur"))
         elif [ $cword -eq 3 ]; then
             case "${words[2]}" in
             get|set|unset)
-                COMPREPLY=($(compgen -W "ollama-url ollama-model ollama-thinking ollama-timeout fuzzy-max-terms" -- "$cur"))
+                COMPREPLY=($(compgen -W "ollama-url ollama-model ollama-thinking ollama-timeout fuzzy-max-terms shelf-root" -- "$cur"))
                 ;;
             ollama-thinking)
                 COMPREPLY=($(compgen -W "true false" -- "$cur"))
@@ -853,6 +894,15 @@ _am_completion() {
             COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
         else
             COMPREPLY=($(compgen -d -- "$cur"))
+        fi
+        ;;
+    shelf|sh)
+        if [ $cword -eq 2 ]; then
+            COMPREPLY=($(compgen -W "scan add update remove rm rename mv move list ls tui -h --help" -- "$cur"))
+        elif [[ "$cur" == -* ]]; then
+            COMPREPLY=($(compgen -W "-n --name --as --whole-dir -a --all -f --force --keep-file --json -h --help" -- "$cur"))
+        else
+            COMPREPLY=($(compgen -f -- "$cur"))
         fi
         ;;
     esac

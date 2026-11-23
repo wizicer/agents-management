@@ -244,10 +244,19 @@ func (m *Manager) RunTUI(allRepos bool, treeThreshold int) error {
 			}
 		case "r":
 			if curr := t.selectedItem(); curr != nil {
-				suggestions := SuggestShelfNames(curr.RepoRelPath, curr.SourceRelPath, curr.Type)
+				suggestions := []string{curr.Name}
+				for _, name := range SuggestShelfNames(curr.RepoRelPath, curr.SourceRelPath, curr.Type) {
+					if name != curr.Name {
+						suggestions = append(suggestions, name)
+					}
+				}
 				newName, ok := t.promptSuggestedName(reader, suggestions)
 				if !ok {
 					t.setStatus("Cancelled", false)
+					continue
+				}
+				if newName == curr.Name {
+					t.setStatus("Name unchanged", false)
 					continue
 				}
 				if strings.TrimSpace(newName) != "" {

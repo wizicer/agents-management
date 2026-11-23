@@ -82,6 +82,7 @@ _am() {
             _arguments \
                 $global_opts \
                 '(-w --watch)'{-w,--watch}'[Watch mode: periodically check and auto-sync]:seconds:' \
+                '(-t --timeout)'{-t,--timeout}'[Watch timeout in minutes (default 120, 0=unlimited)]:minutes:' \
                 '(-u --untracked)'{-u,--untracked}'[Synchronize untracked files]:path:_files' \
                 '(-i --ignored)'{-i,--ignored}'[Synchronize gitignored files]:path:_files' \
                 '(-b --branch)'{-b,--branch}'[Specify branch to sync]:branch:' \
@@ -136,6 +137,7 @@ _am() {
                     _arguments \
                         $global_opts \
                         '(-w --watch)'{-w,--watch}'[Watch mode: periodically check and auto-sync]:seconds:' \
+                '(-t --timeout)'{-t,--timeout}'[Watch timeout in minutes (default 120, 0=unlimited)]:minutes:' \
                         '(-u --untracked)'{-u,--untracked}'[Untracked files]:path:_files' \
                         '(-i --ignored)'{-i,--ignored}'[Ignored files]:path:_files' \
                         '(-b --branch)'{-b,--branch}'[Branch]:branch:' \
@@ -626,7 +628,7 @@ _am_completion() {
         ;;
     sync)
         if [[ "$cur" == -* ]]; then
-            COMPREPLY=($(compgen -W "-w --watch -u --untracked -i --ignored -b --branch --dry-run -h --help" -- "$cur"))
+            COMPREPLY=($(compgen -W "-w --watch -t --timeout -u --untracked -i --ignored -b --branch --dry-run -h --help" -- "$cur"))
         elif [[ "$prev" == "-u" || "$prev" == "--untracked" || "$prev" == "-i" || "$prev" == "--ignored" ]]; then
             COMPREPLY=($(compgen -f -- "$cur"))
         else
@@ -657,7 +659,7 @@ _am_completion() {
         case "$git_subcmd" in
         sync)
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=($(compgen -W "-w --watch -u --untracked -i --ignored -b --branch --dry-run -h --help" -- "$cur"))
+                COMPREPLY=($(compgen -W "-w --watch -t --timeout -u --untracked -i --ignored -b --branch --dry-run -h --help" -- "$cur"))
             elif [[ "$prev" == "-u" || "$prev" == "--untracked" || "$prev" == "-i" || "$prev" == "--ignored" ]]; then
                 COMPREPLY=($(compgen -f -- "$cur"))
             else

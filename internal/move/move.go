@@ -424,8 +424,9 @@ func remoteRenamePath(r *runner.Runner, node string, isWindows bool, src, dst st
 			tmpPath := fmt.Sprintf("%s.__am_tmp_%d", winSrc, time.Now().UnixNano())
 			script := fmt.Sprintf(
 				"Move-Item -LiteralPath '%s' -Destination '%s' -ErrorAction Stop; "+
-					"Move-Item -LiteralPath '%s' -Destination '%s' -ErrorAction Stop",
-				psEscape(winSrc), psEscape(tmpPath), psEscape(tmpPath), psEscape(winDst),
+					"try { Move-Item -LiteralPath '%s' -Destination '%s' -ErrorAction Stop } "+
+					"catch { Move-Item -LiteralPath '%s' -Destination '%s' -ErrorAction SilentlyContinue; throw }",
+				psEscape(winSrc), psEscape(tmpPath), psEscape(tmpPath), psEscape(winDst), psEscape(tmpPath), psEscape(winSrc),
 			)
 			_, err := r.RunPowerShell(node, script)
 			return err
@@ -443,7 +444,12 @@ func remoteRenamePath(r *runner.Runner, node string, isWindows bool, src, dst st
 
 	if caseOnly {
 		tmpPath := fmt.Sprintf("%s.__am_tmp_%d", src, time.Now().UnixNano())
-		cmd := fmt.Sprintf("mv %s %s && mv %s %s", shQuote(src), shQuote(tmpPath), shQuote(tmpPath), shQuote(dst))
+		cmd := fmt.Sprintf(
+			"if [ -e %s ] && [ ! %s -ef %s ]; then echo 'target already exists' >&2; exit 1; fi; "+
+				"mv %s %s && (mv %s %s || { mv %s %s; exit 1; })",
+			shQuote(dst), shQuote(src), shQuote(dst),
+			shQuote(src), shQuote(tmpPath), shQuote(tmpPath), shQuote(dst), shQuote(tmpPath), shQuote(src),
+		)
 		_, err := r.RunSSH(node, cmd)
 		return err
 	}

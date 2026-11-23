@@ -131,6 +131,8 @@ func (m *Manager) RunTUI(allRepos bool, treeThreshold int) error {
 				if row.IsGroup {
 					t.Expanded[row.GroupID] = !row.Expanded
 					t.rebuildRows()
+				} else if key == " " {
+					t.handleQuickLook()
 				} else if key == "enter" {
 					t.handleOpen()
 				}
@@ -373,41 +375,70 @@ func (t *shelfTUI) handleUpdateSingle() {
 	}
 }
 
-func (t *shelfTUI) handleOpen() {
+func (t *shelfTUI) resolveSelectedOpenTarget() (targetPath string, displayLabel string, err error) {
 	if it := t.selectedItem(); it != nil {
 		shelfFile := filepath.Join(t.Mgr.ShelfRoot, filepath.FromSlash(it.ShelfRelPath))
 		if it.Type == TypeSite {
-			entryHTML, err := extractSiteForPreview(shelfFile, it.Name, filepath.Base(filepath.FromSlash(it.SourceRelPath)))
-			if err != nil {
-				t.setStatus(fmt.Sprintf("preview failed: %v", err), true)
-				return
+			entryHTML, exErr := extractSiteForPreview(shelfFile, it.Name, filepath.Base(filepath.FromSlash(it.SourceRelPath)))
+			if exErr != nil {
+				return "", "", fmt.Errorf("preview failed: %w", exErr)
 			}
-			if err := openWithDefaultApp(entryHTML); err != nil {
-				t.setStatus(fmt.Sprintf("open failed: %v", err), true)
-				return
-			}
-			t.setStatus(fmt.Sprintf("Opened %s in browser", filepath.Base(entryHTML)), false)
-			return
+			return entryHTML, filepath.Base(entryHTML), nil
 		}
-		if err := openWithDefaultApp(shelfFile); err != nil {
-			t.setStatus(fmt.Sprintf("open failed: %v", err), true)
-			return
-		}
-		t.setStatus(fmt.Sprintf("Opened %s", it.ShelfRelPath), false)
-		return
+		return shelfFile, it.ShelfRelPath, nil
 	}
 
 	if cand := t.selectedCandidate(); cand != nil && t.Mgr.WS != nil {
 		localPath := filepath.Join(t.Mgr.WS.RepoRoot, filepath.FromSlash(cand.SourceRelPath))
-		if info, err := os.Stat(localPath); err == nil && info.IsDir() {
+		if info, sErr := os.Stat(localPath); sErr == nil && info.IsDir() {
 			localPath = filepath.Join(localPath, "index.html")
 		}
-		if err := openWithDefaultApp(localPath); err != nil {
-			t.setStatus(fmt.Sprintf("open failed: %v", err), true)
+		return localPath, cand.SourceRelPath, nil
+	}
+
+	return "", "", fmt.Errorf("no item selected")
+}
+
+func (t *shelfTUI) handleOpen() {
+	targetPath, label, err := t.resolveSelectedOpenTarget()
+	if err != nil {
+		if t.selectedRow() != nil {
+			t.setStatus(err.Error(), true)
+		}
+		return
+	}
+	if err := openWithDefaultApp(targetPath); err != nil {
+		t.setStatus(fmt.Sprintf("open failed: %v", err), true)
+		return
+	}
+	t.setStatus(fmt.Sprintf("Opened %s", label), false)
+}
+
+func (t *shelfTUI) handleQuickLook() {
+	targetPath, label, err := t.resolveSelectedOpenTarget()
+	if err != nil {
+		if t.selectedRow() != nil {
+			t.setStatus(err.Error(), true)
+		}
+		return
+	}
+	if runtime.GOOS == "darwin" {
+		cmd := exec.Command("qlmanage", "-p", targetPath)
+		cmd.Stdout = io.Discard
+		cmd.Stderr = io.Discard
+		if err := cmd.Start(); err != nil {
+			t.setStatus(fmt.Sprintf("QuickLook failed: %v", err), true)
 			return
 		}
-		t.setStatus(fmt.Sprintf("Opened %s", cand.SourceRelPath), false)
+		go func() { _ = cmd.Wait() }()
+		t.setStatus(fmt.Sprintf("QuickLook: %s", label), false)
+		return
 	}
+	if err := openWithDefaultApp(targetPath); err != nil {
+		t.setStatus(fmt.Sprintf("preview failed: %v", err), true)
+		return
+	}
+	t.setStatus(fmt.Sprintf("Opened %s", label), false)
 }
 
 func (t *shelfTUI) handleReveal() {
@@ -696,9 +727,9 @@ func (t *shelfTUI) render() {
 	}
 
 	if t.Tab == tuiTabShelf {
-		sb.WriteString(" [↑/↓] Move  [Enter/←/→] Tree  [t] Type  [T] Tree/Flat  [u/U] Update  [r] Rename  [d] Remove  [o/O] Open/Reveal  [A] Scope  [q] Quit\n")
+		sb.WriteString(" [↑/↓] Move  [Space] QuickLook  [o/O] Open/Reveal  [t] Type  [T] Tree  [u/U] Update  [r] Rename  [d] Remove  [A] Scope  [q] Quit\n")
 	} else {
-		sb.WriteString(" [↑/↓] Move  [Enter/←/→] Tree  [t] Type  [T] Tree/Flat  [a] Add  [u/U] Update  [o/O] Open/Reveal  [q] Quit\n")
+		sb.WriteString(" [↑/↓] Move  [Space] QuickLook  [o/O] Open/Reveal  [t] Type  [T] Tree  [a] Add  [u/U] Update  [q] Quit\n")
 	}
 
 	fmt.Print(sb.String())

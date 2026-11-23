@@ -110,3 +110,38 @@ func TestGalleryUpdateCacheAndRemove(t *testing.T) {
 		t.Fatalf("expected repo removed from gallery.json")
 	}
 }
+
+func TestRenameRepo(t *testing.T) {
+	t.Setenv("AM_CONFIG_DIR", t.TempDir())
+
+	idx := &GalleryIndex{
+		Repos: map[string]RepoGallery{
+			"old/proj": {
+				RepoRelPath: "old/proj",
+				Items: []GalleryItem{
+					{DocRelPath: "README.md", Title: "Doc"},
+				},
+			},
+		},
+	}
+	if err := SaveIndex(idx); err != nil {
+		t.Fatalf("SaveIndex failed: %v", err)
+	}
+
+	moved, err := RenameRepo("old/proj", "new/proj")
+	if err != nil || !moved {
+		t.Fatalf("expected RenameRepo true, got moved=%v err=%v", moved, err)
+	}
+
+	loaded, err := LoadIndex()
+	if err != nil {
+		t.Fatalf("LoadIndex failed: %v", err)
+	}
+	if _, ok := loaded.Repos["old/proj"]; ok {
+		t.Fatal("expected old/proj key removed")
+	}
+	got, ok := loaded.Repos["new/proj"]
+	if !ok || got.RepoRelPath != "new/proj" || len(got.Items) != 1 {
+		t.Fatalf("unexpected migrated repo: %+v (ok=%v)", got, ok)
+	}
+}

@@ -319,6 +319,33 @@ func Remove(repoRelPath string) (bool, error) {
 	return true, nil
 }
 
+// RenameRepo 将 gallery.json 中旧路径下的仓库索引及缓存摘要无损迁移到新路径
+func RenameRepo(oldRelPath, newRelPath string) (bool, error) {
+	oldKey := filepath.ToSlash(strings.TrimSpace(oldRelPath))
+	newKey := filepath.ToSlash(strings.TrimSpace(newRelPath))
+	if oldKey == "" || newKey == "" || oldKey == newKey {
+		return false, nil
+	}
+
+	idx, err := LoadIndex()
+	if err != nil {
+		return false, err
+	}
+	repo, exists := idx.Repos[oldKey]
+	if !exists {
+		return false, nil
+	}
+	repo.RepoRelPath = newKey
+	repo.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	idx.Repos[newKey] = repo
+	delete(idx.Repos, oldKey)
+
+	if err := SaveIndex(idx); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // PrintList 打印已收录的 gallery 清单
 func PrintList(filterRelPath string, jsonOutput bool) error {
 	idx, err := LoadIndex()

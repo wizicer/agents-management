@@ -10,6 +10,7 @@ import (
 
 	"agents_management/internal/compare"
 	"agents_management/internal/config"
+	"agents_management/internal/gallery"
 	"agents_management/internal/runner"
 	"agents_management/internal/ui"
 	"agents_management/internal/workspace"
@@ -269,6 +270,9 @@ func Execute(r *runner.Runner, cfg *config.Manager, ws *workspace.Info, opts Opt
 	// 7. 落盘配置与 move_history.json (无条件记录)
 	if err := cfg.RenameWorkspaceSettings(oldRel, newRel); err != nil {
 		fmt.Fprintf(os.Stderr, "⚠️  Warning: moved directories, but failed to update settings.json: %v\n", err)
+	}
+	if _, err := gallery.RenameRepo(oldRel, newRel); err != nil {
+		fmt.Fprintf(os.Stderr, "⚠️  Warning: moved directories, but failed to update gallery.json: %v\n", err)
 	}
 	if err := cfg.RecordMove(oldRel, newRel); err != nil {
 		fmt.Fprintf(os.Stderr, "⚠️  Warning: moved directories, but failed to record move_history.json: %v\n", err)

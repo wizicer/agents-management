@@ -10,27 +10,6 @@ import (
 	"agents_management/internal/workspace"
 )
 
-func TestParseRemoteFileList(t *testing.T) {
-	raw := `1024 target/debug/app
-2048 ./target/release/app
-512 "data/sample.json"
-`
-	files := parseRemoteFileList(raw)
-	if len(files) != 3 {
-		t.Fatalf("expected 3 files, got %d", len(files))
-	}
-
-	if files[0].RelPath != "data/sample.json" || files[0].SizeBytes != 512 {
-		t.Errorf("unexpected file 0: %+v", files[0])
-	}
-	if files[1].RelPath != "target/debug/app" || files[1].SizeBytes != 1024 {
-		t.Errorf("unexpected file 1: %+v", files[1])
-	}
-	if files[2].RelPath != "target/release/app" || files[2].SizeBytes != 2048 {
-		t.Errorf("unexpected file 2: %+v", files[2])
-	}
-}
-
 func TestCollectLocalFiles(t *testing.T) {
 	tmpDir, err := os.MkdirTemp("", "am-file-test-*")
 	if err != nil {

@@ -26,6 +26,7 @@ _am_commands() {
         'status:Display relationship, upstream/downstream commits, and sync status'
         's:Alias for status'
         'sync:Safely synchronize workspace with remote node (pre-checks divergence)'
+        'file:Transfer files without Git and manage shared workspace nodes'
         'git:Git sync, comparison, evacuation, restore, and node management'
         'push:Push Git commits, untracked (-u), or ignored files (-i)'
         'pull:Pull Git commits, untracked (-u), or ignored files (-i)'
@@ -113,6 +114,32 @@ _am() {
                 '(--dry-run)'--dry-run'[Preview relocation plan]' \
                 '(-y --yes)'{-y,--yes}'[Skip confirmation prompt]' \
                 '1:target:_files -/'
+            ;;
+        file)
+            if (( CURRENT == 2 )); then
+                local -a file_commands
+                file_commands=('push:Push files' 'pull:Pull files' 'node:Manage shared workspace nodes')
+                _describe -t commands 'file command' file_commands
+            elif [[ $words[2] == node ]]; then
+                if (( CURRENT == 3 )); then
+                    local -a file_node_commands
+                    file_node_commands=('list:List bindings' 'ls:Alias for list' 'add:Associate nodes' 'default:Set default node' 'remove:Remove bindings' 'rm:Alias for remove')
+                    _describe -t commands 'node command' file_node_commands
+                else
+                    _arguments $global_opts '*:node:_am_nodes'
+                fi
+            else
+                _arguments $global_opts \
+                    '--node[Remote node]:node:_am_nodes' \
+                    '--proto[Transfer protocol]:protocol:(rsync tar)' \
+                    '(-m --max-size)'{-m,--max-size}'[Maximum single file size]:size:' \
+                    '-m0[Unlimited file size]' \
+                    '(-s --skip-large)'{-s,--skip-large}'[Skip oversized files]' \
+                    '(-f --force)'{-f,--force}'[Bypass size limit]' \
+                    '--follow-symlinks[Copy symbolic link targets]' \
+                    '--dry-run[Show files and sizes without transferring]' \
+                    '*:path:_files'
+            fi
             ;;
         git)
             local -a git_cmds
@@ -604,7 +631,7 @@ _am_completion() {
         cword=$COMP_CWORD
     fi
 
-    local commands="status s sync git push pull move mv ssh node grant revoke session sessions ss gallery g shelf sh config install completion version help"
+    local commands="status s sync git file push pull move mv ssh node grant revoke session sessions ss gallery g shelf sh config install completion version help"
     local nodes=$(_am_get_nodes)
 
     if [ $cword -eq 1 ]; then
@@ -642,6 +669,27 @@ _am_completion() {
             COMPREPLY=($(compgen -f -- "$cur"))
         else
             COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+        fi
+        ;;
+    file)
+        if [ $cword -eq 2 ]; then
+            COMPREPLY=($(compgen -W "push pull node -h --help" -- "$cur"))
+        elif [[ "${words[2]}" == node ]]; then
+            if [ $cword -eq 3 ]; then
+                COMPREPLY=($(compgen -W "list ls add default remove rm -h --help" -- "$cur"))
+            else
+                COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+            fi
+        elif [[ "$prev" == --node ]]; then
+            COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+        elif [[ "$prev" == --proto ]]; then
+            COMPREPLY=($(compgen -W "rsync tar" -- "$cur"))
+        elif [[ "$prev" == -m || "$prev" == --max-size ]]; then
+            COMPREPLY=()
+        elif [[ "$cur" == -* ]]; then
+            COMPREPLY=($(compgen -W "--node --proto -m --max-size -m0 -s --skip-large -f --force --follow-symlinks --dry-run -h --help" -- "$cur"))
+        else
+            COMPREPLY=($(compgen -f -- "$cur"))
         fi
         ;;
     git)

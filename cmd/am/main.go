@@ -39,6 +39,7 @@ Agents Management (am) - Distributed workspace synchronization & trust managemen
 Status & Synchronization Commands:
   status, s    Display relationship, upstream/downstream commits, and sync status with remote node
   sync         Safely synchronize workspace with remote node (pre-checks divergence & conflicts)
+  file         Transfer files and directories without Git (push, pull, node)
   git          Git sync, comparison, evacuation, restore, archive, and workspace node management (push, pull, sync, compare, evac, restore, archive, unarchive, node)
   push         Push Git commits, untracked files (-u), or ignored files (-i) to remote node
   pull         Pull Git commits, untracked files (-u), or ignored files (-i) from remote node
@@ -997,77 +998,48 @@ Examples:
   am untracked pull                      # Pull untracked files from default node
   am untracked pull -s                   # Pull untracked files skipping oversized files`
 
-const fileHelp = `Usage: am file <direction> [node] <path...> [options]
+const fileHelp = `Usage: am file <push|pull> <path...> [options]
+       am file node <list|add|default|remove> [node...]
 
-Transfer arbitrary files or directories between local and remote workspace.
-Unlike 'am untracked', this command does NOT respect .gitignore, allowing
-transfer of build artifacts (e.g. target/, dist/), caches, or private configs.
-Shares the large-file pre-flight gatekeeper and dual-protocol transfer mechanisms.
-
-Arguments:
-  <direction>            Transfer direction: 'push' (local -> remote) or 'pull' (remote -> local)
-  [node]                 Remote node name (optional if default node configured via 'am git node default')
-  <path...>              One or more file or directory paths to transfer (relative or absolute)
+Transfer files without requiring Git. Workspace node bindings are shared with
+'am git node'. In Git, the workspace is the repository root; otherwise it is the
+current directory under the Works root (AM_WORKS_ROOT overrides the local root).
+Non-Git subdirectories do not inherit parent bindings.
 
 Options:
-  --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
-  -m, --max-size <size>  Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: node limit, e.g. 300M (fast) / 1M (slow)]
-  -s, --skip-large       Skip files exceeding max-size threshold and transfer remaining files
-  -f, --force            Force transfer, completely bypassing large-file gatekeeper (equivalent to -m 0)
-  --dry-run              Scan and list candidate files without actually transferring
-  -h, --help             Show this help message
+  --node <name>         Override the workspace default node
+  --proto <rsync|tar>    Transfer protocol [default: rsync]
+  -m, --max-size <size> Maximum single file size [default: node limit]
+  -m0                  Disable the size limit
+  -s, --skip-large      Report and skip oversized files
+  -f, --force           Bypass the size limit (same as -m0)
+  --follow-symlinks     Copy link targets, including targets outside the workspace
+  --dry-run             List eligible files and sizes without transferring
+
+Paths are relative to the current directory and retain workspace-relative layout.
+Quote wildcards: "*.zip" matches filenames recursively; "data/*.csv" matches only
+files directly in data; "data/*/result.csv" matches one directory level. Supports
+*, ?, and character classes; ** is not supported. Missing paths/patterns fail
+before transfer. Directories recurse; '.' selects the workspace from its root.
+Git metadata is excluded. By default symbolic links are reported and skipped.
+With --follow-symlinks, broken links and cycles fail before transfer. Only regular
+files are copied; empty directories are not preserved. Existing destination files
+may be overwritten; destination-only files are never deleted. --force affects
+only the size limit. Each selected file's size and the total are displayed.
 
 Examples:
-  am file push target/                   # Push build directory to default node
-  am file pull node-a dist/              # Pull directory from node-a
+  am file node default node-a
+  am file push "*.zip"
+  am file pull "data/*.csv" --node node-b
+  am file push data/ --follow-symlinks
+  am file pull . --dry-run
 
-Use 'am file <direction> --help' for details on a specific direction.`
+Node commands: list (ls), add <node...>, default [node], remove (rm) <node...>.
+Use 'am file push --help' or 'am file pull --help' for this transfer help.`
 
-const filePushHelp = `Usage: am file push [node] <path...> [options]
+const filePushHelp = fileHelp
+const filePullHelp = fileHelp
 
-Push arbitrary files or directories from current repository to a remote node.
-Ignores .gitignore so build directories (like target/) can be fully transferred.
-Candidate files must pass the large-file pre-flight gate before transfer.
-
-Arguments:
-  [node]                 Remote node name (optional if default node configured via 'am git node default')
-  <path...>              One or more file or directory paths to transfer
-
-Options:
-  --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
-  -m, --max-size <size>  Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: node limit, e.g. 300M (fast) / 1M (slow)]
-  -s, --skip-large       Skip files exceeding max-size threshold and transfer remaining files
-  -f, --force            Force transfer, completely bypassing large-file gatekeeper (equivalent to -m 0)
-  --dry-run              Scan and list candidate files without transferring
-  -h, --help             Show this help message
-
-Examples:
-  am file push target/                   # Push directory to default node
-  am file push target/ -s                # Push directory skipping oversized files`
-
-const filePullHelp = `Usage: am file pull [node] <path...> [options]
-
-Pull arbitrary files or directories from a remote node into current repository.
-Ignores .gitignore so build directories (like target/) can be retrieved.
-Candidate files must pass the large-file pre-flight gate before transfer.
-
-Arguments:
-  [node]                 Remote node name (optional if default node configured via 'am git node default')
-  <path...>              One or more file or directory paths to transfer
-
-Options:
-  --proto <rsync|tar>    Underlying transfer protocol [default: rsync]
-  -m, --max-size <size>  Maximum allowed single file size (e.g. 10M, 50M, 100M, or 0 for unlimited) [default: node limit, e.g. 300M (fast) / 1M (slow)]
-  -s, --skip-large       Skip files exceeding max-size threshold and transfer remaining files
-  -f, --force            Force transfer, completely bypassing large-file gatekeeper (equivalent to -m 0)
-  --dry-run              Scan and list candidate files without transferring
-  -h, --help             Show this help message
-
-Examples:
-  am file pull target/                   # Pull directory from default node
-  am file pull target/ -s                # Pull directory skipping oversized files`
-
-// printHelp 根据提供的完整参数链路由打印最具体的帮助文档
 func printHelp(args []string) {
 	if len(args) == 0 {
 		fmt.Println(rootHelp)
@@ -1141,6 +1113,8 @@ func printHelp(args []string) {
 			}
 		}
 		fmt.Println(gitHelp)
+	case "file":
+		fmt.Println(fileHelp)
 	case "config":
 		fmt.Println(configHelp)
 	case "sync":
@@ -1221,6 +1195,9 @@ func main() {
 	for i := 1; i < len(os.Args); i++ {
 		arg := os.Args[i]
 		switch arg {
+		case "--":
+			remainingArgs = append(remainingArgs, os.Args[i:]...)
+			i = len(os.Args)
 		case "-h", "--help":
 			showHelp = true
 		case "--version":
@@ -1365,18 +1342,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "Error: 'am untracked' has moved to 'am push -u' and 'am pull -u'.\n👉 Run: %s\n", hint)
 		os.Exit(1)
 	case "file":
-		hint := "am push -i <path> or am pull -i <path>"
-		if len(subArgs) > 0 && (subArgs[0] == "push" || subArgs[0] == "pull") {
-			action := subArgs[0]
-			rest := strings.Join(subArgs[1:], " ")
-			if rest != "" {
-				hint = fmt.Sprintf("am %s %s -i <path>", action, rest)
-			} else {
-				hint = fmt.Sprintf("am %s -i <path>", action)
-			}
-		}
-		fmt.Fprintf(os.Stderr, "Error: 'am file' has moved to 'am push -i' and 'am pull -i'.\n👉 Run: %s\n", hint)
-		os.Exit(1)
+		handleFile(r, cfgMgr, subArgs, showHelp)
 	case "listauth":
 		fmt.Fprintf(os.Stderr, "Error: 'am listauth' has moved to 'am node list -a' (or 'am node list --auth').\n👉 Run: am node list -a %s\n", strings.Join(subArgs, " "))
 		os.Exit(1)
@@ -2185,16 +2151,24 @@ func handleStatus(r *runner.Runner, cfg *config.Manager, args []string, globalHe
 }
 
 func handleGitNode(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
+	handleWorkspaceNode(r, cfg, args, globalHelp, "git")
+}
+
+func handleWorkspaceNode(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool, namespace string) {
+	nodeError := func(format string, values ...any) {
+		fmt.Fprintf(os.Stderr, strings.ReplaceAll(format, "am git", "am "+namespace), values...)
+	}
+
 	ws, wsErr := workspace.DetectContext()
 	if wsErr != nil {
-		fmt.Fprintf(os.Stderr, "Error: 'am git node' operates on a workspace under ~/Works/.\n%v\n", wsErr)
+		nodeError("Error: 'am git node' operates on a workspace under ~/Works/.\n%v\n", wsErr)
 		os.Exit(1)
 	}
 
 	if len(args) == 0 {
-		fmt.Println(gitNodeHelp)
+		fmt.Println(strings.ReplaceAll(gitNodeHelp, "am git", "am "+namespace))
 		fmt.Println()
-		printWorkspaceNodes(cfg, ws.RelPath)
+		printWorkspaceNodesFor(cfg, ws.RelPath, namespace)
 		return
 	}
 
@@ -2202,9 +2176,9 @@ func handleGitNode(r *runner.Runner, cfg *config.Manager, args []string, globalH
 	subArgs := args[1:]
 
 	if subCmd == "-h" || subCmd == "--help" || globalHelp {
-		fmt.Println(gitNodeHelp)
+		fmt.Println(strings.ReplaceAll(gitNodeHelp, "am git", "am "+namespace))
 		fmt.Println()
-		printWorkspaceNodes(cfg, ws.RelPath)
+		printWorkspaceNodesFor(cfg, ws.RelPath, namespace)
 		return
 	}
 
@@ -2219,14 +2193,14 @@ func handleGitNode(r *runner.Runner, cfg *config.Manager, args []string, globalH
 	switch subCmd {
 	case "default":
 		if hasHelp || subCmd == "-h" || subCmd == "--help" {
-			fmt.Println(gitNodeDefaultHelp)
+			fmt.Println(strings.ReplaceAll(gitNodeDefaultHelp, "am git", "am "+namespace))
 			os.Exit(0)
 		}
 
 		if len(subArgs) == 0 {
 			def, err := cfg.GetWorkspaceDefaultNode(ws.RelPath)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "Error loading configuration: %v\n", err)
+				nodeError("Error loading configuration: %v\n", err)
 				os.Exit(1)
 			}
 			nodes, _ := cfg.GetWorkspaceNodes(ws.RelPath)
@@ -2240,7 +2214,7 @@ func handleGitNode(r *runner.Runner, cfg *config.Manager, args []string, globalH
 					}
 					fmt.Printf("Associated nodes: %s\n\n", strings.Join(colored, ", "))
 				}
-				fmt.Println("👉 Use 'am git node default <node>' to set one.")
+				fmt.Printf("👉 Use 'am %s node default <node>' to set one.\n", namespace)
 			} else {
 				fmt.Printf("🎯 Default node: %s\n", ui.BoldCyan(def))
 				if len(nodes) > 0 {
@@ -2260,7 +2234,7 @@ func handleGitNode(r *runner.Runner, cfg *config.Manager, args []string, globalH
 		target := subArgs[0]
 		if target == "--clear" || target == "--unset" || target == "clear" || target == "unset" {
 			if err := cfg.ClearWorkspaceDefaultNode(ws.RelPath); err != nil {
-				fmt.Fprintf(os.Stderr, "Error clearing default node for workspace: %v\n", err)
+				nodeError("Error clearing default node for workspace: %v\n", err)
 				os.Exit(1)
 			}
 			fmt.Printf("✅ Cleared default node for workspace '%s'.\n", ws.RelPath)
@@ -2291,19 +2265,19 @@ func handleGitNode(r *runner.Runner, cfg *config.Manager, args []string, globalH
 		}
 
 		if err := cfg.SetWorkspaceDefaultNode(ws.RelPath, target); err != nil {
-			fmt.Fprintf(os.Stderr, "Error saving workspace default node: %v\n", err)
+			nodeError("Error saving workspace default node: %v\n", err)
 			os.Exit(1)
 		}
 		fmt.Printf("✅ Set default node for workspace '%s' to %s (and added to associated nodes).\n", ws.RelPath, ui.BoldCyan(target))
 
 	case "add":
 		if hasHelp || subCmd == "-h" || subCmd == "--help" {
-			fmt.Println(gitNodeAddHelp)
+			fmt.Println(strings.ReplaceAll(gitNodeAddHelp, "am git", "am "+namespace))
 			os.Exit(0)
 		}
 
 		if len(subArgs) == 0 {
-			fmt.Fprintf(os.Stderr, "Error: missing node argument.\n\n%s\n", gitNodeAddHelp)
+			nodeError("Error: missing node argument.\n\n%s\n", gitNodeAddHelp)
 			os.Exit(1)
 		}
 
@@ -2331,7 +2305,7 @@ func handleGitNode(r *runner.Runner, cfg *config.Manager, args []string, globalH
 			}
 
 			if err := cfg.AddWorkspaceNode(ws.RelPath, target); err != nil {
-				fmt.Fprintf(os.Stderr, "Error adding node %q to workspace: %v\n", target, err)
+				nodeError("Error adding node %q to workspace: %v\n", target, err)
 				os.Exit(1)
 			}
 			fmt.Printf("✅ Associated node %s with workspace '%s'.\n", ui.BoldCyan(target), ws.RelPath)
@@ -2339,18 +2313,18 @@ func handleGitNode(r *runner.Runner, cfg *config.Manager, args []string, globalH
 
 	case "rm", "remove":
 		if hasHelp || subCmd == "-h" || subCmd == "--help" {
-			fmt.Println(gitNodeRemoveHelp)
+			fmt.Println(strings.ReplaceAll(gitNodeRemoveHelp, "am git", "am "+namespace))
 			os.Exit(0)
 		}
 
 		if len(subArgs) == 0 {
-			fmt.Fprintf(os.Stderr, "Error: missing node argument.\n\n%s\n", gitNodeRemoveHelp)
+			nodeError("Error: missing node argument.\n\n%s\n", gitNodeRemoveHelp)
 			os.Exit(1)
 		}
 
 		for _, target := range subArgs {
 			if err := cfg.RemoveWorkspaceNode(ws.RelPath, target); err != nil {
-				fmt.Fprintf(os.Stderr, "Error removing node %q from workspace: %v\n", target, err)
+				nodeError("Error removing node %q from workspace: %v\n", target, err)
 				os.Exit(1)
 			}
 			fmt.Printf("✅ Removed node association %s from workspace '%s'.\n", ui.BoldCyan(target), ws.RelPath)
@@ -2358,10 +2332,10 @@ func handleGitNode(r *runner.Runner, cfg *config.Manager, args []string, globalH
 
 	case "list", "ls":
 		if hasHelp {
-			fmt.Println(gitNodeHelp)
+			fmt.Println(strings.ReplaceAll(gitNodeHelp, "am git", "am "+namespace))
 			os.Exit(0)
 		}
-		printWorkspaceNodes(cfg, ws.RelPath)
+		printWorkspaceNodesFor(cfg, ws.RelPath, namespace)
 
 	case "status", "s":
 		if hasHelp {
@@ -2378,7 +2352,7 @@ func handleGitNode(r *runner.Runner, cfg *config.Manager, args []string, globalH
 		if !hasPositional {
 			def, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
 			if def == "" {
-				fmt.Fprintf(os.Stderr, "Error: no default node configured for workspace '%s'.\n👉 Specify a node or set default: am git node default <node>\n", ws.RelPath)
+				nodeError("Error: no default node configured for workspace '%s'.\n👉 Specify a node or set default: am git node default <node>\n", ws.RelPath)
 				os.Exit(1)
 			}
 			subArgs = append(subArgs, def)
@@ -2400,7 +2374,7 @@ func handleGitNode(r *runner.Runner, cfg *config.Manager, args []string, globalH
 		if !hasPositional {
 			def, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
 			if def == "" {
-				fmt.Fprintf(os.Stderr, "Error: no default node configured for workspace '%s'.\n👉 Specify target node(s) or set default: am git node default <node>\n", ws.RelPath)
+				nodeError("Error: no default node configured for workspace '%s'.\n👉 Specify target node(s) or set default: am git node default <node>\n", ws.RelPath)
 				os.Exit(1)
 			}
 			subArgs = append(subArgs, def)
@@ -2421,7 +2395,7 @@ func handleGitNode(r *runner.Runner, cfg *config.Manager, args []string, globalH
 		if len(positional) == 0 {
 			def, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
 			if def == "" {
-				fmt.Fprintf(os.Stderr, "Error: no default node configured for workspace '%s'.\n👉 Specify <node> or set default: am git node default <node>\n", ws.RelPath)
+				nodeError("Error: no default node configured for workspace '%s'.\n👉 Specify <node> or set default: am git node default <node>\n", ws.RelPath)
 				os.Exit(1)
 			}
 			handleNodeSpeed(cfg, []string{def}, false)
@@ -2439,7 +2413,7 @@ func handleGitNode(r *runner.Runner, cfg *config.Manager, args []string, globalH
 				if _, err := config.ResolveSizePreset(val); err == nil {
 					def, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
 					if def == "" {
-						fmt.Fprintf(os.Stderr, "Error: no default node configured for workspace '%s'.\n👉 Specify <node> <limit> or set default: am git node default <node>\n", ws.RelPath)
+						nodeError("Error: no default node configured for workspace '%s'.\n👉 Specify <node> <limit> or set default: am git node default <node>\n", ws.RelPath)
 						os.Exit(1)
 					}
 					handleNodeSpeed(cfg, []string{def, val}, false)
@@ -2471,7 +2445,7 @@ func handleGitNode(r *runner.Runner, cfg *config.Manager, args []string, globalH
 		} else if len(positional) == 1 {
 			def, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
 			if def == "" {
-				fmt.Fprintf(os.Stderr, "Error: no default node configured for workspace '%s'.\n👉 Please specify both <from-node> and <to-node>\n", ws.RelPath)
+				nodeError("Error: no default node configured for workspace '%s'.\n👉 Please specify both <from-node> and <to-node>\n", ws.RelPath)
 				os.Exit(1)
 			}
 			grantArgs := append([]string{def, positional[0]}, flags...)
@@ -2500,7 +2474,7 @@ func handleGitNode(r *runner.Runner, cfg *config.Manager, args []string, globalH
 		} else if len(positional) == 1 {
 			def, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
 			if def == "" {
-				fmt.Fprintf(os.Stderr, "Error: no default node configured for workspace '%s'.\n👉 Please specify both <from-node> and <to-node>\n", ws.RelPath)
+				nodeError("Error: no default node configured for workspace '%s'.\n👉 Please specify both <from-node> and <to-node>\n", ws.RelPath)
 				os.Exit(1)
 			}
 			revokeArgs := append([]string{def, positional[0]}, flags...)
@@ -2511,21 +2485,25 @@ func handleGitNode(r *runner.Runner, cfg *config.Manager, args []string, globalH
 
 	default:
 		if hasHelp || subCmd == "-h" || subCmd == "--help" {
-			fmt.Println(gitNodeHelp)
+			fmt.Println(strings.ReplaceAll(gitNodeHelp, "am git", "am "+namespace))
 			os.Exit(0)
 		}
-		fmt.Fprintf(os.Stderr, "Error: unknown git node subcommand %q\n\n%s\n", subCmd, gitNodeHelp)
+		nodeError("Error: unknown git node subcommand %q\n\n%s\n", subCmd, gitNodeHelp)
 		os.Exit(1)
 	}
 }
 
 func printWorkspaceNodes(cfg *config.Manager, relPath string) {
+	printWorkspaceNodesFor(cfg, relPath, "git")
+}
+
+func printWorkspaceNodesFor(cfg *config.Manager, relPath, namespace string) {
 	def, _ := cfg.GetWorkspaceDefaultNode(relPath)
 	nodes, _ := cfg.GetWorkspaceNodes(relPath)
 
 	if len(nodes) == 0 {
 		fmt.Printf("ℹ️  No associated counterpart nodes configured for workspace '%s'.\n", relPath)
-		fmt.Println("👉 Use 'am git node default <node>' to set default node, or 'am git node add <node>' to associate nodes.")
+		fmt.Printf("👉 Use 'am %s node default <node>' to set default node, or 'am %s node add <node>' to associate nodes.\n", namespace, namespace)
 		return
 	}
 
@@ -2537,7 +2515,9 @@ func printWorkspaceNodes(cfg *config.Manager, relPath string) {
 			fmt.Printf("    %s\n", n)
 		}
 	}
-	fmt.Println("\n💡 Tip: Run 'am status -a' or 'am git compare -a' to inspect all associated nodes.")
+	if namespace == "git" {
+		fmt.Println("\n💡 Tip: Run 'am status -a' or 'am git compare -a' to inspect all associated nodes.")
+	}
 }
 
 func handleSession(r *runner.Runner, args []string, globalHelp bool) {
@@ -4239,161 +4219,138 @@ func handleUntracked(r *runner.Runner, cfg *config.Manager, args []string, globa
 }
 
 func handleFile(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
-	proto := "rsync"
-	var customMaxSize string
-	var hasCustomMaxSize bool
-	var dryRun bool
-	var skipLarge bool
-	var force bool
-	var hasHelp = globalHelp
-	var positional []string
-
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "-h" || arg == "--help" {
-			hasHelp = true
-		} else if arg == "--dry-run" {
-			dryRun = true
-		} else if arg == "-s" || arg == "--skip-large" {
-			skipLarge = true
-		} else if arg == "-f" || arg == "--force" {
-			force = true
-		} else if arg == "--proto" {
-			if i+1 < len(args) {
-				proto = args[i+1]
-				i++
-			}
-		} else if strings.HasPrefix(arg, "--proto=") {
-			parts := strings.SplitN(arg, "=", 2)
-			proto = parts[1]
-		} else if arg == "-m0" || arg == "-m=0" || arg == "--max-size=0" {
-			customMaxSize = "0"
-			hasCustomMaxSize = true
-			force = true
-		} else if arg == "-m" || arg == "--max-size" {
-			if i+1 < len(args) {
-				customMaxSize = args[i+1]
-				hasCustomMaxSize = true
-				if customMaxSize == "0" {
-					force = true
-				}
-				i++
-			}
-		} else if strings.HasPrefix(arg, "-m=") || strings.HasPrefix(arg, "--max-size=") {
-			parts := strings.SplitN(arg, "=", 2)
-			customMaxSize = parts[1]
-			hasCustomMaxSize = true
-			if customMaxSize == "0" {
-				force = true
-			}
-		} else if !strings.HasPrefix(arg, "-") {
-			positional = append(positional, arg)
-		}
-	}
-
-	if hasHelp {
-		if len(positional) > 0 {
-			switch positional[0] {
-			case "push":
-				fmt.Println(filePushHelp)
-				os.Exit(0)
-			case "pull":
-				fmt.Println(filePullHelp)
-				os.Exit(0)
-			}
-		}
+	if len(args) == 0 || globalHelp {
 		fmt.Println(fileHelp)
-		os.Exit(0)
+		return
 	}
-
-	if len(positional) < 2 {
-		fmt.Fprintf(os.Stderr, "Error: missing required argument(s). Usage: am file <direction> [node] <path...>\n\n%s\n", fileHelp)
+	if args[0] == "node" {
+		handleFileNode(r, cfg, args[1:])
+		return
+	}
+	opts, err := parseFileTransferArgs(args)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n\n%s\n", err, fileHelp)
 		os.Exit(1)
 	}
-
-	direction := positional[0]
-	if direction != "push" && direction != "pull" {
-		fmt.Fprintf(os.Stderr, "Error: invalid direction %q (must be 'push' or 'pull')\n\n%s\n", direction, fileHelp)
-		os.Exit(1)
+	if opts == nil {
+		fmt.Println(fileHelp)
+		return
 	}
-
 	ws, err := workspace.DetectContext()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		os.Exit(1)
 	}
-	if !ws.IsGitRepo {
-		fmt.Fprintf(os.Stderr, "Error: current workspace %q is not a Git repository.\n👉 Run 'am pull [node]' to clone from remote counterpart first.\n", ws.RepoRoot)
-		os.Exit(1)
-	}
-
-	defaultNode, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
-	var node string
-	var paths []string
-
-	if len(positional) == 2 {
-		// e.g. am file push target
-		if defaultNode == "" {
-			fmt.Fprintf(os.Stderr, "Error: %s\n", formatMissingNodeError(cfg, "file "+direction))
+	if opts.Node == "" {
+		opts.Node, err = cfg.GetWorkspaceDefaultNode(ws.RelPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error loading workspace node: %v\n", err)
 			os.Exit(1)
 		}
-		node = defaultNode
-		paths = []string{positional[1]}
-	} else {
-		// len(positional) >= 3
-		candidate := positional[1]
-		isExplicitNode := false
-		if defaultNode != "" && candidate == defaultNode {
-			isExplicitNode = true
-		} else {
-			nodes, _ := cfg.LoadNodes()
-			for _, n := range nodes {
-				if n.Name == candidate {
-					isExplicitNode = true
-					break
-				}
-			}
-		}
-
-		if isExplicitNode {
-			node = candidate
-			paths = positional[2:]
-		} else if defaultNode != "" {
-			// Check if candidate is an existing local file or directory
-			if _, err := os.Stat(candidate); err == nil {
-				// It exists locally as a path! So candidate is a path, and node is defaultNode
-				node = defaultNode
-				paths = positional[1:]
-			} else {
-				// Treat candidate as node
-				node = candidate
-				paths = positional[2:]
-			}
-		} else {
-			node = candidate
-			paths = positional[2:]
-		}
 	}
-
-	maxSize := customMaxSize
-	if !hasCustomMaxSize {
-		maxSize = cfg.GetNodeMaxSize(node)
+	if opts.Node == "" {
+		fmt.Fprintln(os.Stderr, "Error: no default node. Use 'am file node default <node>' or --node <node>.")
+		os.Exit(1)
 	}
-
-	mgr := file.New(r, ws)
-	opts := file.SyncOptions{
-		Direction: direction,
-		Node:      node,
-		Paths:     paths,
-		Proto:     proto,
-		MaxSize:   maxSize,
-		SkipLarge: skipLarge,
-		Force:     force,
-		DryRun:    dryRun,
+	if opts.MaxSize == "" {
+		opts.MaxSize = cfg.GetNodeMaxSize(opts.Node)
 	}
-
-	if err := mgr.Sync(opts); err != nil {
+	if err := file.New(r, ws).Sync(*opts); err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+// parseFileTransferArgs never guesses whether a positional argument is a node.
+func parseFileTransferArgs(args []string) (*file.SyncOptions, error) {
+	opts := &file.SyncOptions{Proto: "rsync"}
+	if len(args) == 0 {
+		return nil, fmt.Errorf("missing direction")
+	}
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		if arg == "--help" || arg == "-h" {
+			return nil, nil
+		}
+	}
+	opts.Direction = args[0]
+	if opts.Direction != "push" && opts.Direction != "pull" {
+		return nil, fmt.Errorf("unknown file command %q", opts.Direction)
+	}
+	literal := false
+	for i := 1; i < len(args); i++ {
+		arg := args[i]
+		if literal {
+			opts.Paths = append(opts.Paths, arg)
+			continue
+		}
+		key, value, hasValue := strings.Cut(arg, "=")
+		switch key {
+		case "--":
+			literal = true
+		case "--node", "--proto", "-m", "--max-size":
+			if !hasValue {
+				i++
+				if i >= len(args) || strings.HasPrefix(args[i], "-") {
+					return nil, fmt.Errorf("%s requires a value", key)
+				}
+				value = args[i]
+			}
+			if value == "" {
+				return nil, fmt.Errorf("%s requires a nonempty value", key)
+			}
+			switch key {
+			case "--node":
+				opts.Node = value
+			case "--proto":
+				opts.Proto = value
+			default:
+				opts.MaxSize = value
+			}
+		case "-m0":
+			opts.MaxSize = "0"
+		case "-s", "--skip-large":
+			opts.SkipLarge = true
+		case "-f", "--force":
+			opts.Force = true
+		case "--dry-run":
+			opts.DryRun = true
+		case "--follow-symlinks":
+			opts.FollowSymlinks = true
+		default:
+			if strings.HasPrefix(arg, "-") {
+				return nil, fmt.Errorf("unknown option %q", arg)
+			}
+			opts.Paths = append(opts.Paths, arg)
+		}
+		if hasValue && strings.HasPrefix(key, "-") && key != "--node" && key != "--proto" && key != "-m" && key != "--max-size" {
+			return nil, fmt.Errorf("option %s does not accept a value", key)
+		}
+	}
+	if len(opts.Paths) == 0 {
+		return nil, fmt.Errorf("at least one path is required; use '.' for all files")
+	}
+	return opts, nil
+}
+
+// Node mutations use the same implementation and settings as 'am git node'.
+func handleFileNode(r *runner.Runner, cfg *config.Manager, args []string) {
+	for _, arg := range args {
+		if arg == "-h" || arg == "--help" {
+			fmt.Println(fileHelp)
+			return
+		}
+	}
+	if len(args) == 0 {
+		args = []string{"list"}
+	}
+	switch args[0] {
+	case "list", "ls", "add", "default", "remove", "rm":
+		handleWorkspaceNode(r, cfg, args, false, "file")
+	default:
+		fmt.Fprintf(os.Stderr, "Error: unknown file node command %q\n", args[0])
 		os.Exit(1)
 	}
 }

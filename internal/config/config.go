@@ -155,10 +155,11 @@ type ConfigItem struct {
 	IsDefault bool
 }
 
-// Settings 记录客户端首选项配置 (按工作区目录隔离 + 全局 LLM 配置)
+// Settings 记录客户端首选项配置 (按工作区目录隔离 + 全局 LLM / Shelf 配置)
 type Settings struct {
 	Workspaces map[string]WorkspaceSettings `json:"workspaces,omitempty"`
 	Ollama     OllamaConfig                 `json:"ollama,omitempty"`
+	ShelfRoot  string                       `json:"shelf_root,omitempty"`
 	UpdatedAt  string                       `json:"updated_at,omitempty"`
 }
 
@@ -851,6 +852,41 @@ func (m *Manager) GetOllamaConfig() (EffectiveOllamaConfig, error) {
 	return eff, nil
 }
 
+// GetShelfRoot 返回生效的 Shelf 物理存储根目录（默认 ~/OneDrive/shelf，支持 AM_SHELF_ROOT 覆盖）
+func (m *Manager) GetShelfRoot() (string, error) {
+	if envRoot := strings.TrimSpace(os.Getenv("AM_SHELF_ROOT")); envRoot != "" {
+		return expandHomePath(envRoot)
+	}
+
+	m.mu.RLock()
+	s, err := m.loadSettingsUnlocked()
+	m.mu.RUnlock()
+	if err != nil {
+		return "", err
+	}
+
+	raw := strings.TrimSpace(s.ShelfRoot)
+	if raw == "" {
+		raw = "~/OneDrive/shelf"
+	}
+	return expandHomePath(raw)
+}
+
+func expandHomePath(p string) (string, error) {
+	trimmed := strings.TrimSpace(p)
+	if trimmed == "~" || strings.HasPrefix(trimmed, "~/") || strings.HasPrefix(trimmed, `~\`) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("unable to resolve home directory: %w", err)
+		}
+		if trimmed == "~" {
+			return home, nil
+		}
+		return filepath.Clean(filepath.Join(home, trimmed[2:])), nil
+	}
+	return filepath.Clean(trimmed), nil
+}
+
 // GetConfigValue 读取指定配置键的当前生效值
 func (m *Manager) GetConfigValue(key string) (string, bool, error) {
 	eff, err := m.GetOllamaConfig()
@@ -868,8 +904,14 @@ func (m *Manager) GetConfigValue(key string) (string, bool, error) {
 		return strconv.Itoa(eff.TimeoutSec), true, nil
 	case "fuzzy-max-terms":
 		return strconv.Itoa(eff.FuzzyMaxTerms), true, nil
+	case "shelf-root":
+		root, sErr := m.GetShelfRoot()
+		if sErr != nil {
+			return "", false, sErr
+		}
+		return root, true, nil
 	default:
-		return "", false, fmt.Errorf("unknown config key %q (valid keys: ollama-url, ollama-model, ollama-thinking, ollama-timeout, fuzzy-max-terms)", key)
+		return "", false, fmt.Errorf("unknown config key %q (valid keys: ollama-url, ollama-model, ollama-thinking, ollama-timeout, fuzzy-max-terms, shelf-root)", key)
 	}
 }
 
@@ -913,8 +955,13 @@ func (m *Manager) SetConfigValue(key, value string) error {
 			return fmt.Errorf("invalid integer for fuzzy-max-terms: %q (expected positive integer)", value)
 		}
 		s.Ollama.FuzzyMaxTerms = n
+	case "shelf-root":
+		if trimmedVal == "" {
+			return fmt.Errorf("shelf-root cannot be empty")
+		}
+		s.ShelfRoot = trimmedVal
 	default:
-		return fmt.Errorf("unknown config key %q (valid keys: ollama-url, ollama-model, ollama-thinking, ollama-timeout, fuzzy-max-terms)", key)
+		return fmt.Errorf("unknown config key %q (valid keys: ollama-url, ollama-model, ollama-thinking, ollama-timeout, fuzzy-max-terms, shelf-root)", key)
 	}
 
 	s.UpdatedAt = time.Now().Format(time.RFC3339)
@@ -942,8 +989,10 @@ func (m *Manager) UnsetConfigValue(key string) error {
 		s.Ollama.TimeoutSec = 0
 	case "fuzzy-max-terms":
 		s.Ollama.FuzzyMaxTerms = 0
+	case "shelf-root":
+		s.ShelfRoot = ""
 	default:
-		return fmt.Errorf("unknown config key %q (valid keys: ollama-url, ollama-model, ollama-thinking, ollama-timeout, fuzzy-max-terms)", key)
+		return fmt.Errorf("unknown config key %q (valid keys: ollama-url, ollama-model, ollama-thinking, ollama-timeout, fuzzy-max-terms, shelf-root)", key)
 	}
 
 	s.UpdatedAt = time.Now().Format(time.RFC3339)
@@ -968,11 +1017,17 @@ func (m *Manager) ListConfig() ([]ConfigItem, error) {
 		modelDisplay = "(not set)"
 	}
 
+	shelfRoot, err := m.GetShelfRoot()
+	if err != nil {
+		return nil, err
+	}
+
 	return []ConfigItem{
 		{Key: "ollama-url", Value: eff.URL, IsDefault: s.Ollama.URL == "" && os.Getenv("AM_OLLAMA_URL") == ""},
 		{Key: "ollama-model", Value: modelDisplay, IsDefault: eff.Model == ""},
 		{Key: "ollama-thinking", Value: strconv.FormatBool(eff.Thinking), IsDefault: s.Ollama.Thinking == nil && os.Getenv("AM_OLLAMA_THINKING") == ""},
 		{Key: "ollama-timeout", Value: strconv.Itoa(eff.TimeoutSec) + "s", IsDefault: s.Ollama.TimeoutSec <= 0},
 		{Key: "fuzzy-max-terms", Value: strconv.Itoa(eff.FuzzyMaxTerms), IsDefault: s.Ollama.FuzzyMaxTerms <= 0},
+		{Key: "shelf-root", Value: shelfRoot, IsDefault: s.ShelfRoot == "" && os.Getenv("AM_SHELF_ROOT") == ""},
 	}, nil
 }

@@ -486,6 +486,7 @@ Arguments:
   <node>             Target node name configured in ~/.ssh/config
 
 Options:
+  --ssh              Display resolved local ~/.ssh/config details (IP/HostName, User, Port, ProxyJump, etc.)
   -r, --remote       Probe remote node via SSH to inspect Works projects and authorized keys
   -t, --trash        List all trash contents in .trash on target node
   --timeout <sec>    SSH connection timeout in seconds [default: 5]
@@ -497,6 +498,7 @@ Aliases:
 
 Examples:
   am node status node-a            # View local status (associated repos, auth permissions)
+  am node status node-a --ssh      # Inspect resolved local SSH config (HostName/IP, User, Port, Proxy)
   am node status node-a -r         # Inspect remote Works directory and authorized keys
   am node status node-a -t         # List trash contents (.trash) on target node`
 
@@ -1523,6 +1525,7 @@ func handleNode(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 }
 
 func handleNodeStatus(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
+	var sshCfg bool
 	var remote bool
 	var trash bool
 	var jsonOutput bool
@@ -1534,6 +1537,8 @@ func handleNodeStatus(r *runner.Runner, cfg *config.Manager, args []string, glob
 		arg := args[i]
 		if arg == "-h" || arg == "--help" {
 			hasHelp = true
+		} else if arg == "--ssh" {
+			sshCfg = true
 		} else if arg == "-r" || arg == "--remote" {
 			remote = true
 		} else if arg == "-t" || arg == "--trash" {
@@ -1568,6 +1573,7 @@ func handleNodeStatus(r *runner.Runner, cfg *config.Manager, args []string, glob
 	inspector := nodestatus.New(r, cfg)
 	opts := nodestatus.Options{
 		Node:       targetNode,
+		SSH:        sshCfg,
 		Remote:     remote,
 		Trash:      trash,
 		JSON:       jsonOutput,

@@ -1,0 +1,406 @@
+package move
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"agents_management/internal/compare"
+	"agents_management/internal/config"
+	"agents_management/internal/runner"
+	"agents_management/internal/ui"
+	"agents_management/internal/workspace"
+)
+
+// Options 定义 am move 命令的执行参数
+type Options struct {
+	Target string   // 目标路径 (相对于 Works/、相对于当前目录或绝对路径)
+	Nodes  []string // 可选指定节点子集 (为空则覆盖所有关联节点)
+	Force  bool     // -f/--force: 允许在有关联节点离线时继续移动本地与在线节点
+	DryRun bool     // --dry-run: 仅预览计划，不执行实际移动
+	Yes    bool     // -y/--yes: 跳过交互式确认
+}
+
+type remoteNodePlan struct {
+	Node          string
+	Env           *runner.NodeEnv
+	Online        bool
+	OfflineErr    error
+	HasOldWT      bool
+	HasNewWT      bool
+	HasOldBare    bool
+	HasNewBare    bool
+	CaseOnlyEqual bool
+}
+
+type rollbackAction struct {
+	Node      string
+	IsWindows bool
+	Src       string
+	Dst       string
+}
+
+// ResolveTargetRelPath 将用户输入的目标路径规范化为相对于 Works 根目录的 POSIX 相对路径
+func ResolveTargetRelPath(worksRoot, currentRepoRoot, rawTarget string) (string, error) {
+	trimmed := strings.TrimSpace(rawTarget)
+	if trimmed == "" {
+		return "", fmt.Errorf("target path cannot be empty")
+	}
+
+	cleanWorks := filepath.Clean(worksRoot)
+	if realWorks, err := filepath.EvalSymlinks(cleanWorks); err == nil {
+		cleanWorks = realWorks
+	}
+
+	var absTarget string
+	switch {
+	case filepath.IsAbs(trimmed):
+		absTarget = filepath.Clean(trimmed)
+	case trimmed == "." || trimmed == ".." ||
+		strings.HasPrefix(trimmed, "./") || strings.HasPrefix(trimmed, "../") ||
+		strings.HasPrefix(trimmed, ".\\") || strings.HasPrefix(trimmed, "..\\"):
+		absTarget = filepath.Clean(filepath.Join(currentRepoRoot, trimmed))
+	default:
+		absTarget = filepath.Clean(filepath.Join(cleanWorks, filepath.FromSlash(trimmed)))
+	}
+
+	rel, err := filepath.Rel(cleanWorks, absTarget)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || strings.HasPrefix(rel, "../") {
+		return "", fmt.Errorf("target path %q must stay inside Works root %q", rawTarget, cleanWorks)
+	}
+
+	return filepath.ToSlash(rel), nil
+}
+
+// Execute 执行工作区跨机重定位 (am move)
+func Execute(r *runner.Runner, cfg *config.Manager, ws *workspace.Info, opts Options) error {
+	worksRoot, err := workspace.GetWorksRoot()
+	if err != nil {
+		return err
+	}
+	if realWorks, err := filepath.EvalSymlinks(worksRoot); err == nil {
+		worksRoot = realWorks
+	}
+
+	oldRel := filepath.ToSlash(ws.RelPath)
+	newRel, err := ResolveTargetRelPath(worksRoot, ws.RepoRoot, opts.Target)
+	if err != nil {
+		return err
+	}
+	if oldRel == newRel {
+		return fmt.Errorf("source and target paths are identical (%q)", oldRel)
+	}
+
+	oldLocalPath := ws.RepoRoot
+	newLocalPath := filepath.Join(worksRoot, filepath.FromSlash(newRel))
+	caseOnly := strings.EqualFold(oldRel, newRel)
+
+	// 1. 本地目标碰撞检查
+	if !caseOnly {
+		if _, err := os.Stat(newLocalPath); err == nil {
+			return fmt.Errorf("target local directory already exists: %s", newLocalPath)
+		}
+	}
+
+	// 2. 解析关联对端节点列表
+	targetNodes := opts.Nodes
+	if len(targetNodes) == 0 {
+		nodes, err := cfg.GetWorkspaceNodes(oldRel)
+		if err != nil {
+			return fmt.Errorf("failed to load workspace nodes: %w", err)
+		}
+		targetNodes = nodes
+	}
+
+	// 3. 远端预检 (连通性、目标冲突、.bare 状态、Git 分叉)
+	comp := compare.New(r, ws, cfg)
+	plans := make([]remoteNodePlan, 0, len(targetNodes))
+	var offlineNodes []string
+	var bareWarnings []string
+
+	for _, node := range targetNodes {
+		plan := remoteNodePlan{
+			Node:          node,
+			CaseOnlyEqual: caseOnly,
+		}
+		env, err := r.DetectNodeEnv(node)
+		if err != nil {
+			plan.Online = false
+			plan.OfflineErr = err
+			offlineNodes = append(offlineNodes, node)
+			plans = append(plans, plan)
+			continue
+		}
+		plan.Online = true
+		plan.Env = env
+
+		oldWT := remoteWorkDir(env, oldRel)
+		newWT := remoteWorkDir(env, newRel)
+		oldBare := remoteBareDir(env, oldRel)
+		newBare := remoteBareDir(env, newRel)
+
+		plan.HasOldWT = remotePathExists(r, node, env.IsWindows, oldWT)
+		plan.HasNewWT = remotePathExists(r, node, env.IsWindows, newWT)
+		plan.HasOldBare = remotePathExists(r, node, env.IsWindows, oldBare)
+		plan.HasNewBare = remotePathExists(r, node, env.IsWindows, newBare)
+
+		// 目标工作区目录若已存在，硬拦截
+		if !caseOnly && plan.HasNewWT {
+			return fmt.Errorf("target directory already exists on node %q: %s", node, newWT)
+		}
+
+		// .bare 已存在不盲目拦截 (evac 后本就会保留 .bare)
+		if !caseOnly && plan.HasNewBare {
+			if plan.HasOldBare {
+				bareWarnings = append(bareWarnings, fmt.Sprintf("node %s already has both old (%s) and target (%s) .bare repositories; target .bare will be kept as-is", node, oldBare, newBare))
+			} else {
+				bareWarnings = append(bareWarnings, fmt.Sprintf("node %s already has target .bare repository (%s, e.g. from prior evacuate); it will be reused", node, newBare))
+			}
+		}
+
+		// 若本机和远端均存在工作区且为 Git 仓库，拦截 Diverged 状态
+		if ws.IsGitRepo && plan.HasOldWT {
+			res := comp.CompareNode(node)
+			if res != nil && res.Git != nil && res.Git.CommitStatus == "diverged" {
+				return fmt.Errorf("workspace has diverged with node %q; run 'am sync' to resolve before moving", node)
+			}
+		}
+
+		plans = append(plans, plan)
+	}
+
+	if len(offlineNodes) > 0 && !opts.Force {
+		return fmt.Errorf("cannot move while associated node(s) are offline: %s\n👉 Bring them online or pass '-f' / '--force' to move local & online nodes now (move_history.json will track the move for later reconciliation)",
+			strings.Join(offlineNodes, ", "))
+	}
+
+	// 4. 打印迁移计划
+	fmt.Printf("🚚 Workspace Relocation Plan (am move)\n")
+	fmt.Printf("   From: %s\n", ui.Cyan(oldRel))
+	fmt.Printf("   To:   %s\n", ui.Green(newRel))
+	for _, p := range plans {
+		if !p.Online {
+			fmt.Printf("   [%-10s] ⚠️  offline (skipped via -f; tracked in move_history.json)\n", p.Node)
+			continue
+		}
+		fmt.Printf("   [%-10s] online (wt=%v, bare=%v)\n", p.Node, p.HasOldWT, p.HasOldBare)
+	}
+	for _, w := range bareWarnings {
+		fmt.Printf("   ⚠️  %s\n", w)
+	}
+
+	if opts.DryRun {
+		fmt.Println("ℹ️  Dry-run mode: no changes made.")
+		return nil
+	}
+
+	if !opts.Yes {
+		if !confirmPrompt("Proceed with relocation?") {
+			fmt.Println("Cancelled.")
+			return nil
+		}
+	}
+
+	// 5. 执行在线远端迁移 (带逆向回滚栈)
+	var rollbackStack []rollbackAction
+	rollbackAll := func() {
+		for i := len(rollbackStack) - 1; i >= 0; i-- {
+			act := rollbackStack[i]
+			if rbErr := remoteRenamePath(r, act.Node, act.IsWindows, act.Dst, act.Src, false); rbErr != nil {
+				fmt.Fprintf(os.Stderr, "⚠️  Rollback warning on %s (%s -> %s): %v\n", act.Node, act.Dst, act.Src, rbErr)
+			}
+		}
+	}
+
+	for _, p := range plans {
+		if !p.Online {
+			continue
+		}
+		if p.HasOldBare && (caseOnly || !p.HasNewBare) {
+			oldBare := remoteBareDir(p.Env, oldRel)
+			newBare := remoteBareDir(p.Env, newRel)
+			if err := remoteRenamePath(r, p.Node, p.Env.IsWindows, oldBare, newBare, caseOnly); err != nil {
+				rollbackAll()
+				return fmt.Errorf("failed to move bare repo on %s: %w", p.Node, err)
+			}
+			rollbackStack = append(rollbackStack, rollbackAction{
+				Node: p.Node, IsWindows: p.Env.IsWindows, Src: oldBare, Dst: newBare,
+			})
+		}
+
+		if p.HasOldWT {
+			oldWT := remoteWorkDir(p.Env, oldRel)
+			newWT := remoteWorkDir(p.Env, newRel)
+			if err := remoteRenamePath(r, p.Node, p.Env.IsWindows, oldWT, newWT, caseOnly); err != nil {
+				rollbackAll()
+				return fmt.Errorf("failed to move working tree on %s: %w", p.Node, err)
+			}
+			rollbackStack = append(rollbackStack, rollbackAction{
+				Node: p.Node, IsWindows: p.Env.IsWindows, Src: oldWT, Dst: newWT,
+			})
+		}
+	}
+
+	// 6. 执行本地目录移动
+	if err := localRenamePath(oldLocalPath, newLocalPath, caseOnly); err != nil {
+		rollbackAll()
+		return fmt.Errorf("failed to move local directory: %w", err)
+	}
+
+	// 7. 落盘配置与 move_history.json (无条件记录)
+	if err := cfg.RenameWorkspaceSettings(oldRel, newRel); err != nil {
+		fmt.Fprintf(os.Stderr, "⚠️  Warning: moved directories, but failed to update settings.json: %v\n", err)
+	}
+	if err := cfg.RecordMove(oldRel, newRel); err != nil {
+		fmt.Fprintf(os.Stderr, "⚠️  Warning: moved directories, but failed to record move_history.json: %v\n", err)
+	}
+
+	fmt.Printf("✅ Moved workspace to %s\n", ui.Green(newRel))
+	fmt.Printf("👉 Run: cd %s\n", newLocalPath)
+	return nil
+}
+
+// ReconcileRemoteNode 将仍停留在历史路径 oldRel 的远端工作区与 .bare 补迁至 currentRel
+func ReconcileRemoteNode(r *runner.Runner, env *runner.NodeEnv, node, oldRel, currentRel string) error {
+	oldWT := remoteWorkDir(env, oldRel)
+	newWT := remoteWorkDir(env, currentRel)
+	oldBare := remoteBareDir(env, oldRel)
+	newBare := remoteBareDir(env, currentRel)
+	caseOnly := strings.EqualFold(oldRel, currentRel)
+
+	hasOldWT := remotePathExists(r, node, env.IsWindows, oldWT)
+	hasNewWT := remotePathExists(r, node, env.IsWindows, newWT)
+	hasOldBare := remotePathExists(r, node, env.IsWindows, oldBare)
+	hasNewBare := remotePathExists(r, node, env.IsWindows, newBare)
+
+	if !caseOnly && hasOldWT && hasNewWT {
+		return fmt.Errorf("conflict on node %q: both historical (%s) and target (%s) directories exist; please resolve manually", node, oldWT, newWT)
+	}
+	if !hasOldWT && !hasOldBare {
+		return fmt.Errorf("neither working tree nor bare repo found at historical path %q on node %q", oldRel, node)
+	}
+
+	if hasOldBare && (caseOnly || !hasNewBare) {
+		if err := remoteRenamePath(r, node, env.IsWindows, oldBare, newBare, caseOnly); err != nil {
+			return fmt.Errorf("failed to move bare repo on %s: %w", node, err)
+		}
+	}
+	if hasOldWT && (caseOnly || !hasNewWT) {
+		if err := remoteRenamePath(r, node, env.IsWindows, oldWT, newWT, caseOnly); err != nil {
+			return fmt.Errorf("failed to move working tree on %s: %w", node, err)
+		}
+	}
+	return nil
+}
+
+// RemotePathExists 对外暴露远端路径探测（供 syncer 识别旧路径远端复用）
+func RemotePathExists(r *runner.Runner, node string, isWindows bool, remotePath string) bool {
+	return remotePathExists(r, node, isWindows, remotePath)
+}
+
+func remoteWorkDir(env *runner.NodeEnv, relPath string) string {
+	norm := strings.TrimPrefix(filepath.ToSlash(relPath), "/")
+	if env != nil && env.IsWindows {
+		return "C:/Works/" + norm
+	}
+	return "~/Works/" + norm
+}
+
+func remoteBareDir(env *runner.NodeEnv, relPath string) string {
+	norm := strings.TrimPrefix(filepath.ToSlash(relPath), "/")
+	if env != nil && env.IsWindows {
+		return "C:/Works/.bare/" + norm + ".git"
+	}
+	return "~/Works/.bare/" + norm + ".git"
+}
+
+func remotePathExists(r *runner.Runner, node string, isWindows bool, path string) bool {
+	if isWindows {
+		winPath := strings.ReplaceAll(path, "/", `\`)
+		script := fmt.Sprintf("if (Test-Path -LiteralPath '%s') { Write-Output 'YES' }", psEscape(winPath))
+		res, err := r.RunPowerShell(node, script)
+		return err == nil && strings.Contains(res.Stdout, "YES")
+	}
+	cmd := fmt.Sprintf("test -e %s && echo YES", shQuote(path))
+	res, err := r.RunSSH(node, cmd)
+	return err == nil && strings.Contains(res.Stdout, "YES")
+}
+
+func remoteRenamePath(r *runner.Runner, node string, isWindows bool, src, dst string, caseOnly bool) error {
+	if isWindows {
+		winSrc := strings.ReplaceAll(src, "/", `\`)
+		winDst := strings.ReplaceAll(dst, "/", `\`)
+		if caseOnly {
+			tmpPath := fmt.Sprintf("%s.__am_tmp_%d", winSrc, time.Now().UnixNano())
+			script := fmt.Sprintf(
+				"Move-Item -LiteralPath '%s' -Destination '%s' -ErrorAction Stop; "+
+					"Move-Item -LiteralPath '%s' -Destination '%s' -ErrorAction Stop",
+				psEscape(winSrc), psEscape(tmpPath), psEscape(tmpPath), psEscape(winDst),
+			)
+			_, err := r.RunPowerShell(node, script)
+			return err
+		}
+		script := fmt.Sprintf(
+			"$parent = Split-Path -Parent '%s'; "+
+				"if ($parent -and -not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }; "+
+				"Move-Item -LiteralPath '%s' -Destination '%s' -ErrorAction Stop",
+			psEscape(winDst), psEscape(winSrc), psEscape(winDst),
+		)
+		_, err := r.RunPowerShell(node, script)
+		return err
+	}
+
+	if caseOnly {
+		tmpPath := fmt.Sprintf("%s.__am_tmp_%d", src, time.Now().UnixNano())
+		cmd := fmt.Sprintf("mv %s %s && mv %s %s", shQuote(src), shQuote(tmpPath), shQuote(tmpPath), shQuote(dst))
+		_, err := r.RunSSH(node, cmd)
+		return err
+	}
+	cmd := fmt.Sprintf("mkdir -p %s && mv %s %s", shQuote(filepath.ToSlash(filepath.Dir(dst))), shQuote(src), shQuote(dst))
+	_, err := r.RunSSH(node, cmd)
+	return err
+}
+
+func localRenamePath(src, dst string, caseOnly bool) error {
+	if caseOnly {
+		tmp := fmt.Sprintf("%s.__am_tmp_%d", src, time.Now().UnixNano())
+		if err := os.Rename(src, tmp); err != nil {
+			return err
+		}
+		if err := os.Rename(tmp, dst); err != nil {
+			_ = os.Rename(tmp, src)
+			return err
+		}
+		return nil
+	}
+
+	if err := os.MkdirAll(filepath.Dir(dst), 0755); err != nil {
+		return err
+	}
+	return os.Rename(src, dst)
+}
+
+func shQuote(s string) string {
+	if strings.HasPrefix(s, "~/") {
+		return `"$HOME"/` + "'" + strings.ReplaceAll(s[2:], "'", "'\"'\"'") + "'"
+	}
+	return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'"
+}
+
+func psEscape(s string) string {
+	return strings.ReplaceAll(s, "'", "''")
+}
+
+func confirmPrompt(prompt string) bool {
+	fmt.Printf("❓ %s [y/N]: ", prompt)
+	reader := bufio.NewReader(os.Stdin)
+	line, err := reader.ReadString('\n')
+	if err != nil {
+		return false
+	}
+	ans := strings.ToLower(strings.TrimSpace(line))
+	return ans == "y" || ans == "yes"
+}

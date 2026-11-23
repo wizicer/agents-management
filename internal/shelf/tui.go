@@ -616,7 +616,7 @@ func (t *shelfTUI) promptSuggestedName(reader *bufio.Reader, suggestions []strin
 	}
 	if idx, convErr := strconv.Atoi(ans); convErr == nil && idx >= 1 && idx <= len(suggestions) {
 		chosen := suggestions[idx-1]
-		fmt.Printf("\n  Edit name %s: ", ui.Dim("(Enter to confirm, Esc to cancel)"))
+		fmt.Printf("\n  Edit name %s: ", ui.Dim("(←/→ move, Ctrl+A/E start/end, Enter confirm, Esc cancel)"))
 		return readLineRawPrefilled(reader, chosen)
 	}
 	return ans, true
@@ -632,7 +632,7 @@ func readLineRaw(reader *bufio.Reader) (string, bool) {
 	return readLineRawPrefilled(reader, "")
 }
 
-// readLineRawPrefilled 在 raw 模式下安全读取可预填的一行文本，支持 Esc / Ctrl+C / Ctrl+D 取消并过滤控制/方向键转义序列
+// readLineRawPrefilled reads an editable line while temporarily disabling terminal signals.
 func readLineRawPrefilled(reader *bufio.Reader, initial string) (string, bool) {
 	cmdDisableSig := exec.Command("stty", "-isig")
 	cmdDisableSig.Stdin = os.Stdin
@@ -642,50 +642,85 @@ func readLineRawPrefilled(reader *bufio.Reader, initial string) (string, bool) {
 		cmdEnableSig.Stdin = os.Stdin
 		_ = cmdEnableSig.Run()
 	}()
+	return editLineRaw(reader, os.Stdout, initial)
+}
 
+// editLineRaw tracks rune positions; the terminal handles display widths when
+// replaying the prefix, including Chinese characters and combining marks.
+func editLineRaw(reader *bufio.Reader, output io.Writer, initial string) (string, bool) {
 	runes := []rune(initial)
-	if initial != "" {
-		fmt.Print(initial)
+	cursor := len(runes)
+	fmt.Fprint(output, "\0337") // Save the input origin, after the prompt.
+	redraw := func() {
+		fmt.Fprintf(output, "\0338\033[J%s\0338%s", string(runes), string(runes[:cursor]))
 	}
+	redraw()
 	for {
 		r, _, err := reader.ReadRune()
 		if err != nil {
 			return "", false
 		}
-
 		switch r {
 		case 3, 4: // Ctrl+C, Ctrl+D
 			return "", false
-		case 27: // Esc 或方向键转义序列
+		case 1: // Ctrl+A
+			cursor = 0
+		case 5: // Ctrl+E
+			cursor = len(runes)
+		case 27:
 			if reader.Buffered() == 0 {
 				return "", false
 			}
-			next, _, nErr := reader.ReadRune()
-			if nErr != nil || (next != '[' && next != 'O') {
+			next, _, err := reader.ReadRune()
+			if err != nil || (next != '[' && next != 'O') {
 				return "", false
 			}
-			// 消费方向键/功能键序列直到字母或 '~' 结束
-			for {
-				seq, _, sErr := reader.ReadRune()
-				if sErr != nil || (seq >= 'A' && seq <= 'Z') || (seq >= 'a' && seq <= 'z') || seq == '~' {
+			var sequence strings.Builder
+			for sequence.Len() < 32 {
+				part, _, err := reader.ReadRune()
+				if err != nil {
+					return "", false
+				}
+				sequence.WriteRune(part)
+				if part >= 0x40 && part <= 0x7e {
 					break
+				}
+			}
+			switch sequence.String() {
+			case "D": // Left
+				if cursor > 0 {
+					cursor--
+				}
+			case "C": // Right
+				if cursor < len(runes) {
+					cursor++
+				}
+			case "H", "1~", "7~": // Home
+				cursor = 0
+			case "F", "4~", "8~": // End
+				cursor = len(runes)
+			case "3~": // Delete
+				if cursor < len(runes) {
+					runes = append(runes[:cursor], runes[cursor+1:]...)
 				}
 			}
 		case '\r', '\n':
 			return strings.TrimSpace(string(runes)), true
-		case 127, 8: // Backspace / Delete
-			if len(runes) > 0 {
-				runes = runes[:len(runes)-1]
-				fmt.Print("\b \b")
+		case 127, 8: // Backspace
+			if cursor > 0 {
+				runes = append(runes[:cursor-1], runes[cursor:]...)
+				cursor--
 			}
 		default:
 			if r < 32 {
-				// 忽略其他控制字符
 				continue
 			}
-			runes = append(runes, r)
-			fmt.Print(string(r))
+			runes = append(runes, 0)
+			copy(runes[cursor+1:], runes[cursor:])
+			runes[cursor] = r
+			cursor++
 		}
+		redraw()
 	}
 }
 

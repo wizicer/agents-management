@@ -593,7 +593,7 @@ func (t *shelfTUI) promptSuggestedName(reader *bufio.Reader, suggestions []strin
 		}
 		fmt.Printf("    [%d] %s%s\n", i+1, s, ui.Dim(tag))
 	}
-	fmt.Printf("  Name or [1-%d] (Enter = 1): ", len(suggestions))
+	fmt.Printf("  Pick [1-%d] to edit, Enter = default, or type custom: ", len(suggestions))
 	defer fmt.Print("\033[?25l")
 
 	ans, ok := readLineRaw(reader)
@@ -604,7 +604,9 @@ func (t *shelfTUI) promptSuggestedName(reader *bufio.Reader, suggestions []strin
 		return suggestions[0], true
 	}
 	if idx, convErr := strconv.Atoi(ans); convErr == nil && idx >= 1 && idx <= len(suggestions) {
-		return suggestions[idx-1], true
+		chosen := suggestions[idx-1]
+		fmt.Printf("\n  Edit name %s: ", ui.Dim("(Enter to confirm, Esc to cancel)"))
+		return readLineRawPrefilled(reader, chosen)
 	}
 	return ans, true
 }
@@ -615,8 +617,12 @@ func (t *shelfTUI) promptInput(reader *bufio.Reader, prompt string) (string, boo
 	return readLineRaw(reader)
 }
 
-// readLineRaw 在 raw 模式下安全读取一行文本，支持 Esc / Ctrl+C / Ctrl+D 取消并过滤控制/方向键转义序列
 func readLineRaw(reader *bufio.Reader) (string, bool) {
+	return readLineRawPrefilled(reader, "")
+}
+
+// readLineRawPrefilled 在 raw 模式下安全读取可预填的一行文本，支持 Esc / Ctrl+C / Ctrl+D 取消并过滤控制/方向键转义序列
+func readLineRawPrefilled(reader *bufio.Reader, initial string) (string, bool) {
 	cmdDisableSig := exec.Command("stty", "-isig")
 	cmdDisableSig.Stdin = os.Stdin
 	_ = cmdDisableSig.Run()
@@ -626,7 +632,10 @@ func readLineRaw(reader *bufio.Reader) (string, bool) {
 		_ = cmdEnableSig.Run()
 	}()
 
-	var runes []rune
+	runes := []rune(initial)
+	if initial != "" {
+		fmt.Print(initial)
+	}
 	for {
 		r, _, err := reader.ReadRune()
 		if err != nil {

@@ -29,6 +29,8 @@ _am_commands() {
         'git:Git sync, comparison, evacuation, restore, and node management'
         'push:Push Git commits, untracked (-u), or ignored files (-i)'
         'pull:Pull Git commits, untracked (-u), or ignored files (-i)'
+        'move:Relocate or rename workspace across local and remote nodes'
+        'mv:Alias for move'
         'ssh:SSH into remote node and land inside workspace directory'
         'node:Manage registered counterpart nodes and SSH authorization'
         'grant:Grant node A permission to access node B'
@@ -97,6 +99,17 @@ _am() {
                 '(--dry-run)'--dry-run'[Preview file transfer actions]' \
                 '1: :_am_nodes' \
                 '*: :_files'
+            ;;
+        move|mv)
+            _arguments \
+                $global_opts \
+                '(-f --force)'{-f,--force}'[Allow moving even if some associated nodes are offline]' \
+                '(-n --nodes)'{-n,--nodes}'[Restrict to specific comma-separated nodes]:nodes:' \
+                '(--reconcile)'--reconcile'[Reconcile a remote node still at a historical path]:node:_am_nodes' \
+                '(--history)'--history'[Show recorded move history]' \
+                '(--dry-run)'--dry-run'[Preview relocation plan]' \
+                '(-y --yes)'{-y,--yes}'[Skip confirmation prompt]' \
+                '1:target:_files -/'
             ;;
         git)
             local -a git_cmds
@@ -543,7 +556,7 @@ _am_completion() {
         cword=$COMP_CWORD
     fi
 
-    local commands="status s sync git push pull ssh node grant revoke session sessions ss gallery g config install completion version help"
+    local commands="status s sync git push pull move mv ssh node grant revoke session sessions ss gallery g config install completion version help"
     local nodes=$(_am_get_nodes)
 
     if [ $cword -eq 1 ]; then
@@ -832,6 +845,15 @@ _am_completion() {
         ;;
     install)
         COMPREPLY=($(compgen -W "--zsh --bash --dry-run --uninstall -h --help" -- "$cur"))
+        ;;
+    move|mv)
+        if [[ "$cur" == -* ]]; then
+            COMPREPLY=($(compgen -W "-f --force -n --nodes --reconcile --history --dry-run -y --yes -h --help" -- "$cur"))
+        elif [[ "$prev" == "--reconcile" || "$prev" == "-n" || "$prev" == "--nodes" ]]; then
+            COMPREPLY=($(compgen -W "$nodes" -- "$cur"))
+        else
+            COMPREPLY=($(compgen -d -- "$cur"))
+        fi
         ;;
     esac
 

@@ -2606,7 +2606,7 @@ func executeSessionGrep(r *runner.Runner, args []string, globalHelp bool) {
 	var caseSensitive bool
 	var interactive bool
 	var productFilter string
-	var maxCount int = 5
+	var maxCount int
 	var contextLen int = 60
 	var positional []string
 
@@ -2718,7 +2718,7 @@ func executeSessionFuzzy(r *runner.Runner, args []string, globalHelp bool) {
 	var jsonOutput bool
 	var interactive bool
 	var productFilter string
-	maxCount := 5
+	maxCount := 0
 	contextLen := 60
 	var positional []string
 

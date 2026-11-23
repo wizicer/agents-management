@@ -69,7 +69,11 @@ func (m *SessionManager) Grep(opts GrepOptions) error {
 	}
 
 	if opts.MaxCount <= 0 {
-		opts.MaxCount = 5
+		if opts.Interactive {
+			opts.MaxCount = 200
+		} else {
+			opts.MaxCount = 5
+		}
 	}
 	if opts.ContextLen <= 0 {
 		opts.ContextLen = 60

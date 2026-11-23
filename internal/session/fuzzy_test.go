@@ -154,14 +154,41 @@ func TestFuzzyScanFile_MultiTermSinglePass(t *testing.T) {
 	terms := []string{"history rewrite", "non-fast-forward", "force push"}
 	lowerTerms := []string{"history rewrite", "non-fast-forward", "force push"}
 
-	matches, total, hitTerms := fuzzyScanFile(fpath, terms, lowerTerms, 2, 40)
-	if total != 3 {
-		t.Fatalf("expected 3 total matching lines, got %d", total)
+	termCounts, termSnippets := fuzzyScanFile(fpath, terms, lowerTerms, 2, 40)
+	if termCounts[0] != 1 || termCounts[1] != 2 || termCounts[2] != 1 {
+		t.Fatalf("unexpected termCounts: %v", termCounts)
 	}
-	if len(matches) != 2 {
-		t.Fatalf("expected max 2 snippets, got %d", len(matches))
+	if len(termSnippets[1]) != 2 {
+		t.Fatalf("expected max 2 snippets for term 1, got %d", len(termSnippets[1]))
 	}
-	if len(hitTerms) != 3 {
-		t.Fatalf("expected all 3 terms hit, got %v", hitTerms)
+}
+
+func TestMergeAndLimitTerms_FiltersGenericStopwords(t *testing.T) {
+	expanded := []string{"command", "file", "CLI flag", "命令", "subcommand"}
+	got := mergeAndLimitTerms("命令", expanded, 8)
+	// Original query "命令" must be preserved, while generic expanded "command", "file", "命令" are filtered
+	expected := []string{"命令", "CLI flag", "subcommand"}
+	if len(got) != len(expected) {
+		t.Fatalf("expected %v, got %v", expected, got)
+	}
+	for i := range expected {
+		if got[i] != expected[i] {
+			t.Fatalf("got[%d]=%q, want %q", i, got[i], expected[i])
+		}
+	}
+}
+
+func TestIsBroadExpandedTerm(t *testing.T) {
+	// 6 out of 8 sessions (75%) -> too broad
+	if !isBroadExpandedTerm(8, 6, 12) {
+		t.Fatal("expected 6/8 sessions to be marked broad")
+	}
+	// 2 out of 8 sessions (25%), 4 hits -> specific enough
+	if isBroadExpandedTerm(8, 2, 4) {
+		t.Fatal("expected 2/8 sessions with 4 hits NOT to be marked broad")
+	}
+	// 2 sessions with 250 hits -> avg 125 hits/session -> structural noise
+	if !isBroadExpandedTerm(10, 2, 250) {
+		t.Fatal("expected 125 avg hits/session to be marked broad")
 	}
 }

@@ -44,6 +44,7 @@ type FuzzyReport struct {
 	Query           string              `json:"query"`
 	Model           string              `json:"model"`
 	ExpandedTerms   []string            `json:"expanded_terms"`
+	FilteredTerms   []string            `json:"filtered_terms,omitempty"`
 	TargetDir       string              `json:"target_dir,omitempty"`
 	AllDirs         bool                `json:"all_dirs"`
 	SessionsScanned int                 `json:"sessions_scanned"`
@@ -147,8 +148,9 @@ func expandKeywordsWithOllama(ctx context.Context, client *http.Client, cfg conf
 
 	sysPrompt := fmt.Sprintf(
 		"You are a search query expander for developer coding-agent session transcripts. "+
-			"Given a user's search keyword or phrase, generate up to %d short, high-signal related keywords, "+
-			"technical synonyms, CLI flags, error terms, or bilingual (English/Chinese) equivalents that could appear in coding session logs. "+
+			"Given a user's search keyword or phrase, generate up to %d short, high-signal, specific related keywords, "+
+			"compound phrases, CLI flags, error terms, or bilingual (English/Chinese) equivalents that could appear in coding session logs. "+
+			"Do NOT output overly generic single words like \"command\", \"file\", \"code\", \"error\", \"run\", \"test\", \"config\", \"tool\", \"system\", \"output\", \"input\", \"命令\", \"文件\", \"代码\", \"错误\", \"系统\". "+
 			"Output ONLY a valid JSON array of strings, with no explanation or markdown prose.",
 		maxTerms,
 	)
@@ -259,6 +261,35 @@ func shortSessionID(id string) string {
 	return id
 }
 
+// genericExpandedStopwords 屏蔽联想扩展中极易产生全库噪音的泛化词（不影响用户原始查询词）
+var genericExpandedStopwords = map[string]bool{
+	"command": true, "commands": true, "cmd": true,
+	"file": true, "files": true, "code": true,
+	"error": true, "errors": true, "bug": true, "fix": true,
+	"run": true, "test": true, "tests": true, "config": true,
+	"tool": true, "tools": true, "system": true,
+	"output": true, "input": true, "line": true, "lines": true,
+	"message": true, "messages": true, "data": true, "text": true, "info": true,
+	"path": true, "dir": true, "directory": true, "user": true,
+	"session": true, "agent": true, "shell": true, "bash": true, "cli": true,
+	"script": true, "log": true, "logs": true, "check": true, "update": true,
+	"add": true, "get": true, "set": true, "list": true, "help": true,
+	"命令": true, "文件": true, "代码": true, "错误": true, "运行": true,
+	"测试": true, "配置": true, "工具": true, "系统": true, "输出": true,
+	"输入": true, "日志": true, "信息": true, "路径": true, "目录": true,
+}
+
+func isNoisyExpandedTerm(low string) bool {
+	if genericExpandedStopwords[low] {
+		return true
+	}
+	// 单个 ASCII 字符过短，极易广泛误命中
+	if len([]rune(low)) <= 1 {
+		return true
+	}
+	return false
+}
+
 func mergeAndLimitTerms(original string, expanded []string, maxExpanded int) []string {
 	seen := make(map[string]bool)
 	result := make([]string, 0, 1+maxExpanded)
@@ -276,7 +307,7 @@ func mergeAndLimitTerms(original string, expanded []string, maxExpanded int) []s
 			continue
 		}
 		low := strings.ToLower(trimmed)
-		if seen[low] {
+		if seen[low] || isNoisyExpandedTerm(low) {
 			continue
 		}
 		seen[low] = true
@@ -297,7 +328,11 @@ func (m *SessionManager) Fuzzy(opts FuzzyOptions) error {
 	}
 
 	if opts.MaxCount <= 0 {
-		opts.MaxCount = 5
+		if opts.Interactive {
+			opts.MaxCount = 200
+		} else {
+			opts.MaxCount = 5
+		}
 	}
 	if opts.ContextLen <= 0 {
 		opts.ContextLen = 60
@@ -373,60 +408,137 @@ func (m *SessionManager) Fuzzy(opts FuzzyOptions) error {
 	report := FuzzyReport{
 		Query:           query,
 		Model:           effCfg.Model,
-		ExpandedTerms:   terms,
 		TargetDir:       targetDir,
 		AllDirs:         opts.AllDirs,
 		SessionsScanned: len(candidates),
 	}
 
+	type sessionScanAccum struct {
+		session        RawSession
+		file           string
+		timeStr        string
+		termTitleMatch []bool
+		termCounts     []int
+		termSnippets   [][]SnippetMatch
+	}
+
+	numTerms := len(terms)
+	docFreq := make([]int, numTerms)
+	totalTermHits := make([]int, numTerms)
+	accums := make([]sessionScanAccum, 0, len(candidates))
+
 	for _, s := range candidates {
-		sessMatch := FuzzySessionMatch{
-			SessionMatch: SessionMatch{
-				Product:     s.Product,
-				ID:          s.ID,
-				Title:       strings.TrimSpace(s.Title),
-				Directories: s.Directories,
-				UpdatedAt:   s.UpdatedAt,
-			},
+		acc := sessionScanAccum{
+			session:        s,
+			termTitleMatch: make([]bool, numTerms),
+			termCounts:     make([]int, numTerms),
+			termSnippets:   make([][]SnippetMatch, numTerms),
 		}
 		if s.UpdatedAt > 0 {
-			sessMatch.TimeStr = formatSessionTime(s.UpdatedAt)
+			acc.timeStr = formatSessionTime(s.UpdatedAt)
 		}
 
-		matchedTermsMap := make(map[string]bool)
-		titleLower := strings.ToLower(sessMatch.Title)
+		titleLower := strings.ToLower(strings.TrimSpace(s.Title))
 		for i, lowTerm := range lowerTerms {
 			if strings.Contains(titleLower, lowTerm) {
-				sessMatch.TitleMatch = true
-				sessMatch.TotalCount++
-				matchedTermsMap[terms[i]] = true
+				acc.termTitleMatch[i] = true
+				acc.termCounts[i]++
 			}
 		}
 
 		files := findSessionFiles(home, s, codexFileIndex)
 		for _, fpath := range files {
-			if sessMatch.File == "" {
-				sessMatch.File = fpath
+			if acc.file == "" {
+				acc.file = fpath
 			}
-			matches, totalInFile, fileTerms := fuzzyScanFile(fpath, terms, lowerTerms, opts.MaxCount-len(sessMatch.Matches), opts.ContextLen)
-			sessMatch.TotalCount += totalInFile
-			sessMatch.Matches = append(sessMatch.Matches, matches...)
-			for _, ft := range fileTerms {
-				matchedTermsMap[ft] = true
+			fCounts, fSnippets := fuzzyScanFile(fpath, terms, lowerTerms, opts.MaxCount, opts.ContextLen)
+			for i := 0; i < numTerms; i++ {
+				acc.termCounts[i] += fCounts[i]
+				if len(acc.termSnippets[i]) < opts.MaxCount && len(fSnippets[i]) > 0 {
+					need := opts.MaxCount - len(acc.termSnippets[i])
+					if need > len(fSnippets[i]) {
+						need = len(fSnippets[i])
+					}
+					acc.termSnippets[i] = append(acc.termSnippets[i], fSnippets[i][:need]...)
+				}
 			}
 		}
 
-		if len(matchedTermsMap) > 0 {
-			matchedList := make([]string, 0, len(matchedTermsMap))
-			for _, t := range terms {
-				if matchedTermsMap[t] {
-					matchedList = append(matchedList, t)
+		anyHit := false
+		for i := 0; i < numTerms; i++ {
+			if acc.termCounts[i] > 0 {
+				anyHit = true
+				docFreq[i]++
+				totalTermHits[i] += acc.termCounts[i]
+			}
+		}
+		if anyHit {
+			accums = append(accums, acc)
+		}
+	}
+
+	// 过滤命中范围过广的扩展词（保留用户原始查询词 terms[0]）
+	keptTerm := make([]bool, numTerms)
+	keptTerm[0] = true
+	report.ExpandedTerms = append(report.ExpandedTerms, terms[0])
+	for i := 1; i < numTerms; i++ {
+		if isBroadExpandedTerm(len(candidates), docFreq[i], totalTermHits[i]) {
+			report.FilteredTerms = append(report.FilteredTerms, terms[i])
+			continue
+		}
+		keptTerm[i] = true
+		report.ExpandedTerms = append(report.ExpandedTerms, terms[i])
+	}
+
+	for _, acc := range accums {
+		sessMatch := FuzzySessionMatch{
+			SessionMatch: SessionMatch{
+				Product:     acc.session.Product,
+				ID:          acc.session.ID,
+				Title:       strings.TrimSpace(acc.session.Title),
+				Directories: acc.session.Directories,
+				UpdatedAt:   acc.session.UpdatedAt,
+				TimeStr:     acc.timeStr,
+				File:        acc.file,
+			},
+		}
+
+		var matchedList []string
+		seenLine := make(map[int]bool)
+		var mergedSnippets []SnippetMatch
+
+		for i := 0; i < numTerms; i++ {
+			if !keptTerm[i] || acc.termCounts[i] == 0 {
+				continue
+			}
+			matchedList = append(matchedList, terms[i])
+			if acc.termTitleMatch[i] {
+				sessMatch.TitleMatch = true
+			}
+			sessMatch.TotalCount += acc.termCounts[i]
+			for _, sn := range acc.termSnippets[i] {
+				if !seenLine[sn.LineNum] {
+					seenLine[sn.LineNum] = true
+					mergedSnippets = append(mergedSnippets, sn)
 				}
 			}
-			sessMatch.MatchedTerms = matchedList
-			report.Matches = append(report.Matches, sessMatch)
-			report.TotalMatches += sessMatch.TotalCount
 		}
+
+		if len(matchedList) == 0 {
+			continue
+		}
+
+		sort.Slice(mergedSnippets, func(i, j int) bool {
+			return mergedSnippets[i].LineNum < mergedSnippets[j].LineNum
+		})
+		if len(mergedSnippets) > opts.MaxCount {
+			mergedSnippets = mergedSnippets[:opts.MaxCount]
+		}
+
+		sessMatch.MatchedTerms = matchedList
+		sessMatch.Matches = mergedSnippets
+		report.Matches = append(report.Matches, sessMatch)
+		report.TotalMatches += sessMatch.TotalCount
 	}
 
 	report.SessionsMatched = len(report.Matches)
@@ -482,18 +594,36 @@ func (m *SessionManager) Fuzzy(opts FuzzyOptions) error {
 	return nil
 }
 
-func fuzzyScanFile(path string, terms, lowerTerms []string, limit, contextLen int) ([]SnippetMatch, int, []string) {
+// isBroadExpandedTerm 判断扩展词是否在会话库中命中过于广泛（文档频率过高或单会话命中共现爆炸）
+func isBroadExpandedTerm(sessionsScanned, docFreq, totalHits int) bool {
+	if docFreq == 0 {
+		return false
+	}
+	if sessionsScanned >= 4 && docFreq >= 3 && docFreq*10 >= sessionsScanned*6 {
+		return true
+	}
+	if sessionsScanned >= 6 && docFreq*2 >= sessionsScanned {
+		return true
+	}
+	if docFreq >= 2 && totalHits/docFreq >= 100 {
+		return true
+	}
+	return false
+}
+
+func fuzzyScanFile(path string, terms, lowerTerms []string, limit, contextLen int) ([]int, [][]SnippetMatch) {
+	numTerms := len(terms)
+	termCounts := make([]int, numTerms)
+	termSnippets := make([][]SnippetMatch, numTerms)
+
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, 0, nil
+		return termCounts, termSnippets
 	}
 	defer f.Close()
 
 	reader := bufio.NewReaderSize(f, 64*1024)
-	var matches []SnippetMatch
-	totalCount := 0
 	lineNum := 0
-	termHit := make([]bool, len(terms))
 
 	for {
 		line, err := reader.ReadString('\n')
@@ -501,29 +631,17 @@ func fuzzyScanFile(path string, terms, lowerTerms []string, limit, contextLen in
 			lineNum++
 			lineLower := strings.ToLower(line)
 
-			firstIdx := -1
-			firstTerm := ""
-			lineMatched := false
 			for i, lowTerm := range lowerTerms {
 				if idx := strings.Index(lineLower, lowTerm); idx != -1 {
-					lineMatched = true
-					termHit[i] = true
-					if firstIdx == -1 || idx < firstIdx {
-						firstIdx = idx
-						firstTerm = terms[i]
+					termCounts[i]++
+					if limit < 0 || len(termSnippets[i]) < limit {
+						snippet := extractSnippet(line, idx, len(terms[i]), contextLen)
+						termSnippets[i] = append(termSnippets[i], SnippetMatch{
+							LineNum: lineNum,
+							Snippet: highlightKeyword(snippet, terms[i]),
+							Raw:     strings.TrimSpace(snippet),
+						})
 					}
-				}
-			}
-
-			if lineMatched {
-				totalCount++
-				if limit < 0 || len(matches) < limit {
-					snippet := extractSnippet(line, firstIdx, len(firstTerm), contextLen)
-					matches = append(matches, SnippetMatch{
-						LineNum: lineNum,
-						Snippet: highlightKeyword(snippet, firstTerm),
-						Raw:     strings.TrimSpace(snippet),
-					})
 				}
 			}
 		}
@@ -533,13 +651,7 @@ func fuzzyScanFile(path string, terms, lowerTerms []string, limit, contextLen in
 		}
 	}
 
-	var hitTerms []string
-	for i, hit := range termHit {
-		if hit {
-			hitTerms = append(hitTerms, terms[i])
-		}
-	}
-	return matches, totalCount, hitTerms
+	return termCounts, termSnippets
 }
 
 func printFuzzyReport(report FuzzyReport, opts FuzzyOptions, home string) {
@@ -550,6 +662,9 @@ func printFuzzyReport(report FuzzyReport, opts FuzzyOptions, home string) {
 
 	fmt.Printf("🧠 Fuzzy query: %s  (model: %s)\n", ui.Cyan(report.Query), report.Model)
 	fmt.Printf("   Expanded terms (%d): %s\n", len(report.ExpandedTerms), strings.Join(report.ExpandedTerms, ", "))
+	if len(report.FilteredTerms) > 0 {
+		fmt.Printf("   %s\n", ui.Dim("Filtered overly broad terms: "+strings.Join(report.FilteredTerms, ", ")))
+	}
 
 	if report.SessionsMatched == 0 {
 		fmt.Printf("ℹ️  No sessions matched in %s (%d sessions scanned).\n", scopeLabel, report.SessionsScanned)

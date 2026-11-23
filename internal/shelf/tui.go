@@ -244,13 +244,7 @@ func (m *Manager) RunTUI(allRepos bool, treeThreshold int) error {
 			}
 		case "r":
 			if curr := t.selectedItem(); curr != nil {
-				suggestions := []string{curr.Name}
-				for _, name := range SuggestShelfNames(curr.RepoRelPath, curr.SourceRelPath, curr.Type) {
-					if name != curr.Name {
-						suggestions = append(suggestions, name)
-					}
-				}
-				newName, ok := t.promptSuggestedName(reader, suggestions)
+				newName, ok := t.promptRename(reader, curr.Name)
 				if !ok {
 					t.setStatus("Cancelled", false)
 					continue
@@ -620,6 +614,12 @@ func (t *shelfTUI) promptSuggestedName(reader *bufio.Reader, suggestions []strin
 		return readLineRawPrefilled(reader, chosen)
 	}
 	return ans, true
+}
+
+func (t *shelfTUI) promptRename(reader *bufio.Reader, currentName string) (string, bool) {
+	fmt.Printf("\033[?25h\n  Rename %s: ", ui.Dim("(←/→ move, Ctrl+A/E start/end, Enter confirm, Esc cancel)"))
+	defer fmt.Print("\033[?25l")
+	return readLineRawPrefilled(reader, currentName)
 }
 
 func (t *shelfTUI) promptInput(reader *bufio.Reader, prompt string) (string, bool) {

@@ -430,8 +430,26 @@ func (t *shelfTUI) handleQuickLook() {
 			t.setStatus(fmt.Sprintf("QuickLook failed: %v", err), true)
 			return
 		}
-		go func() { _ = cmd.Wait() }()
-		t.setStatus(fmt.Sprintf("QuickLook: %s", label), false)
+		pid := cmd.Process.Pid
+		go func() {
+			// qlmanage 为无 Bundle CLI，启动后需通过 System Events 主动置前并获取焦点
+			osaScript := fmt.Sprintf(`repeat 15 times
+	try
+		tell application "System Events"
+			set p to first process whose unix id is %d
+			set frontmost of p to true
+			exit repeat
+		end tell
+	end try
+	delay 0.1
+end repeat`, pid)
+			osaCmd := exec.Command("osascript", "-e", osaScript)
+			osaCmd.Stdout = io.Discard
+			osaCmd.Stderr = io.Discard
+			_ = osaCmd.Run()
+			_ = cmd.Wait()
+		}()
+		t.setStatus(fmt.Sprintf("QuickLook: %s (Esc/Cmd+W to close)", label), false)
 		return
 	}
 	if err := openWithDefaultApp(targetPath); err != nil {

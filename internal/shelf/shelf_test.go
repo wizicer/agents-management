@@ -2,6 +2,8 @@ package shelf
 
 import (
 	"archive/zip"
+	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -94,7 +96,7 @@ func TestShelf_AddScanUpdateRenameRemove(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(repoDir, "report.pdf"), []byte("%PDF-1.4 v1"), 0644)
 	_ = os.WriteFile(filepath.Join(repoDir, "assets", "style.css"), []byte("body { color: red; }"), 0644)
 	_ = os.WriteFile(filepath.Join(repoDir, "unused.txt"), []byte("do not include"), 0644)
-	_ = os.WriteFile(filepath.Join(repoDir, "view.html"), []byte(`<link rel="stylesheet" href="assets/style.css"><script src="https://cdn.example.com/a.js"></script>`), 0644)
+	_ = os.WriteFile(filepath.Join(repoDir, "view.html"), []byte(`<title>Demo Report</title><meta name="description" content="Quarterly summary"><link rel="stylesheet" href="assets/style.css"><script src="https://cdn.example.com/a.js"></script>`), 0644)
 	_ = os.WriteFile(filepath.Join(repoDir, "dist", "index.html"), []byte("<h1>dist</h1>"), 0644)
 	_ = os.WriteFile(filepath.Join(repoDir, "dist", "js", "app.js"), []byte("console.log(1)"), 0644)
 
@@ -121,8 +123,29 @@ func TestShelf_AddScanUpdateRenameRemove(t *testing.T) {
 		t.Fatalf("unexpected html item: %+v", htmlItem)
 	}
 	entries := zipFileEntries(t, filepath.Join(shelfRoot, "site", "view.zip"))
-	if !entries["view.html"] || !entries["assets/style.css"] || entries["unused.txt"] {
+	if !entries["view.html"] || !entries["assets/style.css"] || !entries["_meta.json"] || entries["unused.txt"] {
 		t.Fatalf("unexpected html zip entries: %+v", entries)
+	}
+
+	// Verify _meta.json inside view.zip
+	zr, err := zip.OpenReader(filepath.Join(shelfRoot, "site", "view.zip"))
+	if err != nil {
+		t.Fatalf("open view.zip: %v", err)
+	}
+	var meta SiteMeta
+	for _, f := range zr.File {
+		if f.Name == "_meta.json" {
+			rc, _ := f.Open()
+			b, _ := io.ReadAll(rc)
+			rc.Close()
+			if uErr := json.Unmarshal(b, &meta); uErr != nil {
+				t.Fatalf("unmarshal _meta.json: %v", uErr)
+			}
+		}
+	}
+	zr.Close()
+	if meta.Title != "Demo Report" || !strings.Contains(meta.Summary, "Quarterly summary") || meta.EntryHTML != "view.html" {
+		t.Fatalf("unexpected _meta.json content: %+v", meta)
 	}
 
 	// 3. Add dist/ (whole dir zip -> site/demo_repo_dist.zip)

@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -11,7 +12,80 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
+
+	"agents_management/internal/gallery"
 )
+
+// SiteMeta 为 site zip 包根目录写入的 _meta.json 元数据，方便读者或脚本快速批量读取标题与摘要
+type SiteMeta struct {
+	Name          string `json:"name"`
+	Type          string `json:"type"`
+	Title         string `json:"title"`
+	Summary       string `json:"summary"`
+	EntryHTML     string `json:"entry_html,omitempty"`
+	RepoRelPath   string `json:"repo_rel_path"`
+	SourceRelPath string `json:"source_rel_path"`
+	SourceHash    string `json:"source_hash"`
+	UpdatedAt     string `json:"updated_at"`
+}
+
+// BuildSiteMeta 从站点入口 HTML 提取 title 与 summary，构造 _meta.json 内容
+func BuildSiteMeta(baseDir string, files []string, item ShelfItem) SiteMeta {
+	preferred := filepath.Base(filepath.FromSlash(item.SourceRelPath))
+	var firstHTML, indexHTML, matchedHTML string
+	for _, f := range files {
+		ext := strings.ToLower(filepath.Ext(f))
+		if ext != ".html" && ext != ".htm" {
+			continue
+		}
+		if firstHTML == "" {
+			firstHTML = f
+		}
+		if strings.EqualFold(filepath.Base(f), "index.html") && indexHTML == "" {
+			indexHTML = f
+		}
+		if preferred != "" && strings.EqualFold(filepath.Base(f), preferred) && matchedHTML == "" {
+			matchedHTML = f
+		}
+	}
+
+	entryAbs := matchedHTML
+	if entryAbs == "" {
+		entryAbs = indexHTML
+	}
+	if entryAbs == "" {
+		entryAbs = firstHTML
+	}
+
+	title := item.Name
+	summary := ""
+	entryRel := ""
+	if entryAbs != "" {
+		if rel, err := filepath.Rel(baseDir, entryAbs); err == nil {
+			entryRel = filepath.ToSlash(rel)
+		}
+		if raw, err := os.ReadFile(entryAbs); err == nil {
+			t, s := gallery.ExtractHTMLSummary(string(raw), item.SourceRelPath, 0)
+			if t != "" {
+				title = t
+			}
+			summary = s
+		}
+	}
+
+	return SiteMeta{
+		Name:          item.Name,
+		Type:          string(item.Type),
+		Title:         title,
+		Summary:       summary,
+		EntryHTML:     entryRel,
+		RepoRelPath:   item.RepoRelPath,
+		SourceRelPath: item.SourceRelPath,
+		SourceHash:    item.SourceHash,
+		UpdatedAt:     item.UpdatedAt,
+	}
+}
 
 var (
 	htmlAttrRe = regexp.MustCompile(`(?i)\b(?:src|href|poster)\s*=\s*(?:"([^"]+)"|'([^']+)')`)
@@ -306,8 +380,8 @@ func CopyDeliverable(srcPath, dstPath string) (int64, error) {
 	return n, nil
 }
 
-// PackSiteZip 将文件列表按相对于 baseDir 的路径打成单个 zip 文件
-func PackSiteZip(baseDir string, files []string, dstZip string) (int64, error) {
+// PackSiteZip 将文件列表按相对于 baseDir 的路径打成单个 zip 文件，并在根目录写入 _meta.json
+func PackSiteZip(baseDir string, files []string, dstZip string, meta *SiteMeta) (int64, error) {
 	if err := os.MkdirAll(filepath.Dir(dstZip), 0755); err != nil {
 		return 0, err
 	}
@@ -331,6 +405,9 @@ func PackSiteZip(baseDir string, files []string, dstZip string) (int64, error) {
 			rel = filepath.Base(fpath)
 		}
 		zipRel := filepath.ToSlash(rel)
+		if meta != nil && zipRel == "_meta.json" {
+			continue
+		}
 
 		info, err := os.Stat(fpath)
 		if err != nil {
@@ -366,6 +443,31 @@ func PackSiteZip(baseDir string, files []string, dstZip string) (int64, error) {
 			return 0, err
 		}
 		f.Close()
+	}
+
+	if meta != nil {
+		metaBytes, mErr := json.MarshalIndent(meta, "", "  ")
+		if mErr != nil {
+			zw.Close()
+			tmpFile.Close()
+			return 0, mErr
+		}
+		metaHdr := &zip.FileHeader{
+			Name:     "_meta.json",
+			Method:   zip.Deflate,
+			Modified: time.Now().UTC(),
+		}
+		mw, mErr := zw.CreateHeader(metaHdr)
+		if mErr != nil {
+			zw.Close()
+			tmpFile.Close()
+			return 0, mErr
+		}
+		if _, wErr := mw.Write(metaBytes); wErr != nil {
+			zw.Close()
+			tmpFile.Close()
+			return 0, wErr
+		}
 	}
 
 	if err := zw.Close(); err != nil {

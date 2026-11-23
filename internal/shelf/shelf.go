@@ -288,16 +288,7 @@ func (m *Manager) Add(opts AddOptions) (*ShelfItem, error) {
 		return nil, err
 	}
 
-	var sizeBytes int64
-	if t == TypeSite {
-		sizeBytes, err = PackSiteZip(baseDir, files, dstAbs)
-	} else {
-		sizeBytes, err = CopyDeliverable(sourceAbs, dstAbs)
-	}
-	if err != nil {
-		return nil, err
-	}
-
+	nowStr := time.Now().UTC().Format(time.RFC3339)
 	item := ShelfItem{
 		Name:          normName,
 		Type:          t,
@@ -306,9 +297,20 @@ func (m *Manager) Add(opts AddOptions) (*ShelfItem, error) {
 		SourceRelPath: sourceRel,
 		WholeDir:      opts.WholeDir,
 		SourceHash:    hash,
-		SizeBytes:     sizeBytes,
-		UpdatedAt:     time.Now().UTC().Format(time.RFC3339),
+		UpdatedAt:     nowStr,
 	}
+
+	var sizeBytes int64
+	if t == TypeSite {
+		meta := BuildSiteMeta(baseDir, files, item)
+		sizeBytes, err = PackSiteZip(baseDir, files, dstAbs, &meta)
+	} else {
+		sizeBytes, err = CopyDeliverable(sourceAbs, dstAbs)
+	}
+	if err != nil {
+		return nil, err
+	}
+	item.SizeBytes = sizeBytes
 
 	if existingIdx != -1 {
 		idx.Items[existingIdx] = item
@@ -375,10 +377,16 @@ func (m *Manager) Update(opts UpdateOptions) ([]UpdateResult, error) {
 			continue
 		}
 
+		nowStr := time.Now().UTC().Format(time.RFC3339)
+		updatedItem := idx.Items[i]
+		updatedItem.SourceHash = newHash
+		updatedItem.UpdatedAt = nowStr
+
 		var sizeBytes int64
 		var pErr error
 		if it.Type == TypeSite {
-			sizeBytes, pErr = PackSiteZip(baseDir, files, dstAbs)
+			meta := BuildSiteMeta(baseDir, files, updatedItem)
+			sizeBytes, pErr = PackSiteZip(baseDir, files, dstAbs, &meta)
 		} else {
 			sizeBytes, pErr = CopyDeliverable(sourceAbs, dstAbs)
 		}
@@ -386,9 +394,8 @@ func (m *Manager) Update(opts UpdateOptions) ([]UpdateResult, error) {
 			return results, fmt.Errorf("failed to update %s: %w", it.Name, pErr)
 		}
 
-		idx.Items[i].SourceHash = newHash
-		idx.Items[i].SizeBytes = sizeBytes
-		idx.Items[i].UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		updatedItem.SizeBytes = sizeBytes
+		idx.Items[i] = updatedItem
 		changed = true
 		results = append(results, UpdateResult{Item: idx.Items[i], Action: "updated"})
 	}

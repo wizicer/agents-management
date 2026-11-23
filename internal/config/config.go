@@ -157,10 +157,11 @@ type ConfigItem struct {
 
 // Settings 记录客户端首选项配置 (按工作区目录隔离 + 全局 LLM / Shelf 配置)
 type Settings struct {
-	Workspaces map[string]WorkspaceSettings `json:"workspaces,omitempty"`
-	Ollama     OllamaConfig                 `json:"ollama,omitempty"`
-	ShelfRoot  string                       `json:"shelf_root,omitempty"`
-	UpdatedAt  string                       `json:"updated_at,omitempty"`
+	Workspaces         map[string]WorkspaceSettings `json:"workspaces,omitempty"`
+	Ollama             OllamaConfig                 `json:"ollama,omitempty"`
+	ShelfRoot          string                       `json:"shelf_root,omitempty"`
+	ShelfTreeThreshold int                          `json:"shelf_tree_threshold,omitempty"`
+	UpdatedAt          string                       `json:"updated_at,omitempty"`
 }
 
 // Manager 统一管理 ~/.config/agents-management/ 下的全部小写配置文件
@@ -852,6 +853,25 @@ func (m *Manager) GetOllamaConfig() (EffectiveOllamaConfig, error) {
 	return eff, nil
 }
 
+const DefaultShelfTreeThreshold = 30
+
+// GetShelfTreeThreshold 返回 shelf TUI 自动切换为树形结构的条目阈值（默认 30，支持 AM_SHELF_TREE_THRESHOLD 覆盖）
+func (m *Manager) GetShelfTreeThreshold() int {
+	if envVal := strings.TrimSpace(os.Getenv("AM_SHELF_TREE_THRESHOLD")); envVal != "" {
+		if n, err := strconv.Atoi(envVal); err == nil && n > 0 {
+			return n
+		}
+	}
+
+	m.mu.RLock()
+	s, err := m.loadSettingsUnlocked()
+	m.mu.RUnlock()
+	if err == nil && s.ShelfTreeThreshold > 0 {
+		return s.ShelfTreeThreshold
+	}
+	return DefaultShelfTreeThreshold
+}
+
 // GetShelfRoot 返回生效的 Shelf 物理存储根目录（默认 ~/OneDrive/shelf，支持 AM_SHELF_ROOT 覆盖）
 func (m *Manager) GetShelfRoot() (string, error) {
 	if envRoot := strings.TrimSpace(os.Getenv("AM_SHELF_ROOT")); envRoot != "" {
@@ -910,8 +930,10 @@ func (m *Manager) GetConfigValue(key string) (string, bool, error) {
 			return "", false, sErr
 		}
 		return root, true, nil
+	case "shelf-tree-threshold":
+		return strconv.Itoa(m.GetShelfTreeThreshold()), true, nil
 	default:
-		return "", false, fmt.Errorf("unknown config key %q (valid keys: ollama-url, ollama-model, ollama-thinking, ollama-timeout, fuzzy-max-terms, shelf-root)", key)
+		return "", false, fmt.Errorf("unknown config key %q (valid keys: ollama-url, ollama-model, ollama-thinking, ollama-timeout, fuzzy-max-terms, shelf-root, shelf-tree-threshold)", key)
 	}
 }
 
@@ -960,8 +982,14 @@ func (m *Manager) SetConfigValue(key, value string) error {
 			return fmt.Errorf("shelf-root cannot be empty")
 		}
 		s.ShelfRoot = trimmedVal
+	case "shelf-tree-threshold":
+		n, pErr := strconv.Atoi(trimmedVal)
+		if pErr != nil || n <= 0 {
+			return fmt.Errorf("invalid integer for shelf-tree-threshold: %q (expected positive integer)", value)
+		}
+		s.ShelfTreeThreshold = n
 	default:
-		return fmt.Errorf("unknown config key %q (valid keys: ollama-url, ollama-model, ollama-thinking, ollama-timeout, fuzzy-max-terms, shelf-root)", key)
+		return fmt.Errorf("unknown config key %q (valid keys: ollama-url, ollama-model, ollama-thinking, ollama-timeout, fuzzy-max-terms, shelf-root, shelf-tree-threshold)", key)
 	}
 
 	s.UpdatedAt = time.Now().Format(time.RFC3339)
@@ -991,8 +1019,10 @@ func (m *Manager) UnsetConfigValue(key string) error {
 		s.Ollama.FuzzyMaxTerms = 0
 	case "shelf-root":
 		s.ShelfRoot = ""
+	case "shelf-tree-threshold":
+		s.ShelfTreeThreshold = 0
 	default:
-		return fmt.Errorf("unknown config key %q (valid keys: ollama-url, ollama-model, ollama-thinking, ollama-timeout, fuzzy-max-terms, shelf-root)", key)
+		return fmt.Errorf("unknown config key %q (valid keys: ollama-url, ollama-model, ollama-thinking, ollama-timeout, fuzzy-max-terms, shelf-root, shelf-tree-threshold)", key)
 	}
 
 	s.UpdatedAt = time.Now().Format(time.RFC3339)
@@ -1029,5 +1059,6 @@ func (m *Manager) ListConfig() ([]ConfigItem, error) {
 		{Key: "ollama-timeout", Value: strconv.Itoa(eff.TimeoutSec) + "s", IsDefault: s.Ollama.TimeoutSec <= 0},
 		{Key: "fuzzy-max-terms", Value: strconv.Itoa(eff.FuzzyMaxTerms), IsDefault: s.Ollama.FuzzyMaxTerms <= 0},
 		{Key: "shelf-root", Value: shelfRoot, IsDefault: s.ShelfRoot == "" && os.Getenv("AM_SHELF_ROOT") == ""},
+		{Key: "shelf-tree-threshold", Value: strconv.Itoa(m.GetShelfTreeThreshold()), IsDefault: s.ShelfTreeThreshold <= 0 && os.Getenv("AM_SHELF_TREE_THRESHOLD") == ""},
 	}, nil
 }

@@ -53,6 +53,9 @@ func TestOllamaConfigDefaultsAndCRUD(t *testing.T) {
 	if err := mgr.SetConfigValue("shelf-root", "/tmp/custom-shelf"); err != nil {
 		t.Fatalf("SetConfigValue shelf-root failed: %v", err)
 	}
+	if err := mgr.SetConfigValue("shelf-tree-threshold", "50"); err != nil {
+		t.Fatalf("SetConfigValue shelf-tree-threshold failed: %v", err)
+	}
 
 	val, ok, err := mgr.GetConfigValue("ollama-url")
 	if err != nil || !ok || val != "http://127.0.0.1:11435" {
@@ -71,8 +74,8 @@ func TestOllamaConfigDefaultsAndCRUD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListConfig failed: %v", err)
 	}
-	if len(items) != 6 {
-		t.Fatalf("expected 6 config items, got %d", len(items))
+	if len(items) != 7 {
+		t.Fatalf("expected 7 config items, got %d", len(items))
 	}
 	for _, it := range items {
 		if it.IsDefault {

@@ -671,6 +671,7 @@ Arguments:
 
 Options:
   -w, --watch [sec]      Watch mode with periodic auto-sync (default: 30s, e.g. -w 10)
+  -t, --timeout <min>    Watch timeout in minutes (default: 120 = 2h, 0 = unlimited; keys: 'e' +30m, 'd' -30m)
   -b, --branch <name>    Specify branch to sync (defaults to current active branch)
   --dry-run              Inspect and preview sync actions without transferring data
   -h, --help             Show this help message
@@ -3426,6 +3427,8 @@ func handleGitSync(r *runner.Runner, cfg *config.Manager, args []string, globalH
 
 	var isWatch bool
 	var watchInterval time.Duration = 30 * time.Second
+	var watchTimeout time.Duration = syncer.DefaultWatchTimeout
+	var watchNoTimeout bool
 
 	var isUntracked bool
 	var isIgnored bool
@@ -3458,6 +3461,38 @@ func handleGitSync(r *runner.Runner, cfg *config.Manager, args []string, globalH
 			parts := strings.SplitN(arg, "=", 2)
 			if secs, err := strconv.Atoi(parts[1]); err == nil && secs > 0 {
 				watchInterval = time.Duration(secs) * time.Second
+			}
+		} else if arg == "-t" || arg == "--timeout" {
+			if i+1 >= len(args) {
+				fmt.Fprintf(os.Stderr, "Error: %s requires a number of minutes (0 for unlimited)\n", arg)
+				os.Exit(1)
+			}
+			i++
+			mins, err := strconv.Atoi(args[i])
+			if err != nil || mins < 0 {
+				fmt.Fprintf(os.Stderr, "Error: invalid timeout %q (expected non-negative minutes, 0 for unlimited)\n", args[i])
+				os.Exit(1)
+			}
+			if mins == 0 {
+				watchNoTimeout = true
+				watchTimeout = 0
+			} else {
+				watchNoTimeout = false
+				watchTimeout = time.Duration(mins) * time.Minute
+			}
+		} else if strings.HasPrefix(arg, "-t=") || strings.HasPrefix(arg, "--timeout=") {
+			parts := strings.SplitN(arg, "=", 2)
+			mins, err := strconv.Atoi(parts[1])
+			if err != nil || mins < 0 {
+				fmt.Fprintf(os.Stderr, "Error: invalid timeout %q (expected non-negative minutes, 0 for unlimited)\n", parts[1])
+				os.Exit(1)
+			}
+			if mins == 0 {
+				watchNoTimeout = true
+				watchTimeout = 0
+			} else {
+				watchNoTimeout = false
+				watchTimeout = time.Duration(mins) * time.Minute
 			}
 		} else if arg == "-u" || arg == "--untracked" {
 			if isIgnored {
@@ -3598,6 +3633,8 @@ func handleGitSync(r *runner.Runner, cfg *config.Manager, args []string, globalH
 	if isWatch {
 		watchOpts := syncer.WatchSyncOptions{
 			Interval:  watchInterval,
+			Timeout:   watchTimeout,
+			NoTimeout: watchNoTimeout,
 			Branch:    branch,
 			DryRun:    dryRun,
 			Proto:     proto,

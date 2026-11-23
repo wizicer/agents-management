@@ -116,9 +116,9 @@ func (m *Manager) Scan() ([]ScanCandidate, error) {
 			if path != m.WS.RepoRoot && ignoredWalkDirs[name] {
 				return filepath.SkipDir
 			}
-			// 任意子目录（如 dist/、japan_dc_registry/）只要内含 index.html，直接作为一个 site 整目录候选并跳过内部单文件扫描
+			// 含 index.html 的子目录额外推荐整目录 site，同时继续扫描内部独立交付物。
 			if path != m.WS.RepoRoot {
-				if _, sErr := os.Stat(filepath.Join(path, "index.html")); sErr == nil {
+				if entry, sErr := os.Stat(filepath.Join(path, "index.html")); sErr == nil && !entry.IsDir() {
 					rel, rErr := filepath.Rel(m.WS.RepoRoot, path)
 					if rErr == nil {
 						relSlash := filepath.ToSlash(rel)
@@ -127,7 +127,6 @@ func (m *Manager) Scan() ([]ScanCandidate, error) {
 							candidates = append(candidates, m.buildCandidate(relSlash, path, TypeSite, true, existingMap))
 						}
 					}
-					return filepath.SkipDir
 				}
 			}
 			return nil

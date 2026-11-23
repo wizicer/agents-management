@@ -174,8 +174,8 @@ func TestShelf_AddScanUpdateRenameRemove(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Scan failed: %v", err)
 	}
-	if len(cands) != 5 {
-		t.Fatalf("expected 5 candidates, got %d: %+v", len(cands), cands)
+	if len(cands) != 7 {
+		t.Fatalf("expected 7 candidates, got %d: %+v", len(cands), cands)
 	}
 	foundRegistryDir := false
 	for _, c := range cands {
@@ -236,5 +236,68 @@ func TestShelf_AddScanUpdateRenameRemove(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(shelfRoot, "site", "final-view.zip")); !os.IsNotExist(err) {
 		t.Fatal("expected final-view.zip deleted from disk")
+	}
+}
+
+func TestScanOffersDirectorySiteAndIndependentContents(t *testing.T) {
+	mgr, repoDir, _ := setupTestEnv(t)
+	sources := map[string]string{
+		"dist/index.html":                "<h1>Home</h1>",
+		"dist/report.html":               "<h1>Report</h1>",
+		"dist/notes.md":                  "# Notes",
+		"dist/manual.pdf":                "%PDF-1.4",
+		"dist/nested/index.html":         "<h1>Nested</h1>",
+		"dist/nested/guide.htm":          "<h1>Guide</h1>",
+		"dist/node_modules/ignored.html": "ignored",
+		"dist/assets/app.js":             "console.log('asset')",
+	}
+	for rel, content := range sources {
+		target := filepath.Join(repoDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(target, []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := mgr.Add(AddOptions{Source: "dist"}); err != nil {
+		t.Fatal(err)
+	}
+	cands, err := mgr.Scan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	expected := map[string]ItemType{
+		"dist":                   TypeSite,
+		"dist/index.html":        TypeSite,
+		"dist/report.html":       TypeSite,
+		"dist/notes.md":          TypeMD,
+		"dist/manual.pdf":        TypePDF,
+		"dist/nested":            TypeSite,
+		"dist/nested/index.html": TypeSite,
+		"dist/nested/guide.htm":  TypeSite,
+	}
+	if len(cands) != len(expected) {
+		t.Fatalf("unexpected candidates: %+v", cands)
+	}
+	for _, cand := range cands {
+		if typ, ok := expected[cand.SourceRelPath]; !ok || typ != cand.Type {
+			t.Fatalf("unexpected candidate: %+v", cand)
+		}
+		wantStatus := StatusNotShelved
+		if cand.SourceRelPath == "dist" {
+			wantStatus = StatusUpToDate
+		}
+		if cand.Status != wantStatus {
+			t.Fatalf("status for %s: got %s, want %s", cand.SourceRelPath, cand.Status, wantStatus)
+		}
+	}
+	// The directory package and its entry HTML remain separately selectable in Scan.
+	rows := buildScanRows(cands, "", false, nil)
+	if len(rows) != len(expected) {
+		t.Fatalf("Scan rows hide candidates: %+v", rows)
+	}
+	if _, err := mgr.Add(AddOptions{Source: "dist/index.html", Name: "dist_entry"}); err != nil {
+		t.Fatalf("independent entry HTML must remain shelfable: %v", err)
 	}
 }

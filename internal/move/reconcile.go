@@ -26,17 +26,19 @@ func CheckAndReconcileRemote(r *runner.Runner, cfg *config.Manager, node, curren
 	}
 
 	currWT := remoteWorkDir(env, currentRel)
-	if remotePathExists(r, node, env.IsWindows, currWT) {
-		return false, nil
-	}
+	currBare := remoteBareDir(env, currentRel)
 
 	for _, anc := range ancestors {
 		oldWT := remoteWorkDir(env, anc.From)
 		oldBare := remoteBareDir(env, anc.From)
-		hasOldWT := remotePathExists(r, node, env.IsWindows, oldWT)
-		hasOldBare := remotePathExists(r, node, env.IsWindows, oldBare)
-
-		if !hasOldWT && !hasOldBare {
+		probe, pErr := probeRemotePaths(r, node, env.IsWindows, oldWT, currWT, oldBare, currBare)
+		if pErr != nil {
+			return false, nil
+		}
+		if probe.hasNewWT {
+			return false, nil
+		}
+		if !probe.hasOldWT && !probe.hasOldBare {
 			continue
 		}
 

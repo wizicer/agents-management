@@ -114,6 +114,12 @@ func TestExecute_BlocksTargetCollision(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("expected target collision error, got: %v", err)
 	}
+
+	// Self-subdirectory move must be blocked before touching anything
+	err = Execute(r, cfg, ws, Options{Target: "a/sub", Yes: true})
+	if err == nil || !strings.Contains(err.Error(), "subdirectory of itself") {
+		t.Fatalf("expected subdirectory-of-itself error, got: %v", err)
+	}
 }
 
 func TestExecute_OfflineNodeRequiresForce(t *testing.T) {

@@ -93,6 +93,12 @@ func Execute(r *runner.Runner, cfg *config.Manager, ws *workspace.Info, opts Opt
 	if oldRel == newRel {
 		return fmt.Errorf("source and target paths are identical (%q)", oldRel)
 	}
+	if strings.HasPrefix(newRel+"/", oldRel+"/") {
+		return fmt.Errorf("cannot move workspace %q into a subdirectory of itself (%q)", oldRel, newRel)
+	}
+	if strings.HasPrefix(oldRel+"/", newRel+"/") {
+		return fmt.Errorf("cannot move workspace %q into an ancestor directory of itself (%q)", oldRel, newRel)
+	}
 
 	oldLocalPath := ws.RepoRoot
 	newLocalPath := filepath.Join(worksRoot, filepath.FromSlash(newRel))
@@ -142,10 +148,19 @@ func Execute(r *runner.Runner, cfg *config.Manager, ws *workspace.Info, opts Opt
 		oldBare := remoteBareDir(env, oldRel)
 		newBare := remoteBareDir(env, newRel)
 
-		plan.HasOldWT = remotePathExists(r, node, env.IsWindows, oldWT)
-		plan.HasNewWT = remotePathExists(r, node, env.IsWindows, newWT)
-		plan.HasOldBare = remotePathExists(r, node, env.IsWindows, oldBare)
-		plan.HasNewBare = remotePathExists(r, node, env.IsWindows, newBare)
+		probe, probeErr := probeRemotePaths(r, node, env.IsWindows, oldWT, newWT, oldBare, newBare)
+		if probeErr != nil {
+			plan.Online = false
+			plan.OfflineErr = probeErr
+			offlineNodes = append(offlineNodes, node)
+			plans = append(plans, plan)
+			continue
+		}
+
+		plan.HasOldWT = probe.hasOldWT
+		plan.HasNewWT = probe.hasNewWT
+		plan.HasOldBare = probe.hasOldBare
+		plan.HasNewBare = probe.hasNewBare
 
 		// 目标工作区目录若已存在，硬拦截
 		if !caseOnly && plan.HasNewWT {
@@ -271,10 +286,22 @@ func ReconcileRemoteNode(r *runner.Runner, env *runner.NodeEnv, node, oldRel, cu
 	newBare := remoteBareDir(env, currentRel)
 	caseOnly := strings.EqualFold(oldRel, currentRel)
 
-	hasOldWT := remotePathExists(r, node, env.IsWindows, oldWT)
-	hasNewWT := remotePathExists(r, node, env.IsWindows, newWT)
-	hasOldBare := remotePathExists(r, node, env.IsWindows, oldBare)
-	hasNewBare := remotePathExists(r, node, env.IsWindows, newBare)
+	hasOldWT, err := remotePathExistsStrict(r, node, env.IsWindows, oldWT)
+	if err != nil {
+		return err
+	}
+	hasNewWT, err := remotePathExistsStrict(r, node, env.IsWindows, newWT)
+	if err != nil {
+		return err
+	}
+	hasOldBare, err := remotePathExistsStrict(r, node, env.IsWindows, oldBare)
+	if err != nil {
+		return err
+	}
+	hasNewBare, err := remotePathExistsStrict(r, node, env.IsWindows, newBare)
+	if err != nil {
+		return err
+	}
 
 	if !caseOnly && hasOldWT && hasNewWT {
 		return fmt.Errorf("conflict on node %q: both historical (%s) and target (%s) directories exist; please resolve manually", node, oldWT, newWT)
@@ -296,11 +323,6 @@ func ReconcileRemoteNode(r *runner.Runner, env *runner.NodeEnv, node, oldRel, cu
 	return nil
 }
 
-// RemotePathExists 对外暴露远端路径探测（供 syncer 识别旧路径远端复用）
-func RemotePathExists(r *runner.Runner, node string, isWindows bool, remotePath string) bool {
-	return remotePathExists(r, node, isWindows, remotePath)
-}
-
 func remoteWorkDir(env *runner.NodeEnv, relPath string) string {
 	norm := strings.TrimPrefix(filepath.ToSlash(relPath), "/")
 	if env != nil && env.IsWindows {
@@ -317,16 +339,80 @@ func remoteBareDir(env *runner.NodeEnv, relPath string) string {
 	return "~/Works/.bare/" + norm + ".git"
 }
 
-func remotePathExists(r *runner.Runner, node string, isWindows bool, path string) bool {
+type remoteProbeResult struct {
+	hasOldWT   bool
+	hasNewWT   bool
+	hasOldBare bool
+	hasNewBare bool
+}
+
+// probeRemotePaths 在单次 SSH 调用中同时探测远端连通性与 4 个路径存在性，避免缓存导致离线节点被误判为在线
+func probeRemotePaths(r *runner.Runner, node string, isWindows bool, oldWT, newWT, oldBare, newBare string) (remoteProbeResult, error) {
+	var out remoteProbeResult
+	if isWindows {
+		script := fmt.Sprintf(
+			"Write-Output 'AM_PROBE_OK'; "+
+				"Write-Output ('OLD_WT=' + [int](Test-Path -LiteralPath '%s')); "+
+				"Write-Output ('NEW_WT=' + [int](Test-Path -LiteralPath '%s')); "+
+				"Write-Output ('OLD_BARE=' + [int](Test-Path -LiteralPath '%s')); "+
+				"Write-Output ('NEW_BARE=' + [int](Test-Path -LiteralPath '%s'))",
+			psEscape(strings.ReplaceAll(oldWT, "/", `\`)),
+			psEscape(strings.ReplaceAll(newWT, "/", `\`)),
+			psEscape(strings.ReplaceAll(oldBare, "/", `\`)),
+			psEscape(strings.ReplaceAll(newBare, "/", `\`)),
+		)
+		res, err := r.RunPowerShell(node, script)
+		if err != nil || !strings.Contains(res.Stdout, "AM_PROBE_OK") {
+			return out, fmt.Errorf("node %q unreachable: %v", node, err)
+		}
+		out.hasOldWT = strings.Contains(res.Stdout, "OLD_WT=1")
+		out.hasNewWT = strings.Contains(res.Stdout, "NEW_WT=1")
+		out.hasOldBare = strings.Contains(res.Stdout, "OLD_BARE=1")
+		out.hasNewBare = strings.Contains(res.Stdout, "NEW_BARE=1")
+		return out, nil
+	}
+
+	cmd := fmt.Sprintf(
+		"echo AM_PROBE_OK; "+
+			"if [ -e %s ]; then echo OLD_WT=1; else echo OLD_WT=0; fi; "+
+			"if [ -e %s ]; then echo NEW_WT=1; else echo NEW_WT=0; fi; "+
+			"if [ -e %s ]; then echo OLD_BARE=1; else echo OLD_BARE=0; fi; "+
+			"if [ -e %s ]; then echo NEW_BARE=1; else echo NEW_BARE=0; fi",
+		shQuote(oldWT), shQuote(newWT), shQuote(oldBare), shQuote(newBare),
+	)
+	res, err := r.RunSSH(node, cmd)
+	if err != nil || !strings.Contains(res.Stdout, "AM_PROBE_OK") {
+		return out, fmt.Errorf("node %q unreachable: %v", node, err)
+	}
+	out.hasOldWT = strings.Contains(res.Stdout, "OLD_WT=1")
+	out.hasNewWT = strings.Contains(res.Stdout, "NEW_WT=1")
+	out.hasOldBare = strings.Contains(res.Stdout, "OLD_BARE=1")
+	out.hasNewBare = strings.Contains(res.Stdout, "NEW_BARE=1")
+	return out, nil
+}
+
+// RemotePathExists 对外暴露远端路径探测（供 syncer 识别旧路径远端复用）
+func RemotePathExists(r *runner.Runner, node string, isWindows bool, remotePath string) bool {
+	ok, err := remotePathExistsStrict(r, node, isWindows, remotePath)
+	return err == nil && ok
+}
+
+func remotePathExistsStrict(r *runner.Runner, node string, isWindows bool, path string) (bool, error) {
 	if isWindows {
 		winPath := strings.ReplaceAll(path, "/", `\`)
-		script := fmt.Sprintf("if (Test-Path -LiteralPath '%s') { Write-Output 'YES' }", psEscape(winPath))
+		script := fmt.Sprintf("Write-Output 'AM_PROBE_OK'; if (Test-Path -LiteralPath '%s') { Write-Output 'YES' } else { Write-Output 'NO' }", psEscape(winPath))
 		res, err := r.RunPowerShell(node, script)
-		return err == nil && strings.Contains(res.Stdout, "YES")
+		if err != nil || !strings.Contains(res.Stdout, "AM_PROBE_OK") {
+			return false, fmt.Errorf("node %q unreachable: %v", node, err)
+		}
+		return strings.Contains(res.Stdout, "YES"), nil
 	}
-	cmd := fmt.Sprintf("test -e %s && echo YES", shQuote(path))
+	cmd := fmt.Sprintf("echo AM_PROBE_OK; if [ -e %s ]; then echo YES; else echo NO; fi", shQuote(path))
 	res, err := r.RunSSH(node, cmd)
-	return err == nil && strings.Contains(res.Stdout, "YES")
+	if err != nil || !strings.Contains(res.Stdout, "AM_PROBE_OK") {
+		return false, fmt.Errorf("node %q unreachable: %v", node, err)
+	}
+	return strings.Contains(res.Stdout, "YES"), nil
 }
 
 func remoteRenamePath(r *runner.Runner, node string, isWindows bool, src, dst string, caseOnly bool) error {
@@ -344,10 +430,11 @@ func remoteRenamePath(r *runner.Runner, node string, isWindows bool, src, dst st
 			return err
 		}
 		script := fmt.Sprintf(
-			"$parent = Split-Path -Parent '%s'; "+
+			"if (Test-Path -LiteralPath '%s') { throw 'target already exists' }; "+
+				"$parent = Split-Path -Parent '%s'; "+
 				"if ($parent -and -not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }; "+
 				"Move-Item -LiteralPath '%s' -Destination '%s' -ErrorAction Stop",
-			psEscape(winDst), psEscape(winSrc), psEscape(winDst),
+			psEscape(winDst), psEscape(winDst), psEscape(winSrc), psEscape(winDst),
 		)
 		_, err := r.RunPowerShell(node, script)
 		return err
@@ -359,7 +446,10 @@ func remoteRenamePath(r *runner.Runner, node string, isWindows bool, src, dst st
 		_, err := r.RunSSH(node, cmd)
 		return err
 	}
-	cmd := fmt.Sprintf("mkdir -p %s && mv %s %s", shQuote(filepath.ToSlash(filepath.Dir(dst))), shQuote(src), shQuote(dst))
+	cmd := fmt.Sprintf(
+		"if [ -e %s ]; then echo 'target already exists' >&2; exit 1; fi; mkdir -p %s && mv %s %s",
+		shQuote(dst), shQuote(filepath.ToSlash(filepath.Dir(dst))), shQuote(src), shQuote(dst),
+	)
 	_, err := r.RunSSH(node, cmd)
 	return err
 }

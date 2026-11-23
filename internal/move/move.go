@@ -41,6 +41,7 @@ type rollbackAction struct {
 	IsWindows bool
 	Src       string
 	Dst       string
+	CaseOnly  bool
 }
 
 // ResolveTargetRelPath 将用户输入的目标路径规范化为相对于 Works 根目录的 POSIX 相对路径
@@ -224,7 +225,7 @@ func Execute(r *runner.Runner, cfg *config.Manager, ws *workspace.Info, opts Opt
 	rollbackAll := func() {
 		for i := len(rollbackStack) - 1; i >= 0; i-- {
 			act := rollbackStack[i]
-			if rbErr := remoteRenamePath(r, act.Node, act.IsWindows, act.Dst, act.Src, false); rbErr != nil {
+			if rbErr := remoteRenamePath(r, act.Node, act.IsWindows, act.Dst, act.Src, act.CaseOnly); rbErr != nil {
 				fmt.Fprintf(os.Stderr, "⚠️  Rollback warning on %s (%s -> %s): %v\n", act.Node, act.Dst, act.Src, rbErr)
 			}
 		}
@@ -242,7 +243,7 @@ func Execute(r *runner.Runner, cfg *config.Manager, ws *workspace.Info, opts Opt
 				return fmt.Errorf("failed to move bare repo on %s: %w", p.Node, err)
 			}
 			rollbackStack = append(rollbackStack, rollbackAction{
-				Node: p.Node, IsWindows: p.Env.IsWindows, Src: oldBare, Dst: newBare,
+				Node: p.Node, IsWindows: p.Env.IsWindows, Src: oldBare, Dst: newBare, CaseOnly: caseOnly,
 			})
 		}
 
@@ -254,7 +255,7 @@ func Execute(r *runner.Runner, cfg *config.Manager, ws *workspace.Info, opts Opt
 				return fmt.Errorf("failed to move working tree on %s: %w", p.Node, err)
 			}
 			rollbackStack = append(rollbackStack, rollbackAction{
-				Node: p.Node, IsWindows: p.Env.IsWindows, Src: oldWT, Dst: newWT,
+				Node: p.Node, IsWindows: p.Env.IsWindows, Src: oldWT, Dst: newWT, CaseOnly: caseOnly,
 			})
 		}
 	}

@@ -270,7 +270,11 @@ func (m *Manager) Archive(opts ArchiveOptions) error {
 
 	if opts.BackupOnly {
 		if !m.Runner.Quiet {
-			fmt.Printf("✅ Bundled (backup only) %s -> %s\n", ui.BoldCyan(m.WS.RelPath), bundlePath)
+			sizeTag := ""
+			if st, sErr := os.Stat(bundlePath); sErr == nil {
+				sizeTag = fmt.Sprintf(" (%s)", formatArchiveBytes(st.Size()))
+			}
+			fmt.Printf("✅ Bundled (backup only) %s -> %s%s\n", ui.BoldCyan(m.WS.RelPath), bundlePath, sizeTag)
 		}
 		return nil
 	}

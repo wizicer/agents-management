@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -176,6 +177,9 @@ func (m *Manager) Archive(opts ArchiveOptions) error {
 		} else if len(ignoredFiles) > 0 {
 			fmt.Printf("   • Ignored files:  %d file(s) (skipped; pass --with-ignored to include)\n", len(ignoredFiles))
 		}
+		if estBytes := estimateGitBundleBytes(m.Runner, m.WS.RepoRoot); estBytes > 0 {
+			fmt.Printf("   • Estimated size: ~%s (bundle)\n", formatArchiveBytes(estBytes))
+		}
 		if opts.BackupOnly {
 			fmt.Printf("   • Local cleanup:  NONE (backup only; local directory untouched)\n")
 		} else if opts.Purge {
@@ -196,7 +200,11 @@ func (m *Manager) Archive(opts ArchiveOptions) error {
 		if opts.Purge {
 			cleanupAction = ui.BoldRed("PERMANENTLY PURGE local contents")
 		}
-		fmt.Printf("⚠️  Archive will create bundle at %s and %s (preserving empty %s).\n", bundlePath, cleanupAction, m.WS.RepoRoot)
+		estStr := ""
+		if estBytes := estimateGitBundleBytes(m.Runner, m.WS.RepoRoot); estBytes > 0 {
+			estStr = fmt.Sprintf(" (estimated size: ~%s)", formatArchiveBytes(estBytes))
+		}
+		fmt.Printf("⚠️  Archive will create bundle at %s%s and %s (preserving empty %s).\n", bundlePath, estStr, cleanupAction, m.WS.RepoRoot)
 		fmt.Print("Proceed with archive? [y/N]: ")
 		reader := bufio.NewReader(os.Stdin)
 		answer, _ := reader.ReadString('\n')
@@ -295,9 +303,37 @@ func (m *Manager) Archive(opts ArchiveOptions) error {
 	}
 
 	if !m.Runner.Quiet {
-		fmt.Printf("✅ Archived %s -> %s\n", ui.BoldCyan(m.WS.RelPath), bundlePath)
+		sizeTag := ""
+		if st, sErr := os.Stat(bundlePath); sErr == nil {
+			sizeTag = fmt.Sprintf(" (%s)", formatArchiveBytes(st.Size()))
+		}
+		fmt.Printf("✅ Archived %s -> %s%s\n", ui.BoldCyan(m.WS.RelPath), bundlePath, sizeTag)
 	}
 	return nil
+}
+
+func estimateGitBundleBytes(r *runner.Runner, repoRoot string) int64 {
+	res, err := r.RunLocal(repoRoot, "git", "count-objects", "-v")
+	if err != nil {
+		return 0
+	}
+	return parseGitCountObjectsBytes(res.Stdout)
+}
+
+func parseGitCountObjectsBytes(raw string) int64 {
+	var totalKiB int64
+	for _, line := range strings.Split(raw, "\n") {
+		fields := strings.Fields(strings.TrimSpace(line))
+		if len(fields) != 2 {
+			continue
+		}
+		if fields[0] == "size:" || fields[0] == "size-pack:" {
+			if kb, err := strconv.ParseInt(fields[1], 10, 64); err == nil && kb > 0 {
+				totalKiB += kb
+			}
+		}
+	}
+	return totalKiB * 1024
 }
 
 // clearDirContents 清空 dir 内部所有子项，但保留 dir 本身（保持最后一级空目录）

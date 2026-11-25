@@ -111,7 +111,7 @@ func (m *FileManager) transfer(opts SyncOptions, env *runner.NodeEnv, files []Fi
 	if strings.ContainsAny(remoteRoot, "\r\n\x00") || !strings.HasPrefix(remoteRoot, "/") {
 		return fmt.Errorf("invalid remote workspace path %q", remoteRoot)
 	}
-	args := []string{"-avz", "--progress", "--from0", "--files-from=" + list.Name()}
+	args := []string{"-az", "--progress", "--from0", "--files-from=" + list.Name()}
 	if opts.FollowSymlinks {
 		args = append(args, "--copy-links")
 	}

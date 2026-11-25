@@ -104,7 +104,12 @@ func (m *FileManager) Sync(opts SyncOptions) error {
 			label = "[DRY-RUN]"
 		}
 		fmt.Printf("%s %s: %d file(s), %s (%d bytes), node %s, workspace %s, protocol %s\n", label, opts.Direction, len(eligible), untracked.FormatBytes(total), total, opts.Node, m.WS.RelPath, opts.Proto)
-		for _, f := range eligible {
+		const maxPreviewFiles = 20
+		for i, f := range eligible {
+			if i >= maxPreviewFiles {
+				fmt.Printf("  ... and %d more file(s)\n", len(eligible)-maxPreviewFiles)
+				break
+			}
 			fmt.Printf("  %q — %s (%d bytes)\n", f.RelPath, untracked.FormatBytes(f.SizeBytes), f.SizeBytes)
 		}
 	}

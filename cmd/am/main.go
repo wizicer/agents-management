@@ -44,6 +44,10 @@ Status & Synchronization Commands:
   push         Push Git commits, untracked files (-u), or ignored files (-i) to remote node
   pull         Pull Git commits, untracked files (-u), or ignored files (-i) from remote node
   move, mv     Relocate/rename workspace across local & remote nodes and record move history
+  archive      Archive workspace to OneDrive Git bundle and clear local contents (alias: am git archive)
+  bundle       Create Git bundle backup in OneDrive without deleting local files (alias: am git bundle)
+  unarchive    Restore workspace from archived OneDrive Git bundle (alias: am git unarchive)
+  unbundle     Alias for 'am unarchive'
 
 Agent Session & Gallery Commands:
   session      Inspect which local Agent sessions (Antigravity, Codex, Devin) operated on projects
@@ -1125,6 +1129,12 @@ func printHelp(args []string) {
 		fmt.Println(pullHelp)
 	case "move", "mv":
 		fmt.Println(moveHelp)
+	case "archive":
+		fmt.Println(gitArchiveHelp)
+	case "bundle":
+		fmt.Println(gitBundleHelp)
+	case "unarchive", "unbundle":
+		fmt.Println(gitUnarchiveHelp)
 	case "session", "sessions", "ss":
 		if len(subArgs) > 0 {
 			switch subArgs[0] {
@@ -1300,6 +1310,12 @@ func main() {
 		handlePull(r, cfgMgr, subArgs, showHelp)
 	case "move", "mv":
 		handleMove(r, cfgMgr, subArgs, showHelp)
+	case "archive":
+		handleArchive(r, cfgMgr, subArgs, showHelp, false)
+	case "bundle":
+		handleArchive(r, cfgMgr, subArgs, showHelp, true)
+	case "unarchive", "unbundle":
+		handleUnarchive(r, cfgMgr, subArgs, showHelp)
 	case "session":
 		handleSession(r, subArgs, showHelp)
 	case "sessions", "ss":

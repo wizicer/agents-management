@@ -32,6 +32,10 @@ _am_commands() {
         'pull:Pull Git commits, untracked (-u), or ignored files (-i)'
         'move:Relocate or rename workspace across local and remote nodes'
         'mv:Alias for move'
+        'archive:Archive workspace to Git bundle and clear local contents'
+        'bundle:Create Git bundle backup without deleting local files'
+        'unarchive:Restore workspace from archived Git bundle'
+        'unbundle:Alias for unarchive'
         'ssh:SSH into remote node and land inside workspace directory'
         'node:Manage registered counterpart nodes and SSH authorization'
         'grant:Grant node A permission to access node B'
@@ -114,6 +118,27 @@ _am() {
                 '(--dry-run)'--dry-run'[Preview relocation plan]' \
                 '(-y --yes)'{-y,--yes}'[Skip confirmation prompt]' \
                 '1:target:_files -/'
+            ;;
+        archive|bundle)
+            _arguments \
+                $global_opts \
+                '(-i --with-ignored)'{-i,--with-ignored}'[Also archive gitignored files]' \
+                '(--purge)'--purge'[Permanently purge local files instead of moving to Trash]' \
+                '(-f --force -y --yes)'{-f,--force,-y,--yes}'[Skip confirmation prompt]' \
+                '(--ignore-checks)'--ignore-checks'[Skip remote/dirty pre-flight checks]' \
+                '(--tui --ui --interactive)'{--tui,--ui,--interactive}'[Launch interactive TUI archive manager]' \
+                '(--dry-run)'--dry-run'[Preview archive plan]' \
+                '1:subcommand:(tui ui)'
+            ;;
+        unarchive|unbundle)
+            _arguments \
+                $global_opts \
+                '(--from)'--from'[Specify backup timestamp]:timestamp:' \
+                '(-l --list)'{-l,--list}'[List available archived versions]' \
+                '(--delete-bundle)'--delete-bundle'[Delete bundle after restoring]' \
+                '(-f --force)'{-f,--force}'[Force restore into non-empty directory]' \
+                '(--tui --ui --interactive)'{--tui,--ui,--interactive}'[Launch interactive TUI archive manager]' \
+                '(--dry-run)'--dry-run'[Preview restore plan]'
             ;;
         file)
             if (( CURRENT == 2 )); then
@@ -631,7 +656,7 @@ _am_completion() {
         cword=$COMP_CWORD
     fi
 
-    local commands="status s sync git file push pull move mv ssh node grant revoke session sessions ss gallery g shelf sh config install completion version help"
+    local commands="status s sync git file push pull move mv archive bundle unarchive unbundle ssh node grant revoke session sessions ss gallery g shelf sh config install completion version help"
     local nodes=$(_am_get_nodes)
 
     if [ $cword -eq 1 ]; then
@@ -950,6 +975,16 @@ _am_completion() {
         else
             COMPREPLY=($(compgen -d -- "$cur"))
         fi
+        ;;
+    archive|bundle)
+        if [[ "$cur" == -* ]]; then
+            COMPREPLY=($(compgen -W "-i --with-ignored --purge -f --force -y --yes --ignore-checks --tui --ui --interactive --dry-run -h --help" -- "$cur"))
+        else
+            COMPREPLY=($(compgen -W "tui ui" -- "$cur"))
+        fi
+        ;;
+    unarchive|unbundle)
+        COMPREPLY=($(compgen -W "--from -l --list --delete-bundle -f --force --tui --ui --interactive --dry-run -h --help" -- "$cur"))
         ;;
     shelf|sh)
         if [ $cword -eq 2 ]; then

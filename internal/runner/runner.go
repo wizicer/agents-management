@@ -84,6 +84,8 @@ func (r *Runner) RunLocal(dir string, name string, args ...string) (*Result, err
 	return res, nil
 }
 
+const maxSSHArgCmdLen = 64 * 1024
+
 // RunSSH 在远端节点上执行 shell 命令
 func (r *Runner) RunSSH(node, remoteCmd string) (*Result, error) {
 	if r.Verbose {
@@ -97,9 +99,17 @@ func (r *Runner) RunSSH(node, remoteCmd string) (*Result, error) {
 	if r.ControlPath != "" {
 		sshArgs = append(sshArgs, "-o", "ControlMaster=auto", "-o", fmt.Sprintf("ControlPath=%s", r.ControlPath), "-o", "ControlPersist=60s")
 	}
-	sshArgs = append(sshArgs, node, remoteCmd)
+	useStdin := len(remoteCmd) > maxSSHArgCmdLen
+	if useStdin {
+		sshArgs = append(sshArgs, node, "sh -s")
+	} else {
+		sshArgs = append(sshArgs, node, remoteCmd)
+	}
 
 	cmd := exec.Command("ssh", sshArgs...)
+	if useStdin {
+		cmd.Stdin = strings.NewReader(remoteCmd)
+	}
 	var stdoutBuf, stderrBuf bytes.Buffer
 	cmd.Stdout = &stdoutBuf
 	cmd.Stderr = &stderrBuf

@@ -124,8 +124,8 @@ func SuggestShelfNames(repoRelPath, sourceRelPath string, t ItemType) []string {
 		rawCandidates = append(rawCandidates, inRepoRel)
 	}
 
-	// 若末尾是 dist（如 slides/week1/dist 或 dist），额外提供去掉末尾 dist 的推荐名
-	if strings.EqualFold(base, "dist") {
+	// 若末尾是 dist 或 index（如 slides/week1/dist、slides/week1/index.html），额外提供去掉末尾 dist/index 的推荐名
+	if strings.EqualFold(base, "dist") || strings.EqualFold(base, "index") {
 		parentInRepo := strings.Trim(filepath.ToSlash(filepath.Dir(filepath.FromSlash(sourceRelPath))), "./")
 		parentInRepoUnderscore := strings.ReplaceAll(parentInRepo, "/", "_")
 		if parentInRepoUnderscore != "" {

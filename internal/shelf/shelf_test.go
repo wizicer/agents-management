@@ -102,6 +102,18 @@ func TestValidateShelfNameAndDefaultName(t *testing.T) {
 	if !hasSlidesWeek1 {
 		t.Fatalf("expected 'slides_week1' (without trailing dist) in %v", distSugs)
 	}
+
+	indexSugs := SuggestShelfNames("2-scripts/zkTokyo2608", "slides/week1/index.html", TypeSite)
+	hasIndexStripped := false
+	for _, s := range indexSugs {
+		if s == "slides_week1" {
+			hasIndexStripped = true
+			break
+		}
+	}
+	if !hasIndexStripped {
+		t.Fatalf("expected 'slides_week1' (without trailing index.html) in %v", indexSugs)
+	}
 }
 
 func TestShelf_AddScanUpdateRenameRemove(t *testing.T) {

@@ -90,6 +90,18 @@ func TestValidateShelfNameAndDefaultName(t *testing.T) {
 			t.Fatalf("sugs[%d]=%q, want %q", i, sugs[i], expected[i])
 		}
 	}
+
+	distSugs := SuggestShelfNames("2-scripts/zkTokyo2608", "slides/week1/dist", TypeSite)
+	hasSlidesWeek1 := false
+	for _, s := range distSugs {
+		if s == "slides_week1" {
+			hasSlidesWeek1 = true
+			break
+		}
+	}
+	if !hasSlidesWeek1 {
+		t.Fatalf("expected 'slides_week1' (without trailing dist) in %v", distSugs)
+	}
 }
 
 func TestShelf_AddScanUpdateRenameRemove(t *testing.T) {

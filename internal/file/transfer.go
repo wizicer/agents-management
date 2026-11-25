@@ -69,7 +69,7 @@ done
 `
 	}
 	script += "mkdir -p \"$root\"\n"
-	_, err := m.Runner.RunSSH(opts.Node, "sh -c "+shellQuote(script))
+	_, err := m.Runner.RunSSH(opts.Node, script)
 	return err
 }
 
@@ -111,7 +111,7 @@ func (m *FileManager) transfer(opts SyncOptions, env *runner.NodeEnv, files []Fi
 	if strings.ContainsAny(remoteRoot, "\r\n\x00") || !strings.HasPrefix(remoteRoot, "/") {
 		return fmt.Errorf("invalid remote workspace path %q", remoteRoot)
 	}
-	args := []string{"-avz", "--from0", "--files-from=" + list.Name()}
+	args := []string{"-avz", "--progress", "--from0", "--files-from=" + list.Name()}
 	if opts.FollowSymlinks {
 		args = append(args, "--copy-links")
 	}
@@ -121,8 +121,14 @@ func (m *FileManager) transfer(opts SyncOptions, env *runner.NodeEnv, files []Fi
 	} else {
 		args = append(args, remote, "./")
 	}
-	_, err = m.Runner.RunLocal(m.WS.RepoRoot, "rsync", args...)
-	return err
+	if m.Runner.Verbose {
+		fmt.Fprintf(os.Stderr, "➜ [rsync] %s\n", strings.Join(args, " "))
+	}
+	cmd := exec.Command("rsync", args...)
+	cmd.Dir = m.WS.RepoRoot
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
 }
 
 func (m *FileManager) sshCommand(node, command string) *exec.Cmd {

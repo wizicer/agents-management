@@ -55,26 +55,49 @@ while ($p) {
 		_, err := m.Runner.RunPowerShell(opts.Node, script)
 		return err
 	}
-	script = "root=" + m.remoteDirectory(false) + "\n"
-	for _, f := range files {
-		script += "p=\"$root\"/" + shellQuote(f.RelPath) + `
-while [ "$p" != / ] && [ "$p" != . ]; do
-    if [ -L "$p" ]; then
-        echo "destination contains symbolic link: $p" >&2
-        exit 1
-    fi
-    [ "$p" = "$root" ] && break
-    p=$(dirname "$p")
-done
+	script = "root=" + m.remoteDirectory(false) + `
+if [ -L "$root" ]; then
+    echo "destination contains symbolic link: $root" >&2
+    exit 1
+fi
+if [ -d "$root" ]; then
+    find "$root" -type l 2>/dev/null | sed "s|^$root/||"
+fi
+mkdir -p "$root"
 `
+	res, err := m.Runner.RunSSH(opts.Node, script)
+	if err != nil {
+		return err
 	}
-	script += "mkdir -p \"$root\"\n"
-	_, err := m.Runner.RunSSH(opts.Node, script)
-	return err
+	if res.Stdout == "" {
+		return nil
+	}
+	symlinks := make(map[string]struct{})
+	for _, line := range strings.Split(res.Stdout, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" {
+			symlinks[line] = struct{}{}
+		}
+	}
+	for _, f := range files {
+		p := f.RelPath
+		for p != "" && p != "." {
+			if _, ok := symlinks[p]; ok {
+				return fmt.Errorf("destination contains symbolic link: %s", p)
+			}
+			idx := strings.LastIndexByte(p, '/')
+			if idx < 0 {
+				break
+			}
+			p = p[:idx]
+		}
+	}
+	return nil
 }
 
 func (m *FileManager) transfer(opts SyncOptions, env *runner.NodeEnv, files []FileInfo) error {
 	if opts.Direction == "push" {
+		fmt.Fprintf(os.Stderr, "Preparing remote destination...\n")
 		if err := m.prepareRemoteDestination(opts, env, files); err != nil {
 			return err
 		}
@@ -95,6 +118,7 @@ func (m *FileManager) transfer(opts SyncOptions, env *runner.NodeEnv, files []Fi
 	if err := list.Close(); err != nil {
 		return err
 	}
+	fmt.Fprintf(os.Stderr, "Starting %s transfer...\n", opts.Proto)
 	if opts.Proto == "tar" {
 		return m.transferTar(opts, env, files, list.Name())
 	}

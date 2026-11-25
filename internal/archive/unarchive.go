@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"agents_management/internal/config"
 	"agents_management/internal/ui"
 	"agents_management/internal/workspace"
 )
@@ -55,6 +56,14 @@ func (m *Manager) Unarchive(opts UnarchiveOptions) error {
 
 	repoArchiveDir := filepath.Join(archiveRoot, filepath.FromSlash(relPath))
 	versions, err := scanArchivedVersions(repoArchiveDir)
+	if err != nil {
+		if histDir, histVersions, histFrom, hErr := findHistoricalArchives(m.Cfg, archiveRoot, relPath); hErr == nil && len(histVersions) > 0 {
+			fmt.Printf("🕰️  Found archives at historical path %s (moved to %s)\n", ui.Yellow(histFrom), ui.Green(relPath))
+			repoArchiveDir = histDir
+			versions = histVersions
+			err = nil
+		}
+	}
 	if err != nil {
 		if opts.ListOnly {
 			return listAllArchives(archiveRoot)
@@ -467,4 +476,67 @@ func pruneEmptyParents(dir, stopAt string) {
 		_ = os.Remove(curr)
 		curr = filepath.Dir(curr)
 	}
+}
+
+// MoveRepoBackups 在 am move 迁移仓库时，同步将 archive/bundle 备份目录从 oldRel 迁移到 newRel（目标已存在时安全合并）
+func MoveRepoBackups(oldRel, newRel string) (int, error) {
+	oldKey := filepath.ToSlash(strings.TrimSpace(oldRel))
+	newKey := filepath.ToSlash(strings.TrimSpace(newRel))
+	if oldKey == "" || newKey == "" || oldKey == newKey {
+		return 0, nil
+	}
+
+	archiveRoot, err := ResolveArchiveRoot()
+	if err != nil {
+		return 0, err
+	}
+	oldDir := filepath.Join(archiveRoot, filepath.FromSlash(oldKey))
+	entries, err := os.ReadDir(oldDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return 0, nil
+		}
+		return 0, err
+	}
+
+	newDir := filepath.Join(archiveRoot, filepath.FromSlash(newKey))
+	if err := os.MkdirAll(newDir, 0755); err != nil {
+		return 0, err
+	}
+
+	moved := 0
+	for _, e := range entries {
+		src := filepath.Join(oldDir, e.Name())
+		dst := filepath.Join(newDir, e.Name())
+		if _, sErr := os.Stat(dst); sErr == nil {
+			continue
+		}
+		if err := os.Rename(src, dst); err != nil {
+			return moved, err
+		}
+		moved++
+	}
+
+	if rem, rErr := os.ReadDir(oldDir); rErr == nil && len(rem) == 0 {
+		_ = os.Remove(oldDir)
+		pruneEmptyParents(filepath.Dir(oldDir), archiveRoot)
+	}
+	return moved, nil
+}
+
+func findHistoricalArchives(cfg *config.Manager, archiveRoot, currentRel string) (string, []archivedVersion, string, error) {
+	if cfg == nil {
+		return "", nil, "", fmt.Errorf("no config manager")
+	}
+	ancestors, err := cfg.FindHistoricalPathsFor(currentRel)
+	if err != nil {
+		return "", nil, "", err
+	}
+	for _, anc := range ancestors {
+		dir := filepath.Join(archiveRoot, filepath.FromSlash(anc.From))
+		if versions, sErr := scanArchivedVersions(dir); sErr == nil && len(versions) > 0 {
+			return dir, versions, anc.From, nil
+		}
+	}
+	return "", nil, "", fmt.Errorf("no historical archives found")
 }

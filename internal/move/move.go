@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"agents_management/internal/archive"
 	"agents_management/internal/compare"
 	"agents_management/internal/config"
 	"agents_management/internal/gallery"
@@ -277,6 +278,9 @@ func Execute(r *runner.Runner, cfg *config.Manager, ws *workspace.Info, opts Opt
 	}
 	if _, err := shelf.RenameRepoRelPath(oldRel, newRel); err != nil {
 		fmt.Fprintf(os.Stderr, "⚠️  Warning: moved directories, but failed to update shelf.json: %v\n", err)
+	}
+	if _, err := archive.MoveRepoBackups(oldRel, newRel); err != nil {
+		fmt.Fprintf(os.Stderr, "⚠️  Warning: moved directories, but failed to move archive backups: %v\n", err)
 	}
 	if err := cfg.RecordMove(oldRel, newRel); err != nil {
 		fmt.Fprintf(os.Stderr, "⚠️  Warning: moved directories, but failed to record move_history.json: %v\n", err)

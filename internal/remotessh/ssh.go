@@ -57,7 +57,10 @@ func BuildETArgs(node string, relPath string, isWindows bool, remoteCmd string) 
 		targetScript = sshArgs[len(sshArgs)-1]
 	}
 
-	return etPath, []string{"et", node, "-c", targetScript}, nil
+	if remoteCmd == "" {
+		return etPath, []string{"et", "-t", node, targetScript}, nil
+	}
+	return etPath, []string{"et", node, targetScript}, nil
 }
 
 func buildPOSIXArgs(sshPath, node, normRel, remoteCmd string) (string, []string, error) {

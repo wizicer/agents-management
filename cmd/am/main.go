@@ -57,6 +57,7 @@ Agent Session & Gallery Commands:
 
 Access & Node Management Commands:
   ssh          SSH into remote node and land directly inside the workspace directory
+  et           Eternal Terminal (et) into remote node and land inside workspace directory
   node         Manage registered target nodes and SSH authorization relationships
   grant        Grant node A permission to access node B via SSH key exchange (alias: am node grant)
   revoke       Revoke node A's permission to access node B (alias: am node revoke)
@@ -112,6 +113,24 @@ Examples:
   am ssh node-a                  # Open interactive shell in workspace on node-a
   am ssh -c "git status"         # Run command inside workspace on default node
   am ssh node-a -c "make test"   # Run command inside workspace on node-a`
+
+const etHelp = `Usage: am et [node] [-c "command"] [options]
+
+Connect to remote counterpart node using Eternal Terminal (et) and land inside the workspace directory.
+If [node] is omitted, targets the default node configured for this workspace.
+
+Arguments:
+  [node]                 Target node in ~/.ssh/config (optional if default node is set)
+
+Options:
+  -c, --command <cmd>    Execute command inside remote workspace directory instead of opening interactive shell
+  -h, --help             Show this help message
+
+Examples:
+  am et                          # Open interactive et shell in workspace on default node
+  am et node-a                   # Open interactive et shell in workspace on node-a
+  am et -c "git status"          # Run command inside workspace on default node
+  am et node-a -c "make test"    # Run command inside workspace on node-a`
 
 const gitNodeHelp = `Usage: am git node <subcommand> [arguments] [options]
        am git node [options]
@@ -1153,6 +1172,8 @@ func printHelp(args []string) {
 		fmt.Println(shelfHelp)
 	case "ssh":
 		fmt.Println(sshHelp)
+	case "et":
+		fmt.Println(etHelp)
 	case "grant":
 		fmt.Println(grantHelp)
 	case "revoke":
@@ -1326,6 +1347,8 @@ func main() {
 		handleShelf(cfgMgr, subArgs, showHelp)
 	case "ssh":
 		handleSSH(r, cfgMgr, subArgs, showHelp)
+	case "et":
+		handleET(r, cfgMgr, subArgs, showHelp)
 	case "node":
 		handleNode(r, cfgMgr, subArgs, showHelp)
 	case "grant":
@@ -4514,6 +4537,14 @@ func handleCompleteNodes(cfg *config.Manager) {
 }
 
 func handleSSH(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
+	handleRemoteShell(r, cfg, args, globalHelp, "ssh", sshHelp, remotessh.BuildSSHArgs)
+}
+
+func handleET(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool) {
+	handleRemoteShell(r, cfg, args, globalHelp, "et", etHelp, remotessh.BuildETArgs)
+}
+
+func handleRemoteShell(r *runner.Runner, cfg *config.Manager, args []string, globalHelp bool, cmdName, helpText string, buildFn func(string, string, bool, string) (string, []string, error)) {
 	var remoteCmd string
 	var hasHelp = globalHelp
 	var positional []string
@@ -4527,14 +4558,14 @@ func handleSSH(r *runner.Runner, cfg *config.Manager, args []string, globalHelp 
 				remoteCmd = args[i+1]
 				i++
 			} else {
-				fmt.Fprintf(os.Stderr, "Error: flag '%s' requires a command string argument.\n\n%s\n", arg, sshHelp)
+				fmt.Fprintf(os.Stderr, "Error: flag '%s' requires a command string argument.\n\n%s\n", arg, helpText)
 				os.Exit(1)
 			}
 		} else if strings.HasPrefix(arg, "-c=") || strings.HasPrefix(arg, "--command=") {
 			parts := strings.SplitN(arg, "=", 2)
 			remoteCmd = parts[1]
 		} else if strings.HasPrefix(arg, "-") {
-			fmt.Fprintf(os.Stderr, "Error: unknown option %q\n\n%s\n", arg, sshHelp)
+			fmt.Fprintf(os.Stderr, "Error: unknown option %q\n\n%s\n", arg, helpText)
 			os.Exit(1)
 		} else {
 			positional = append(positional, arg)
@@ -4542,13 +4573,13 @@ func handleSSH(r *runner.Runner, cfg *config.Manager, args []string, globalHelp 
 	}
 
 	if hasHelp {
-		fmt.Println(sshHelp)
+		fmt.Println(helpText)
 		os.Exit(0)
 	}
 
 	if len(positional) > 1 {
-		fmt.Fprintf(os.Stderr, "Error: 'am ssh' only accepts [node], got multiple arguments: %v\n👉 Did you mean: am ssh %s -c %q?\n\n%s\n",
-			positional, positional[0], strings.Join(positional[1:], " "), sshHelp)
+		fmt.Fprintf(os.Stderr, "Error: 'am %s' only accepts [node], got multiple arguments: %v\n👉 Did you mean: am %s %s -c %q?\n\n%s\n",
+			cmdName, positional, cmdName, positional[0], strings.Join(positional[1:], " "), helpText)
 		os.Exit(1)
 	}
 
@@ -4566,9 +4597,9 @@ func handleSSH(r *runner.Runner, cfg *config.Manager, args []string, globalHelp 
 	} else {
 		if defaultNode == "" {
 			if wsErr != nil {
-				fmt.Fprintf(os.Stderr, "Error: cannot detect workspace context: %v\n👉 To SSH to a node directly, specify the node: am ssh <node>\n", wsErr)
+				fmt.Fprintf(os.Stderr, "Error: cannot detect workspace context: %v\n👉 To connect to a node directly, specify the node: am %s <node>\n", wsErr, cmdName)
 			} else {
-				fmt.Fprintf(os.Stderr, "Error: %s\n", formatMissingNodeError(cfg, "ssh"))
+				fmt.Fprintf(os.Stderr, "Error: %s\n", formatMissingNodeError(cfg, cmdName))
 			}
 			os.Exit(1)
 		}
@@ -4576,25 +4607,25 @@ func handleSSH(r *runner.Runner, cfg *config.Manager, args []string, globalHelp 
 	}
 
 	// 探测远端操作系统环境 (Linux/macOS vs Windows)
-	// 若探测因网络或认证暂时受阻，回退至默认 POSIX 并由原生 ssh 接管展示交互提示
+	// 若探测因网络或认证暂时受阻，回退至默认 POSIX 并由原生命令接管展示交互提示
 	isWindows := false
 	env, err := r.DetectNodeEnv(targetNode)
 	if err == nil && env != nil {
 		isWindows = env.IsWindows
 	}
 
-	sshBin, sshArgs, err := remotessh.BuildSSHArgs(targetNode, relPath, isWindows, remoteCmd)
+	binPath, binArgs, err := buildFn(targetNode, relPath, isWindows, remoteCmd)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error building SSH command: %v\n", err)
+		fmt.Fprintf(os.Stderr, "Error building %s command: %v\n", strings.ToUpper(cmdName), err)
 		os.Exit(1)
 	}
 
 	if r.Verbose {
-		fmt.Fprintf(os.Stderr, "➜ [exec] %s %s\n", sshBin, strings.Join(sshArgs[1:], " "))
+		fmt.Fprintf(os.Stderr, "➜ [exec] %s %s\n", binPath, strings.Join(binArgs[1:], " "))
 	}
 
-	if err := remotessh.ExecuteProcess(sshBin, sshArgs); err != nil {
-		fmt.Fprintf(os.Stderr, "Error executing SSH: %v\n", err)
+	if err := remotessh.ExecuteProcess(binPath, binArgs); err != nil {
+		fmt.Fprintf(os.Stderr, "Error executing %s: %v\n", strings.ToUpper(cmdName), err)
 		os.Exit(1)
 	}
 }

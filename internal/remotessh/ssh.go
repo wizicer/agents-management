@@ -29,6 +29,37 @@ func BuildSSHArgs(node string, relPath string, isWindows bool, remoteCmd string)
 	return buildPOSIXArgs(sshPath, node, normRel, remoteCmd)
 }
 
+// BuildETArgs 生成用于连接远程节点的 et (Eternal Terminal) 可执行文件路径及完整命令行参数。
+func BuildETArgs(node string, relPath string, isWindows bool, remoteCmd string) (string, []string, error) {
+	if strings.TrimSpace(node) == "" {
+		return "", nil, fmt.Errorf("node cannot be empty")
+	}
+
+	etPath, err := exec.LookPath("et")
+	if err != nil {
+		return "", nil, fmt.Errorf("et binary not found in PATH: %w", err)
+	}
+
+	normRel := strings.Trim(strings.ReplaceAll(relPath, "\\", "/"), "/")
+
+	var targetScript string
+	if isWindows {
+		_, sshArgs, err := buildWindowsArgs(etPath, node, normRel, remoteCmd)
+		if err != nil {
+			return "", nil, err
+		}
+		targetScript = sshArgs[len(sshArgs)-1]
+	} else {
+		_, sshArgs, err := buildPOSIXArgs(etPath, node, normRel, remoteCmd)
+		if err != nil {
+			return "", nil, err
+		}
+		targetScript = sshArgs[len(sshArgs)-1]
+	}
+
+	return etPath, []string{"et", node, "-c", targetScript}, nil
+}
+
 func buildPOSIXArgs(sshPath, node, normRel, remoteCmd string) (string, []string, error) {
 	// 环境完整载入脚本：按序显式 source 用户的 profile 和 rc 配置文件
 	// 确保所有环境变量（如 API Keys、Tokens、代理配置）与 PATH 补充路径全部就位

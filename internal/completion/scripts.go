@@ -37,6 +37,7 @@ _am_commands() {
         'unarchive:Restore workspace from archived Git bundle'
         'unbundle:Alias for unarchive'
         'ssh:SSH into remote node and land inside workspace directory'
+        'et:Eternal Terminal (et) into remote node and land inside workspace directory'
         'node:Manage registered counterpart nodes and SSH authorization'
         'grant:Grant node A permission to access node B'
         'revoke:Revoke node A access to node B'
@@ -320,7 +321,7 @@ _am() {
                 esac
             fi
             ;;
-        ssh)
+        ssh|et)
             _arguments \
                 $global_opts \
                 '(-c --command)'{-c,--command}'[Execute command inside remote workspace]:command:' \
@@ -656,7 +657,7 @@ _am_completion() {
         cword=$COMP_CWORD
     fi
 
-    local commands="status s sync git file push pull move mv archive bundle unarchive unbundle ssh node grant revoke session sessions ss gallery g shelf sh config install completion version help"
+    local commands="status s sync git file push pull move mv archive bundle unarchive unbundle ssh et node grant revoke session sessions ss gallery g shelf sh config install completion version help"
     local nodes=$(_am_get_nodes)
 
     if [ $cword -eq 1 ]; then
@@ -864,7 +865,7 @@ _am_completion() {
             ;;
         esac
         ;;
-    ssh)
+    ssh|et)
         if [[ "$cur" == -* ]]; then
             COMPREPLY=($(compgen -W "-c --command -h --help" -- "$cur"))
         else

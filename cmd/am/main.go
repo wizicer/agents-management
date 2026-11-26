@@ -432,6 +432,7 @@ Subcommands:
   list [options]               List all managed nodes (use -a/--auth for authorization ledger)
   grant <from-node> <to-node>  Grant SSH access between two nodes (alias: am grant)
   revoke <from-node> <to-node> Revoke SSH access between two nodes (alias: am revoke)
+  default [node]               View or set default node for current workspace (alias: am git node default)
 
 Aliases:
   'am grant', 'am revoke', and 'am listauth' (equivalent to 'am node list -a') are top-level shortcuts.
@@ -1520,6 +1521,8 @@ func handleNode(r *runner.Runner, cfg *config.Manager, args []string, globalHelp
 			fmt.Printf("%-18s %-12s %-22s %-25s\n", n.Name, maxSize, profile, n.AddedAt)
 		}
 		fmt.Printf("\nTotal %d node(s) in managed inventory.\n", len(nodes))
+	case "default":
+		handleGitNode(r, cfg, append([]string{"default"}, args[1:]...), globalHelp)
 	default:
 		if action == "-h" || action == "--help" || hasHelp {
 			fmt.Println(nodeHelp)

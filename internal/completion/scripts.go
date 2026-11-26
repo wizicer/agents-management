@@ -343,11 +343,15 @@ _am() {
                 'rm:Alias for remove'
                 'grant:Authorize node A to access node B'
                 'revoke:Revoke node A access to node B'
+                'default:Get or set default node for current workspace (shortcut for am git node default)'
             )
             if (( CURRENT == 2 )); then
                 _describe -t node_cmds 'node subcommand' node_cmds
             else
                 case $words[2] in
+                default)
+                    _arguments $global_opts '1: :_am_nodes'
+                    ;;
                 status|s)
                     _arguments \
                         $global_opts \
@@ -823,7 +827,7 @@ _am_completion() {
         esac
         ;;
     node)
-        local node_cmds="status s speed max-size slow fast list ls add remove rm del grant revoke"
+        local node_cmds="status s speed max-size slow fast list ls add remove rm del grant revoke default"
         if [ $cword -eq 2 ]; then
             if [[ "$cur" == -* ]]; then
                 COMPREPLY=($(compgen -W "-h --help" -- "$cur"))

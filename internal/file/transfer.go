@@ -32,30 +32,31 @@ func validateDestination(root string, files []FileInfo) error {
 }
 
 func (m *FileManager) prepareRemoteDestination(opts SyncOptions, env *runner.NodeEnv, files []FileInfo) error {
-	var script string
+	var res *runner.Result
+	var err error
 	if env.IsWindows {
-		script = "$ErrorActionPreference = 'Stop'\n$root = " + m.remoteDirectory(true) + "\n"
-		for _, f := range files {
-			script += "$p = Join-Path $root " + psQuote(f.RelPath) + `
-while ($p) {
-    if (Test-Path -LiteralPath $p) {
-        $item = Get-Item -LiteralPath $p -Force
-        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-            throw ('destination contains symbolic link: ' + $p)
-        }
+		script := "$ErrorActionPreference = 'Stop'\n$root = " + m.remoteDirectory(true) + `
+if (Test-Path -LiteralPath $root) {
+    $rootItem = Get-Item -LiteralPath $root -Force
+    if ($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw ('destination contains symbolic link: ' + $root)
     }
-    if ($p -eq $root) { break }
-    $parent = Split-Path -Parent $p
-    if ($parent -eq $p) { break }
-    $p = $parent
+    $prefix = $root.TrimEnd('\', '/') + '\'
+    Get-ChildItem -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue |
+        Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint } |
+        ForEach-Object {
+            $rel = $_.FullName
+            if ($rel.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $rel = $rel.Substring($prefix.Length)
+            }
+            $rel -replace '\\', '/'
+        }
 }
+[void](New-Item -ItemType Directory -Force -Path $root)
 `
-		}
-		script += "[void](New-Item -ItemType Directory -Force -Path $root)\n"
-		_, err := m.Runner.RunPowerShell(opts.Node, script)
-		return err
-	}
-	script = "root=" + m.remoteDirectory(false) + `
+		res, err = m.Runner.RunPowerShell(opts.Node, script)
+	} else {
+		script := "root=" + m.remoteDirectory(false) + `
 if [ -L "$root" ]; then
     echo "destination contains symbolic link: $root" >&2
     exit 1
@@ -65,7 +66,8 @@ if [ -d "$root" ]; then
 fi
 mkdir -p "$root"
 `
-	res, err := m.Runner.RunSSH(opts.Node, script)
+		res, err = m.Runner.RunSSH(opts.Node, script)
+	}
 	if err != nil {
 		return err
 	}

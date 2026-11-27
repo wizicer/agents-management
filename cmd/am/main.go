@@ -3295,7 +3295,12 @@ func handleShelf(cfg *config.Manager, args []string, globalHelp bool) {
 			return
 		}
 		if len(items) == 0 {
-			fmt.Println("ℹ️  No shelved items found.")
+			if !allRepos {
+				fmt.Println("ℹ️  No shelved items found in current workspace.")
+				fmt.Println("👉 Use 'am shelf list --all' (or '-a') to list items across all workspaces.")
+			} else {
+				fmt.Println("ℹ️  No shelved items found.")
+			}
 			return
 		}
 		fmt.Printf("📚 Shelf (%s):\n", mgr.ShelfRoot)

@@ -154,6 +154,19 @@ func RunTUI(report GrepReport, opts GrepOptions) error {
 				model.moveSelection(1)
 			case 'k', 'K':
 				model.moveSelection(-1)
+			case 'r', 'R': // 直接恢复当前选中的 session
+				if len(model.Report.Matches) > 0 && model.SelectedSession < len(model.Report.Matches) {
+					s := model.Report.Matches[model.SelectedSession]
+					bin, binArgs, err := BuildResumeArgs(s.Product, s.ID, opts.TargetDir)
+					if err == nil {
+						tc.restore()
+						cmd := exec.Command(bin, binArgs[1:]...)
+						cmd.Stdin = os.Stdin
+						cmd.Stdout = os.Stdout
+						cmd.Stderr = os.Stderr
+						return cmd.Run()
+					}
+				}
 			}
 
 		case keyUp:
@@ -331,8 +344,14 @@ func renderSessionsScreen(sb *strings.Builder, m *TUIModel, width int, div strin
 			title = "(Untitled Session)"
 		}
 
-		line := fmt.Sprintf("%s %s [%-11s] %-36s  ⚡ %s match(es)  🕒 %s",
-			cursor, icon, s.Product, title, ui.BoldGreen(strconv.Itoa(s.TotalCount)), s.TimeStr)
+		var line string
+		if m.Report.Keyword != "" {
+			line = fmt.Sprintf("%s %s [%-11s] %-36s  ⚡ %s match(es)  🕒 %s",
+				cursor, icon, s.Product, title, ui.BoldGreen(strconv.Itoa(s.TotalCount)), s.TimeStr)
+		} else {
+			line = fmt.Sprintf("%s %s [%-11s] %-42s  🕒 %s",
+				cursor, icon, s.Product, title, s.TimeStr)
+		}
 
 		if i == m.SelectedSession {
 			sb.WriteString(ui.BoldCyan(line) + "\n")
@@ -343,7 +362,11 @@ func renderSessionsScreen(sb *strings.Builder, m *TUIModel, width int, div strin
 
 	sb.WriteString(div + "\n")
 	// 底部操作快捷键栏
-	sb.WriteString(" [↑/↓, j/k] Select Session   [Enter] View Matches   [q] Quit\n")
+	if m.Report.Keyword != "" {
+		sb.WriteString(" [↑/↓, j/k] Select Session   [r] Resume   [Enter] View Matches   [q] Quit\n")
+	} else {
+		sb.WriteString(" [↑/↓, j/k] Select Session   [r] Resume   [Enter] Inspect   [q] Quit\n")
+	}
 }
 
 func renderMatchesScreen(sb *strings.Builder, m *TUIModel, width int, div string) {

@@ -122,30 +122,32 @@ func (m *Manager) RunArchiveTUIWithScope(all bool) error {
 	}
 	model.reloadRepos()
 
-	// 如果初始处于当前工程模式，直接聚焦该工程的二级版本视图
+	// 如果初始处于当前工程模式，有归档则直接聚焦二级版本视图；若无归档则自动回退到子树或全局树形视图
 	if initialMode == tuiModeRepo && currentRepoRel != "" {
 		found := false
-		for idx, r := range model.Repos {
+		for _, r := range model.Repos {
 			if r.RelPath == currentRepoRel {
 				model.SelectedRepo = 0
 				model.Screen = tuiScreenVersions
 				model.SelectedVer = 0
-				_ = idx
 				found = true
 				break
 			}
 		}
 		if !found {
-			localPath := m.WS.RepoRoot
-			model.EmptyFocusedRepo = &archivedRepoEntry{
-				RelPath:     currentRepoRel,
-				ArchiveDir:  filepath.Join(archiveRoot, filepath.FromSlash(currentRepoRel)),
-				LocalPath:   localPath,
-				LocalStatus: inspectLocalStatus(localPath),
+			if inWorks {
+				model.ViewMode = tuiModeSubtree
+				model.applyFilter()
 			}
-			model.Screen = tuiScreenVersions
-			model.SelectedVer = 0
+			if len(model.FilteredIdx) == 0 {
+				model.ViewMode = tuiModeTree
+				model.applyFilter()
+			}
+			model.Screen = tuiScreenRepos
 		}
+	} else if initialMode == tuiModeSubtree && len(model.FilteredIdx) == 0 {
+		model.ViewMode = tuiModeTree
+		model.applyFilter()
 	}
 
 	tc, err := setupArchiveTerminal()
@@ -261,6 +263,13 @@ func (m *Manager) RunArchiveTUIWithScope(all bool) error {
 			} else if model.Screen == tuiScreenVersions {
 				model.promptRestoreSelected()
 			}
+		case archKeyTab:
+			if model.Screen == tuiScreenVersions {
+				model.Screen = tuiScreenRepos
+				model.EmptyFocusedRepo = nil
+				model.StatusMessage = ""
+			}
+			model.cycleViewMode()
 		case archKeyEsc:
 			if model.Screen == tuiScreenVersions {
 				model.Screen = tuiScreenRepos
@@ -793,12 +802,12 @@ func renderArchiveTUIFrame(m *archiveTUIModel) {
 	sb.WriteString(div + "\n")
 	if m.Screen == tuiScreenRepos {
 		if m.ViewMode == tuiModeTree {
-			sb.WriteString(" [↑/↓, j/k] Select   [Enter/Space] Expand/Open   [m] Mode   [/] Filter   [D] Trash   [q] Quit\n")
+			sb.WriteString(" [↑/↓, j/k] Select   [Enter/Space] Expand/Open   [Tab/m] Mode   [/] Filter   [D] Trash   [q] Quit\n")
 		} else {
-			sb.WriteString(" [↑/↓, j/k] Select   [Enter] Open Versions   [m] Mode   [/] Filter   [D] Trash   [q] Quit\n")
+			sb.WriteString(" [↑/↓, j/k] Select   [Enter] Open Versions   [Tab/m] Mode   [/] Filter   [D] Trash   [q] Quit\n")
 		}
 	} else {
-		sb.WriteString(" [↑/↓, j/k] Select   [Enter/r] Restore   [v] Verify   [d] Trash   [p] Prune   [m] Mode   [b/Esc] Back   [q] Quit\n")
+		sb.WriteString(" [↑/↓, j/k] Select   [Enter/r] Restore   [v] Verify   [d] Trash   [p] Prune   [Tab/m] Mode   [b/Esc] Back   [q] Quit\n")
 	}
 
 	fmt.Print(sb.String())
@@ -1119,6 +1128,7 @@ const (
 	archKeyEnter
 	archKeyEsc
 	archKeyBackspace
+	archKeyTab
 	archKeyCtrlC
 	archKeyChar
 )
@@ -1143,6 +1153,8 @@ func readArchiveKeyEvent() archKeyEvent {
 		return archKeyEvent{Type: archKeyEnter}
 	case 8, 127:
 		return archKeyEvent{Type: archKeyBackspace}
+	case 9:
+		return archKeyEvent{Type: archKeyTab}
 	case 27:
 		if n >= 3 && buf[1] == '[' {
 			switch buf[2] {

@@ -11,6 +11,7 @@
 ### CLI 动词原型与术语规范（Primitive Terminology）
 
 - **统一删除动词原型为 `remove`（`rm` 作为 Alias）**：在 CLI 命令设计、帮助文档与示例展示中，全称 `remove` 优先于短名展示（例如 `remove, rm`、`am node remove`、`am git node remove`），所有支持 `rm` 的地方均须默认同时支持 `remove`，并保持 `rm` 作为向后兼容及日常高频使用的短别名。
+- **提示信息中使用全称**：CLI 的错误提示、操作引导、帮助文档与示例输出中，命令、子命令与参数必须优先使用完整全称（如 `am shelf list --all`，而非 `am sh ls -a`）；短别名仅可作为括号补充或日常快捷输入。
 - **根命令快捷方式约束**：未来增加新命令时，除非用户特别要求，不要默认将快捷方式放到根命令级别（保持顶层命名空间简洁）。
 - **交互界面别名统一（`tui` / `ui`）**：所有支持 `tui` 子命令或 `--tui` 参数的地方，必须同步提供 `ui` / `--ui` 别名。
 - **CLI 变更同步联动**：新增或修改命令、子命令或参数时，须同步更新帮助文档（`cmd/am/main.go`）与 Zsh/Bash 补全脚本（`internal/completion/scripts.go`），并在验证后执行 `go install ./cmd/am`。

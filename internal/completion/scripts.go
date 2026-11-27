@@ -881,7 +881,7 @@ _am_completion() {
         ;;
     session)
         if [ $cword -eq 2 ]; then
-            COMPREPLY=($(compgen -W "list ls grep fuzzy -h --help" -- "$cur"))
+            COMPREPLY=($(compgen -W "list ls grep fuzzy resume -h --help" -- "$cur"))
         elif [ $cword -ge 3 ]; then
             case "${words[2]}" in
             list|ls)

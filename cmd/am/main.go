@@ -2582,8 +2582,40 @@ func handleSession(r *runner.Runner, args []string, globalHelp bool) {
 		executeSessionGrep(r, subArgs, false)
 	case "fuzzy":
 		executeSessionFuzzy(r, subArgs, false)
+	case "resume":
+		executeSessionResume(subArgs)
 	default:
 		fmt.Fprintf(os.Stderr, "Error: unknown session subcommand %q\n\n%s\n", subCmd, sessionHelp)
+		os.Exit(1)
+	}
+}
+
+func executeSessionResume(args []string) {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		fmt.Println("Usage: am session resume <session-id>\n\nResume an Agent session (Codex, Antigravity, Devin) by ID in the current workspace.")
+		return
+	}
+	targetID := strings.TrimSpace(args[0])
+	matched, err := session.FindSessionByID(targetID)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error loading sessions: %v\n", err)
+		os.Exit(1)
+	}
+	if matched == nil {
+		fmt.Fprintf(os.Stderr, "Error: session %q not found.\n", targetID)
+		os.Exit(1)
+	}
+	cwd, _ := os.Getwd()
+	if ws, wsErr := workspace.DetectContext(); wsErr == nil && ws != nil {
+		cwd = ws.RepoRoot
+	}
+	bin, binArgs, err := session.BuildResumeArgs(matched.Product, matched.ID, cwd)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		os.Exit(1)
+	}
+	if err := remotessh.ExecuteProcess(bin, binArgs); err != nil {
+		fmt.Fprintf(os.Stderr, "Error executing %s: %v\n", matched.Product, err)
 		os.Exit(1)
 	}
 }

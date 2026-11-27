@@ -81,9 +81,13 @@ func (m *SessionManager) List(opts SessionOptions) error {
 		}
 	}
 
-	// 规范化 targetDir
+	// 规范化 targetDir 并展开 move_history.json 中的历史路径
+	targetDirs := make(map[string]bool)
 	if targetDir != "" {
 		targetDir = normalizeDir(targetDir)
+		for _, d := range ExpandHistoricalDirs(targetDir) {
+			targetDirs[d] = true
+		}
 	}
 
 	// 过滤与聚合
@@ -113,9 +117,10 @@ func (m *SessionManager) List(opts SessionOptions) error {
 
 			// 若指定了目标工程目录且非 --all，仅展示与目标目录相关的会话
 			if !opts.AllDirs && targetDir != "" {
-				if normD != targetDir {
+				if !targetDirs[normD] {
 					continue
 				}
+				normD = targetDir
 			}
 
 			// 关键词搜索

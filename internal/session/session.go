@@ -393,56 +393,18 @@ func clearSessionProgress() {
 }
 
 func (m *SessionManager) collectSessions() (*RawReport, error) {
-	var report *RawReport
-
-	// 1. 优先寻找 mtb-agent 可执行文件 (MultiToolsBox 的原生后端)
-	binPath := findMTBAgentExecutable()
-	if binPath != "" {
+	report, err := collectNativeSessions()
+	if err != nil {
 		if !m.Runner.Quiet {
-			printSessionProgress("Loading agent sessions (mtb-agent)...")
-		}
-		cmd := exec.Command(binPath, "directories", "--rpc")
-		stdout, err := cmd.StdoutPipe()
-		if err == nil && cmd.Start() == nil {
-			var lastResult *RawReport
-			reader := bufio.NewReaderSize(stdout, 1024*1024)
-			for {
-				line, rErr := reader.ReadString('\n')
-				if strings.Contains(line, `"type":"result"`) {
-					type RPCMsg struct {
-						Type  string    `json:"type"`
-						Value RawReport `json:"value"`
-					}
-					var msg RPCMsg
-					if jsonErr := json.Unmarshal([]byte(line), &msg); jsonErr == nil {
-						lastResult = &msg.Value
-					}
-				}
-				if rErr != nil {
-					break
-				}
-			}
-			_ = cmd.Wait()
-			if lastResult != nil {
-				report = lastResult
-			}
-		}
-	}
-
-	// 2. 回退机制：原生 Go 轻量级只读提取
-	if report == nil {
-		var err error
-		report, err = collectNativeSessions()
-		if err != nil {
 			clearSessionProgress()
-			return nil, err
 		}
+		return nil, err
 	}
 	if !m.Runner.Quiet {
-		clearSessionProgress()
+		printSessionProgress("Resolving session timestamps...")
 	}
 
-	// 3. 关联并注入会话的最新活跃时间戳 (支持跨 Agent 按时间逆序排序)
+	// 关联并注入会话的最新活跃时间戳 (支持跨 Agent 按时间逆序排序)
 	timeMap := loadSessionTimeMap()
 	for i := range report.Sessions {
 		s := &report.Sessions[i]
@@ -453,43 +415,14 @@ func (m *SessionManager) collectSessions() (*RawReport, error) {
 			}
 		}
 	}
+	if !m.Runner.Quiet {
+		clearSessionProgress()
+	}
 
 	return report, nil
 }
 
-func findMTBAgentExecutable() string {
-	if p := os.Getenv("MTB_AGENT_BIN"); p != "" {
-		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
-			return p
-		}
-	}
-
-	if p, err := exec.LookPath("mtb-agent"); err == nil {
-		return p
-	}
-
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-
-	candidates := []string{
-		filepath.Join(home, "Works/2-scripts/quicktool/multi-tools-box/target/release/mtb-agent"),
-		filepath.Join(home, "Works/2-scripts/quicktool/multi-tools-box/target/debug/mtb-agent"),
-		filepath.Join(home, "Library/Application Support/MultiToolsBox/mtb-agent"),
-		filepath.Join(home, ".local/bin/mtb-agent"),
-	}
-
-	for _, c := range candidates {
-		if fi, err := os.Stat(c); err == nil && !fi.IsDir() {
-			return c
-		}
-	}
-
-	return ""
-}
-
-// collectNativeSessions 在无 mtb-agent 独立二进制时提供的纯 Go 内置轻量级扫描兜底
+// collectNativeSessions 纯 Go 内置轻量级扫描本地各 Agent 会话索引
 func collectNativeSessions() (*RawReport, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -504,6 +437,30 @@ func collectNativeSessions() (*RawReport, error) {
 	codexHome := os.Getenv("CODEX_HOME")
 	if codexHome == "" {
 		codexHome = filepath.Join(home, ".codex")
+	}
+
+	if dbFiles, globErr := filepath.Glob(filepath.Join(codexHome, "state_*.sqlite")); globErr == nil {
+		for _, dbFile := range dbFiles {
+			out, qErr := querySQLiteReadOnly(dbFile, "SELECT id, title, cwd, COALESCE(updated_at_ms, updated_at * 1000) AS ts_ms FROM threads WHERE archived = 0")
+			if qErr == nil {
+				type row struct {
+					ID    string `json:"id"`
+					Title string `json:"title"`
+					Cwd   string `json:"cwd"`
+					TsMs  int64  `json:"ts_ms"`
+				}
+				var rows []row
+				if json.Unmarshal(out, &rows) == nil {
+					for _, r := range rows {
+						var dirs []string
+						if r.Cwd != "" {
+							dirs = []string{r.Cwd}
+						}
+						addSession(recordMap, "Codex", r.ID, r.Title, dirs, r.TsMs)
+					}
+				}
+			}
+		}
 	}
 
 	// 检查 session_index.jsonl

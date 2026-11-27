@@ -2067,6 +2067,7 @@ func handleUnarchive(r *runner.Runner, cfg *config.Manager, args []string, globa
 	var force bool
 	var dryRun bool
 	var tuiMode bool
+	var allMode bool
 	var positional []string
 
 	for i := 0; i < len(args); i++ {
@@ -2074,8 +2075,10 @@ func handleUnarchive(r *runner.Runner, cfg *config.Manager, args []string, globa
 		if arg == "-h" || arg == "--help" || globalHelp {
 			fmt.Println(gitUnarchiveHelp)
 			os.Exit(0)
-		} else if arg == "--tui" || arg == "--ui" || arg == "--interactive" {
+		} else if arg == "tui" || arg == "ui" || arg == "--tui" || arg == "--ui" || arg == "--interactive" {
 			tuiMode = true
+		} else if arg == "-a" || arg == "--all" {
+			allMode = true
 		} else if arg == "-l" || arg == "--list" {
 			listOnly = true
 		} else if arg == "--delete-bundle" {
@@ -2108,7 +2111,7 @@ func handleUnarchive(r *runner.Runner, cfg *config.Manager, args []string, globa
 
 	mgr := archive.New(r, ws, cfg)
 	if tuiMode {
-		if err := mgr.RunArchiveTUI(); err != nil {
+		if err := mgr.RunArchiveTUIWithScope(allMode); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 			os.Exit(1)
 		}

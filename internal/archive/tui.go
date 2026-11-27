@@ -22,6 +22,22 @@ const (
 	tuiScreenVersions = 1
 )
 
+const (
+	tuiModeRepo    = 0 // 当前工程目录
+	tuiModeSubtree = 1 // 当前目录作为父目录，显示所有子项目
+	tuiModeTree    = 2 // 全局树形结构
+)
+
+type archiveTreeRow struct {
+	IsDir     bool
+	DirPath   string
+	Label     string
+	Depth     int
+	Expanded  bool
+	RepoCount int
+	RepoIdx   int
+}
+
 type archivedRepoEntry struct {
 	RelPath     string
 	ArchiveDir  string
@@ -36,8 +52,14 @@ type archiveTUIModel struct {
 	ArchiveRoot      string
 	WorksRoot        string
 	Screen           int
+	ViewMode         int
+	ScopeRel         string
+	InWorksScope     bool
+	CurrentRepoRel   string
 	Repos            []archivedRepoEntry
 	FilteredIdx      []int
+	TreeRows         []archiveTreeRow
+	CollapsedDirs    map[string]bool
 	EmptyFocusedRepo *archivedRepoEntry
 	SelectedRepo     int
 	SelectedVer      int
@@ -53,6 +75,11 @@ type archiveTUIModel struct {
 
 // RunArchiveTUI 启动交互式归档管理与恢复 TUI
 func (m *Manager) RunArchiveTUI() error {
+	return m.RunArchiveTUIWithScope(false)
+}
+
+// RunArchiveTUIWithScope 启动交互式归档管理与恢复 TUI（支持默认作用域或 --all 全局树形视图）
+func (m *Manager) RunArchiveTUIWithScope(all bool) error {
 	fi, err := os.Stdin.Stat()
 	if err != nil || (fi.Mode()&os.ModeCharDevice) == 0 {
 		return fmt.Errorf("interactive TUI mode requires an interactive terminal (stdin/stdout must be a TTY)")
@@ -67,22 +94,43 @@ func (m *Manager) RunArchiveTUI() error {
 		return err
 	}
 
+	scopeRel, inWorks := detectArchiveScopeRel(worksRoot)
+	var currentRepoRel string
+	if m.WS != nil && m.WS.RelPath != "" {
+		currentRepoRel = m.WS.RelPath
+	}
+
+	initialMode := tuiModeTree
+	if !all {
+		if currentRepoRel != "" {
+			initialMode = tuiModeRepo
+		} else if inWorks {
+			initialMode = tuiModeSubtree
+		}
+	}
+
 	model := &archiveTUIModel{
-		Mgr:         m,
-		ArchiveRoot: archiveRoot,
-		WorksRoot:   worksRoot,
-		Screen:      tuiScreenRepos,
+		Mgr:            m,
+		ArchiveRoot:    archiveRoot,
+		WorksRoot:      worksRoot,
+		Screen:         tuiScreenRepos,
+		ViewMode:       initialMode,
+		ScopeRel:       scopeRel,
+		InWorksScope:   inWorks,
+		CurrentRepoRel: currentRepoRel,
+		CollapsedDirs:  make(map[string]bool),
 	}
 	model.reloadRepos()
 
-	// 如果当前就在某个项目目录下（无论是否已有归档），默认直接进入该项目的二级版本视图
-	if m.WS != nil && m.WS.RelPath != "" {
+	// 如果初始处于当前工程模式，直接聚焦该工程的二级版本视图
+	if initialMode == tuiModeRepo && currentRepoRel != "" {
 		found := false
 		for idx, r := range model.Repos {
-			if r.RelPath == m.WS.RelPath {
-				model.SelectedRepo = idx
+			if r.RelPath == currentRepoRel {
+				model.SelectedRepo = 0
 				model.Screen = tuiScreenVersions
 				model.SelectedVer = 0
+				_ = idx
 				found = true
 				break
 			}
@@ -90,8 +138,8 @@ func (m *Manager) RunArchiveTUI() error {
 		if !found {
 			localPath := m.WS.RepoRoot
 			model.EmptyFocusedRepo = &archivedRepoEntry{
-				RelPath:     m.WS.RelPath,
-				ArchiveDir:  filepath.Join(archiveRoot, filepath.FromSlash(m.WS.RelPath)),
+				RelPath:     currentRepoRel,
+				ArchiveDir:  filepath.Join(archiveRoot, filepath.FromSlash(currentRepoRel)),
 				LocalPath:   localPath,
 				LocalStatus: inspectLocalStatus(localPath),
 			}
@@ -177,9 +225,34 @@ func (m *Manager) RunArchiveTUI() error {
 				model.Screen = tuiScreenRepos
 				model.EmptyFocusedRepo = nil
 				model.StatusMessage = ""
+			} else if model.Screen == tuiScreenRepos && model.ViewMode == tuiModeTree {
+				if row := model.currentTreeRow(); row != nil {
+					if row.IsDir && row.Expanded {
+						model.CollapsedDirs[row.DirPath] = true
+						model.rebuildTreeRows()
+					} else if idx := strings.LastIndex(row.DirPath, "/"); idx > 0 {
+						parent := row.DirPath[:idx]
+						model.selectTreeDir(parent)
+					} else if !row.IsDir {
+						if pIdx := strings.LastIndex(model.Repos[row.RepoIdx].RelPath, "/"); pIdx > 0 {
+							model.selectTreeDir(model.Repos[row.RepoIdx].RelPath[:pIdx])
+						}
+					}
+				}
 			}
 		case archKeyRight, archKeyEnter:
 			if model.Screen == tuiScreenRepos {
+				if model.ViewMode == tuiModeTree {
+					if row := model.currentTreeRow(); row != nil && row.IsDir {
+						if model.CollapsedDirs[row.DirPath] {
+							delete(model.CollapsedDirs, row.DirPath)
+						} else {
+							model.CollapsedDirs[row.DirPath] = true
+						}
+						model.rebuildTreeRows()
+						break
+					}
+				}
 				if repo := model.currentRepo(); repo != nil {
 					model.Screen = tuiScreenVersions
 					model.SelectedVer = 0
@@ -212,6 +285,21 @@ func (m *Manager) RunArchiveTUI() error {
 					model.Screen = tuiScreenRepos
 					model.EmptyFocusedRepo = nil
 					model.StatusMessage = ""
+				}
+			case 'm', 'M':
+				if model.Screen == tuiScreenRepos {
+					model.cycleViewMode()
+				}
+			case ' ':
+				if model.Screen == tuiScreenRepos && model.ViewMode == tuiModeTree {
+					if row := model.currentTreeRow(); row != nil && row.IsDir {
+						if model.CollapsedDirs[row.DirPath] {
+							delete(model.CollapsedDirs, row.DirPath)
+						} else {
+							model.CollapsedDirs[row.DirPath] = true
+						}
+						model.rebuildTreeRows()
+					}
 				}
 			case '/':
 				if model.Screen == tuiScreenRepos {
@@ -295,14 +383,93 @@ func (m *archiveTUIModel) reloadRepos() {
 	m.applyFilter()
 }
 
+func detectArchiveScopeRel(worksRoot string) (string, bool) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", false
+	}
+	absCwd, err := filepath.Abs(cwd)
+	if err != nil {
+		return "", false
+	}
+	absWorks, err := filepath.Abs(worksRoot)
+	if err != nil {
+		return "", false
+	}
+	if realCwd, err := filepath.EvalSymlinks(absCwd); err == nil {
+		absCwd = realCwd
+	}
+	if realWorks, err := filepath.EvalSymlinks(absWorks); err == nil {
+		absWorks = realWorks
+	}
+	rel, err := filepath.Rel(absWorks, absCwd)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return "", false
+	}
+	if rel == "." {
+		return "", true
+	}
+	return filepath.ToSlash(rel), true
+}
+
+func (m *archiveTUIModel) viewModeLabel() string {
+	switch m.ViewMode {
+	case tuiModeRepo:
+		return "Repo"
+	case tuiModeSubtree:
+		if m.ScopeRel == "" {
+			return "Subtree: ~/Works"
+		}
+		return "Subtree: " + m.ScopeRel
+	default:
+		return "All (Tree)"
+	}
+}
+
+func (m *archiveTUIModel) cycleViewMode() {
+	switch m.ViewMode {
+	case tuiModeRepo:
+		if m.InWorksScope {
+			m.ViewMode = tuiModeSubtree
+		} else {
+			m.ViewMode = tuiModeTree
+		}
+	case tuiModeSubtree:
+		m.ViewMode = tuiModeTree
+	default:
+		if m.CurrentRepoRel != "" {
+			m.ViewMode = tuiModeRepo
+		} else if m.InWorksScope {
+			m.ViewMode = tuiModeSubtree
+		}
+	}
+	m.SelectedRepo = 0
+	m.applyFilter()
+}
+
 func (m *archiveTUIModel) applyFilter() {
 	m.FilteredIdx = nil
 	q := strings.ToLower(strings.TrimSpace(m.FilterQuery))
 	for i, r := range m.Repos {
+		switch m.ViewMode {
+		case tuiModeRepo:
+			if m.CurrentRepoRel != "" && r.RelPath != m.CurrentRepoRel {
+				continue
+			}
+		case tuiModeSubtree:
+			if m.ScopeRel != "" && r.RelPath != m.ScopeRel && !strings.HasPrefix(r.RelPath, m.ScopeRel+"/") {
+				continue
+			}
+		}
 		if q == "" || strings.Contains(strings.ToLower(r.RelPath), q) {
 			m.FilteredIdx = append(m.FilteredIdx, i)
 		}
 	}
+	if m.ViewMode == tuiModeTree {
+		m.rebuildTreeRows()
+		return
+	}
+	m.TreeRows = nil
 	if m.SelectedRepo >= len(m.FilteredIdx) {
 		m.SelectedRepo = len(m.FilteredIdx) - 1
 	}
@@ -311,9 +478,86 @@ func (m *archiveTUIModel) applyFilter() {
 	}
 }
 
+func (m *archiveTUIModel) rebuildTreeRows() {
+	m.TreeRows = nil
+	if m.CollapsedDirs == nil {
+		m.CollapsedDirs = make(map[string]bool)
+	}
+	dirCounts := make(map[string]int)
+	for _, repoIdx := range m.FilteredIdx {
+		parts := strings.Split(m.Repos[repoIdx].RelPath, "/")
+		for d := 1; d < len(parts); d++ {
+			dirPath := strings.Join(parts[:d], "/")
+			dirCounts[dirPath]++
+		}
+	}
+	emittedDirs := make(map[string]bool)
+	for _, repoIdx := range m.FilteredIdx {
+		rel := m.Repos[repoIdx].RelPath
+		parts := strings.Split(rel, "/")
+		hiddenByCollapsed := false
+		for d := 1; d < len(parts); d++ {
+			dirPath := strings.Join(parts[:d], "/")
+			if !emittedDirs[dirPath] {
+				emittedDirs[dirPath] = true
+				expanded := !m.CollapsedDirs[dirPath]
+				m.TreeRows = append(m.TreeRows, archiveTreeRow{
+					IsDir:     true,
+					DirPath:   dirPath,
+					Label:     parts[d-1],
+					Depth:     d - 1,
+					Expanded:  expanded,
+					RepoCount: dirCounts[dirPath],
+					RepoIdx:   -1,
+				})
+			}
+			if m.CollapsedDirs[dirPath] {
+				hiddenByCollapsed = true
+				break
+			}
+		}
+		if !hiddenByCollapsed {
+			m.TreeRows = append(m.TreeRows, archiveTreeRow{
+				IsDir:   false,
+				Label:   parts[len(parts)-1],
+				Depth:   len(parts) - 1,
+				RepoIdx: repoIdx,
+			})
+		}
+	}
+	if m.SelectedRepo >= len(m.TreeRows) {
+		m.SelectedRepo = len(m.TreeRows) - 1
+	}
+	if m.SelectedRepo < 0 {
+		m.SelectedRepo = 0
+	}
+}
+
+func (m *archiveTUIModel) currentTreeRow() *archiveTreeRow {
+	if len(m.TreeRows) == 0 || m.SelectedRepo < 0 || m.SelectedRepo >= len(m.TreeRows) {
+		return nil
+	}
+	return &m.TreeRows[m.SelectedRepo]
+}
+
+func (m *archiveTUIModel) selectTreeDir(dirPath string) {
+	for i, row := range m.TreeRows {
+		if row.IsDir && row.DirPath == dirPath {
+			m.SelectedRepo = i
+			return
+		}
+	}
+}
+
 func (m *archiveTUIModel) currentRepo() *archivedRepoEntry {
 	if m.Screen == tuiScreenVersions && m.EmptyFocusedRepo != nil {
 		return m.EmptyFocusedRepo
+	}
+	if m.ViewMode == tuiModeTree {
+		if row := m.currentTreeRow(); row != nil && !row.IsDir && row.RepoIdx >= 0 && row.RepoIdx < len(m.Repos) {
+			return &m.Repos[row.RepoIdx]
+		}
+		return nil
 	}
 	if len(m.FilteredIdx) == 0 || m.SelectedRepo < 0 || m.SelectedRepo >= len(m.FilteredIdx) {
 		return nil
@@ -331,15 +575,19 @@ func (m *archiveTUIModel) currentVersion() *archivedVersion {
 
 func (m *archiveTUIModel) moveCursor(delta int) {
 	if m.Screen == tuiScreenRepos {
-		if len(m.FilteredIdx) == 0 {
+		total := len(m.FilteredIdx)
+		if m.ViewMode == tuiModeTree {
+			total = len(m.TreeRows)
+		}
+		if total == 0 {
 			return
 		}
 		m.SelectedRepo += delta
 		if m.SelectedRepo < 0 {
 			m.SelectedRepo = 0
 		}
-		if m.SelectedRepo >= len(m.FilteredIdx) {
-			m.SelectedRepo = len(m.FilteredIdx) - 1
+		if m.SelectedRepo >= total {
+			m.SelectedRepo = total - 1
 		}
 		m.SelectedVer = 0
 	} else if m.Screen == tuiScreenVersions {
@@ -541,7 +789,11 @@ func renderArchiveTUIFrame(m *archiveTUIModel) {
 
 	sb.WriteString(div + "\n")
 	if m.Screen == tuiScreenRepos {
-		sb.WriteString(" [↑/↓, j/k] Select   [Enter] Open Versions   [/] Filter   [D] Trash Repo Archives   [q] Quit\n")
+		if m.ViewMode == tuiModeTree {
+			sb.WriteString(" [↑/↓, j/k] Select   [Enter/Space] Expand/Open   [m] Mode   [/] Filter   [D] Trash   [q] Quit\n")
+		} else {
+			sb.WriteString(" [↑/↓, j/k] Select   [Enter] Open Versions   [m] Mode   [/] Filter   [D] Trash   [q] Quit\n")
+		}
 	} else {
 		sb.WriteString(" [↑/↓, j/k] Select   [Enter/r] Restore   [v] Verify   [d] Trash Version   [p] Prune Old   [b/Esc] Back   [q] Quit\n")
 	}
@@ -556,8 +808,55 @@ func renderArchiveReposScreen(sb *strings.Builder, m *archiveTUIModel, div strin
 	} else if m.FilterQuery != "" {
 		filterBar = fmt.Sprintf("  |  🔍 Filter: %s (Esc to clear)", ui.Yellow(m.FilterQuery))
 	}
-	sb.WriteString(fmt.Sprintf(" 📦 Archived Repositories: %d%s\n", len(m.FilteredIdx), filterBar))
+	sb.WriteString(fmt.Sprintf(" 📦 Archived Repositories: %d  |  View: %s%s\n", len(m.FilteredIdx), ui.BoldCyan(m.viewModeLabel()), filterBar))
 	sb.WriteString(div + "\n")
+
+	if m.ViewMode == tuiModeTree {
+		if len(m.TreeRows) == 0 {
+			sb.WriteString("\n  ℹ️  No matching archived repositories found.\n\n")
+			return
+		}
+		maxRows := m.TermRows - 10
+		if maxRows < 3 {
+			maxRows = 3
+		}
+		start := 0
+		if m.SelectedRepo >= maxRows {
+			start = m.SelectedRepo - maxRows + 1
+		}
+		end := start + maxRows
+		if end > len(m.TreeRows) {
+			end = len(m.TreeRows)
+		}
+		for i := start; i < end; i++ {
+			row := m.TreeRows[i]
+			cursor := "  "
+			if i == m.SelectedRepo {
+				cursor = "👉"
+			}
+			indent := strings.Repeat("  ", row.Depth)
+			var line string
+			if row.IsDir {
+				arrow := "▾"
+				if !row.Expanded {
+					arrow = "▸"
+				}
+				line = fmt.Sprintf("%s %s%s 📁 %s (%d)", cursor, indent, arrow, row.Label, row.RepoCount)
+			} else {
+				r := m.Repos[row.RepoIdx]
+				badge := formatLocalStatusBadge(r.LocalStatus)
+				latest := r.Versions[0].Timestamp
+				line = fmt.Sprintf("%s %s📄 %-28s  %2d ver(s)  %9s  latest:%s  %s",
+					cursor, indent, row.Label, len(r.Versions), formatArchiveBytes(r.TotalBytes), latest, badge)
+			}
+			if i == m.SelectedRepo {
+				sb.WriteString(ui.BoldCyan(line) + "\n")
+			} else {
+				sb.WriteString(line + "\n")
+			}
+		}
+		return
+	}
 
 	if len(m.FilteredIdx) == 0 {
 		sb.WriteString("\n  ℹ️  No matching archived repositories found.\n\n")

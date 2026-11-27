@@ -100,6 +100,13 @@ func (m *SessionManager) Grep(opts GrepOptions) error {
 
 	prodFilter := strings.ToLower(strings.TrimSpace(opts.Product))
 
+	targetDirs := make(map[string]bool)
+	if targetDir != "" {
+		for _, d := range ExpandHistoricalDirs(targetDir) {
+			targetDirs[d] = true
+		}
+	}
+
 	// 2. 筛选符合工程目录与产品范围的目标会话
 	var candidates []RawSession
 	for _, s := range rawReport.Sessions {
@@ -110,7 +117,7 @@ func (m *SessionManager) Grep(opts GrepOptions) error {
 		if !opts.AllDirs && targetDir != "" {
 			matched := false
 			for _, d := range s.Directories {
-				if normalizeDir(d) == targetDir {
+				if targetDirs[normalizeDir(d)] {
 					matched = true
 					break
 				}
@@ -126,6 +133,9 @@ func (m *SessionManager) Grep(opts GrepOptions) error {
 	home, _ := os.UserHomeDir()
 
 	// 3. 预先构建 Codex 滚动转录文件索引映射 (提高多会话检索效率)
+	if !opts.JSON {
+		printSessionProgress("Indexing Codex transcripts...")
+	}
 	codexFileIndex := buildCodexRolloutIndex(home)
 
 	report := GrepReport{
@@ -138,7 +148,10 @@ func (m *SessionManager) Grep(opts GrepOptions) error {
 	kwLower := strings.ToLower(keyword)
 
 	// 4. 对每个匹配会话搜索其转录文件与标题
-	for _, s := range candidates {
+	for idx, s := range candidates {
+		if !opts.JSON && (idx%5 == 0 || idx+1 == len(candidates)) {
+			printSessionProgress(fmt.Sprintf("Scanning sessions (%d/%d)...", idx+1, len(candidates)))
+		}
 		sessMatch := SessionMatch{
 			Product:     s.Product,
 			ID:          s.ID,
@@ -178,6 +191,10 @@ func (m *SessionManager) Grep(opts GrepOptions) error {
 			report.Matches = append(report.Matches, sessMatch)
 			report.TotalMatches += sessMatch.TotalCount
 		}
+	}
+
+	if !opts.JSON {
+		clearSessionProgress()
 	}
 
 	report.SessionsMatched = len(report.Matches)

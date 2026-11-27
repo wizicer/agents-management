@@ -380,12 +380,27 @@ func sortJSONSessions(sessList []DisplaySession) {
 }
 
 // collectSessions 统一探测并调用底层扫描工具或内置收集器
+func printSessionProgress(msg string) {
+	if fi, err := os.Stderr.Stat(); err == nil && (fi.Mode()&os.ModeCharDevice) != 0 {
+		fmt.Fprintf(os.Stderr, "\r\033[K⏳ %s", msg)
+	}
+}
+
+func clearSessionProgress() {
+	if fi, err := os.Stderr.Stat(); err == nil && (fi.Mode()&os.ModeCharDevice) != 0 {
+		fmt.Fprint(os.Stderr, "\r\033[K")
+	}
+}
+
 func (m *SessionManager) collectSessions() (*RawReport, error) {
 	var report *RawReport
 
 	// 1. 优先寻找 mtb-agent 可执行文件 (MultiToolsBox 的原生后端)
 	binPath := findMTBAgentExecutable()
 	if binPath != "" {
+		if !m.Runner.Quiet {
+			printSessionProgress("Loading agent sessions (mtb-agent)...")
+		}
 		cmd := exec.Command(binPath, "directories", "--rpc")
 		stdout, err := cmd.StdoutPipe()
 		if err == nil && cmd.Start() == nil {
@@ -419,8 +434,12 @@ func (m *SessionManager) collectSessions() (*RawReport, error) {
 		var err error
 		report, err = collectNativeSessions()
 		if err != nil {
+			clearSessionProgress()
 			return nil, err
 		}
+	}
+	if !m.Runner.Quiet {
+		clearSessionProgress()
 	}
 
 	// 3. 关联并注入会话的最新活跃时间戳 (支持跨 Agent 按时间逆序排序)
@@ -481,6 +500,7 @@ func collectNativeSessions() (*RawReport, error) {
 	recordMap := make(map[string]*RawSession)
 
 	// 1. Codex sessions (通过 ~/.codex/state_*.sqlite 及 session_index.jsonl)
+	printSessionProgress("Loading Codex sessions...")
 	codexHome := os.Getenv("CODEX_HOME")
 	if codexHome == "" {
 		codexHome = filepath.Join(home, ".codex")
@@ -512,6 +532,7 @@ func collectNativeSessions() (*RawReport, error) {
 	}
 
 	// 2. Antigravity CLI (通过 ~/.gemini/antigravity-cli/conversation_summaries.db)
+	printSessionProgress("Loading Antigravity sessions...")
 	agyCLIPath := filepath.Join(home, ".gemini/antigravity-cli/conversation_summaries.db")
 	if fi, err := os.Stat(agyCLIPath); err == nil && !fi.IsDir() {
 		// 使用只读 sqlite3 临时快照查询
@@ -538,6 +559,7 @@ func collectNativeSessions() (*RawReport, error) {
 	}
 
 	// 3. Devin CLI (通过 ~/.local/share/devin/cli/sessions.db)
+	printSessionProgress("Loading Devin sessions...")
 	devinCLIPath := filepath.Join(home, ".local/share/devin/cli/sessions.db")
 	if fi, err := os.Stat(devinCLIPath); err == nil && !fi.IsDir() {
 		out, err := querySQLiteReadOnly(devinCLIPath, "SELECT id, title, working_directory, workspace_dirs, last_activity_at, created_at FROM sessions")

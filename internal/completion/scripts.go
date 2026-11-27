@@ -661,7 +661,7 @@ _am_completion() {
         cword=$COMP_CWORD
     fi
 
-    local commands="status s sync git file push pull move mv archive bundle unarchive unbundle ssh et node grant revoke session sessions ss gallery g shelf sh config install completion version help"
+    local commands="status s sync git file push pull move mv archive bundle unarchive unbundle ssh et node grant revoke session sessions ss shelf sh config install completion version help"
     local nodes=$(_am_get_nodes)
 
     if [ $cword -eq 1 ]; then

@@ -16,7 +16,6 @@ import (
 	"agents_management/internal/config"
 	"agents_management/internal/evac"
 	"agents_management/internal/file"
-	"agents_management/internal/gallery"
 	"agents_management/internal/move"
 	"agents_management/internal/nodestatus"
 	"agents_management/internal/remotessh"
@@ -1167,8 +1166,6 @@ func printHelp(args []string) {
 			}
 		}
 		fmt.Println(sessionHelp)
-	case "gallery", "g":
-		fmt.Println(galleryHelp)
 	case "shelf", "sh":
 		handleShelf(nil, subArgs, true)
 	case "ssh":
@@ -1342,8 +1339,6 @@ func main() {
 		handleSession(r, subArgs, showHelp)
 	case "sessions", "ss":
 		handleSessionShortcut(r, subArgs, showHelp)
-	case "gallery", "g":
-		handleGallery(r, subArgs, showHelp)
 	case "shelf", "sh":
 		handleShelf(cfgMgr, subArgs, showHelp)
 	case "ssh":
@@ -3339,180 +3334,6 @@ func handleShelf(cfg *config.Manager, args []string, globalHelp bool) {
 		fmt.Fprintf(os.Stderr, "Error: unknown shelf subcommand %q\n\n%s\n", subCmd, shelfHelp)
 		os.Exit(1)
 	}
-}
-
-func handleGallery(r *runner.Runner, args []string, globalHelp bool) {
-	if globalHelp || len(args) == 0 {
-		fmt.Println(galleryHelp)
-		return
-	}
-
-	subCmd := args[0]
-	subArgs := args[1:]
-
-	if subCmd == "-h" || subCmd == "--help" {
-		fmt.Println(galleryHelp)
-		return
-	}
-
-	switch subCmd {
-	case "update":
-		var targetArg string
-		for _, a := range subArgs {
-			if a == "-h" || a == "--help" {
-				fmt.Println(galleryHelp)
-				return
-			}
-			if !strings.HasPrefix(a, "-") && targetArg == "" {
-				targetArg = a
-			}
-		}
-		repoRoot, relPath, err := resolveGalleryRepo(targetArg)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
-		}
-		if !r.Quiet {
-			fmt.Printf("🔍 Scanning gallery assets in %s...\n", ui.BoldCyan(relPath))
-		}
-		rg, stats, err := gallery.Update(repoRoot, relPath)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
-		}
-		for _, w := range stats.Warnings {
-			fmt.Fprintf(os.Stderr, "⚠️  %s\n", w)
-		}
-		if !r.Quiet {
-			fmt.Printf("✅ Gallery updated for %s: %d item(s) (%d newly parsed, %d cached by hash).\n",
-				ui.BoldCyan(rg.RepoRelPath), stats.TotalItems, stats.NewlyParsed, stats.CacheHits)
-		}
-
-	case "remove", "rm":
-		var targetArg string
-		for _, a := range subArgs {
-			if a == "-h" || a == "--help" {
-				fmt.Println(galleryHelp)
-				return
-			}
-			if !strings.HasPrefix(a, "-") && targetArg == "" {
-				targetArg = a
-			}
-		}
-		relPath, err := resolveGalleryRelPathForRemove(targetArg)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
-		}
-		removed, err := gallery.Remove(relPath)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
-		}
-		if !r.Quiet {
-			if removed {
-				fmt.Printf("🗑️  Removed %s from gallery index.\n", ui.BoldCyan(relPath))
-			} else {
-				fmt.Printf("ℹ️  No gallery record found for %s.\n", relPath)
-			}
-		}
-
-	case "list", "ls":
-		var jsonOutput bool
-		var filterRel string
-		for _, a := range subArgs {
-			if a == "-h" || a == "--help" {
-				fmt.Println(galleryHelp)
-				return
-			} else if a == "--json" {
-				jsonOutput = true
-			} else if !strings.HasPrefix(a, "-") && filterRel == "" {
-				filterRel = strings.Trim(filepath.ToSlash(filepath.Clean(a)), "/")
-			}
-		}
-		if err := gallery.PrintList(filterRel, jsonOutput); err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			os.Exit(1)
-		}
-
-	default:
-		fmt.Fprintf(os.Stderr, "Error: unknown gallery subcommand %q\n\n%s\n", subCmd, galleryHelp)
-		os.Exit(1)
-	}
-}
-
-func resolveGalleryRepo(targetArg string) (string, string, error) {
-	if strings.TrimSpace(targetArg) == "" {
-		ws, err := workspace.DetectContext()
-		if err != nil {
-			return "", "", err
-		}
-		return ws.RepoRoot, ws.RelPath, nil
-	}
-
-	worksRoot, err := workspace.GetWorksRoot()
-	if err != nil {
-		return "", "", err
-	}
-	if realRoot, rErr := filepath.EvalSymlinks(worksRoot); rErr == nil {
-		worksRoot = realRoot
-	}
-
-	absPath := targetArg
-	if !filepath.IsAbs(absPath) {
-		// 先尝试按相对 ~/Works/ 解析，若不存在再按相对 cwd 解析
-		candidate := filepath.Join(worksRoot, filepath.FromSlash(targetArg))
-		if fi, sErr := os.Stat(candidate); sErr == nil && fi.IsDir() {
-			absPath = candidate
-		} else {
-			absPath, _ = filepath.Abs(targetArg)
-		}
-	}
-	if realAbs, rErr := filepath.EvalSymlinks(absPath); rErr == nil {
-		absPath = realAbs
-	}
-
-	fi, err := os.Stat(absPath)
-	if err != nil || !fi.IsDir() {
-		return "", "", fmt.Errorf("target directory %q does not exist", targetArg)
-	}
-	rel, err := filepath.Rel(worksRoot, absPath)
-	if err != nil || strings.HasPrefix(rel, "..") || rel == "." {
-		return "", "", fmt.Errorf("target directory %q must be a project subdirectory under %s", absPath, worksRoot)
-	}
-	return absPath, filepath.ToSlash(rel), nil
-}
-
-func resolveGalleryRelPathForRemove(targetArg string) (string, error) {
-	if strings.TrimSpace(targetArg) == "" {
-		ws, err := workspace.DetectContext()
-		if err != nil {
-			return "", err
-		}
-		return ws.RelPath, nil
-	}
-
-	if filepath.IsAbs(targetArg) {
-		worksRoot, err := workspace.GetWorksRoot()
-		if err == nil {
-			if realRoot, rErr := filepath.EvalSymlinks(worksRoot); rErr == nil {
-				worksRoot = realRoot
-			}
-			cleanAbs := filepath.Clean(targetArg)
-			if realAbs, rErr := filepath.EvalSymlinks(cleanAbs); rErr == nil {
-				cleanAbs = realAbs
-			}
-			if rel, rErr := filepath.Rel(worksRoot, cleanAbs); rErr == nil && !strings.HasPrefix(rel, "..") && rel != "." {
-				return filepath.ToSlash(rel), nil
-			}
-		}
-	}
-
-	clean := strings.Trim(filepath.ToSlash(filepath.Clean(targetArg)), "/")
-	if clean == "" || clean == "." || strings.HasPrefix(clean, "..") {
-		return "", fmt.Errorf("invalid gallery relative path: %q", targetArg)
-	}
-	return clean, nil
 }
 
 // formatMissingNodeError 生成没有配置默认节点时的清晰格式化错误提示

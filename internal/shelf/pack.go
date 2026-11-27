@@ -13,8 +13,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"agents_management/internal/gallery"
 )
 
 // SiteMeta 为 site zip 包根目录写入的 _meta.json 元数据，方便读者或脚本快速批量读取标题与摘要
@@ -66,7 +64,7 @@ func BuildSiteMeta(baseDir string, files []string, item ShelfItem) SiteMeta {
 			entryRel = filepath.ToSlash(rel)
 		}
 		if raw, err := os.ReadFile(entryAbs); err == nil {
-			t, s := gallery.ExtractHTMLSummary(string(raw), item.SourceRelPath, 0)
+			t, s := ExtractHTMLSummary(string(raw), item.SourceRelPath, 0)
 			if t != "" {
 				title = t
 			}

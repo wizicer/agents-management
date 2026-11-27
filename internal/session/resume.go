@@ -90,7 +90,7 @@ func BuildResumeArgs(product, sessionID, workDir string) (string, []string, erro
 		if err != nil {
 			return "", nil, fmt.Errorf("devin binary not found in PATH: %w", err)
 		}
-		return bin, []string{"devin", "--resume", id}, nil
+		return bin, []string{"devin", "--resume", filepath.Base(id)}, nil
 	default:
 		return "", nil, fmt.Errorf("unsupported agent product %q for resume", product)
 	}

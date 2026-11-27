@@ -287,9 +287,12 @@ func (m *Manager) RunArchiveTUIWithScope(all bool) error {
 					model.StatusMessage = ""
 				}
 			case 'm', 'M':
-				if model.Screen == tuiScreenRepos {
-					model.cycleViewMode()
+				if model.Screen == tuiScreenVersions {
+					model.Screen = tuiScreenRepos
+					model.EmptyFocusedRepo = nil
+					model.StatusMessage = ""
 				}
+				model.cycleViewMode()
 			case ' ':
 				if model.Screen == tuiScreenRepos && model.ViewMode == tuiModeTree {
 					if row := model.currentTreeRow(); row != nil && row.IsDir {
@@ -766,7 +769,7 @@ func renderArchiveTUIFrame(m *archiveTUIModel) {
 	doubleDiv := strings.Repeat("═", width)
 
 	sb.WriteString(doubleDiv + "\n")
-	sb.WriteString(fmt.Sprintf(" 🗄️  Agents Management · Git Archive Manager  (%s)\n", ui.Gray(m.ArchiveRoot)))
+	sb.WriteString(fmt.Sprintf(" 🗄️  Agents Management · Git Archive Manager  |  View: %s  (%s)\n", ui.BoldCyan(m.viewModeLabel()), ui.Gray(m.ArchiveRoot)))
 	sb.WriteString(doubleDiv + "\n")
 
 	if m.Screen == tuiScreenRepos {
@@ -795,7 +798,7 @@ func renderArchiveTUIFrame(m *archiveTUIModel) {
 			sb.WriteString(" [↑/↓, j/k] Select   [Enter] Open Versions   [m] Mode   [/] Filter   [D] Trash   [q] Quit\n")
 		}
 	} else {
-		sb.WriteString(" [↑/↓, j/k] Select   [Enter/r] Restore   [v] Verify   [d] Trash Version   [p] Prune Old   [b/Esc] Back   [q] Quit\n")
+		sb.WriteString(" [↑/↓, j/k] Select   [Enter/r] Restore   [v] Verify   [d] Trash   [p] Prune   [m] Mode   [b/Esc] Back   [q] Quit\n")
 	}
 
 	fmt.Print(sb.String())

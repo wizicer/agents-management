@@ -1984,6 +1984,7 @@ func handleArchive(r *runner.Runner, cfg *config.Manager, args []string, globalH
 	var purge bool
 	var withIgnored bool
 	var dryRun bool
+	var removeDir bool
 	var tuiMode bool
 
 	helpText := gitArchiveHelp
@@ -2010,6 +2011,8 @@ func handleArchive(r *runner.Runner, cfg *config.Manager, args []string, globalH
 			withIgnored = true
 		case "--dry-run":
 			dryRun = true
+		case "-d", "--remove-dir", "--rmdir":
+			removeDir = true
 		default:
 			if strings.HasPrefix(arg, "-") {
 				fmt.Fprintf(os.Stderr, "Error: unknown flag %q for '%s'\n\n%s\n", arg, cmdLabel, helpText)
@@ -2053,6 +2056,7 @@ func handleArchive(r *runner.Runner, cfg *config.Manager, args []string, globalH
 		Purge:        purge,
 		WithIgnored:  withIgnored,
 		DryRun:       dryRun,
+		RemoveDir:    removeDir,
 	}
 
 	if err := mgr.Archive(opts); err != nil {

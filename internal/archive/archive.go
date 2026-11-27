@@ -31,6 +31,7 @@ type ArchiveOptions struct {
 	Purge        bool // 彻底删除本地仓库内容，不进入系统 Trash (--purge)
 	WithIgnored  bool // 额外打包 gitignored 文件 (--with-ignored)
 	DryRun       bool // 仅预览检查与将执行的操作 (--dry-run)
+	RemoveDir    bool // 归档清理内容后连同空目录本身一起删除 (-d / --remove-dir / --rmdir)
 }
 
 // ArchiveMetadata 记录与 .bundle 配套保存的元数据
@@ -204,7 +205,11 @@ func (m *Manager) Archive(opts ArchiveOptions) error {
 		if estBytes := estimateGitBundleBytes(m.Runner, m.WS.RepoRoot); estBytes > 0 {
 			estStr = fmt.Sprintf(" (estimated size: ~%s)", formatArchiveBytes(estBytes))
 		}
-		fmt.Printf("⚠️  Archive will create bundle at %s%s and %s (preserving empty %s).\n", bundlePath, estStr, cleanupAction, m.WS.RepoRoot)
+		dirNote := fmt.Sprintf("(preserving empty %s)", m.WS.RepoRoot)
+		if opts.RemoveDir {
+			dirNote = fmt.Sprintf("and remove %s", m.WS.RepoRoot)
+		}
+		fmt.Printf("⚠️  Archive will create bundle at %s%s and %s %s.\n", bundlePath, estStr, cleanupAction, dirNote)
 		fmt.Print("Proceed with archive? [y/N]: ")
 		reader := bufio.NewReader(os.Stdin)
 		answer, _ := reader.ReadString('\n')
@@ -297,6 +302,15 @@ func (m *Manager) Archive(opts ArchiveOptions) error {
 		}
 		if !m.Runner.Quiet && trashDest != "" {
 			fmt.Printf("   Moved to Trash: %s\n", trashDest)
+		}
+	}
+
+	if opts.RemoveDir {
+		if err := os.Remove(m.WS.RepoRoot); err != nil {
+			return fmt.Errorf("bundle saved at %s, but failed to remove empty directory %q: %w", bundlePath, m.WS.RepoRoot, err)
+		}
+		if !m.Runner.Quiet {
+			fmt.Printf("   Removed empty directory: %s\n", m.WS.RepoRoot)
 		}
 	}
 

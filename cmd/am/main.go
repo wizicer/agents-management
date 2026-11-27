@@ -1170,7 +1170,7 @@ func printHelp(args []string) {
 	case "gallery", "g":
 		fmt.Println(galleryHelp)
 	case "shelf", "sh":
-		fmt.Println(shelfHelp)
+		handleShelf(nil, subArgs, true)
 	case "ssh":
 		fmt.Println(sshHelp)
 	case "et":
@@ -3005,8 +3005,90 @@ func handleConfig(cfgMgr *config.Manager, args []string, globalHelp bool) {
 	}
 }
 
+func shelfSubcommandHelp(subCmd string) string {
+	switch subCmd {
+	case "scan":
+		return `Usage: am shelf scan [options]
+
+Discover md/pdf/html/site deliverables in the current workspace.
+
+Options:
+  --json    Output results in JSON format
+  -h, --help
+            Show this help message`
+	case "add":
+		return `Usage: am shelf add <source> [options]
+
+Add a file (md/pdf/html) or site directory onto ~/OneDrive/shelf.
+
+Arguments:
+  <source>              Path to file or directory to shelve (required)
+
+Options:
+  -n, --name <name>     Custom shelf name (no slashes allowed)
+  --whole-dir           Pack HTML file's entire parent directory into site zip
+  -f, --force           Overwrite existing target on shelf
+  -h, --help            Show this help message
+
+Examples:
+  am sh add README.md
+  am sh add dist/ --name my-slides
+  am sh add index.html --whole-dir`
+	case "update":
+		return `Usage: am shelf update [name] [options]
+
+Re-copy/re-pack shelved items whose local source hash changed.
+
+Arguments:
+  [name]                Specific shelved item name (optional)
+
+Options:
+  -a, --all             Update across all workspaces
+  -f, --force           Force re-pack even if hash unchanged
+  -h, --help            Show this help message`
+	case "remove", "rm":
+		return `Usage: am shelf remove <name> [options]
+       am shelf rm <name> [options]
+
+Remove an item from the shelf and shelf.json.
+
+Arguments:
+  <name>                Shelved item name (required)
+
+Options:
+  --keep-file           Unregister from shelf.json without deleting shelf file
+  -h, --help            Show this help message`
+	case "rename", "mv", "move":
+		return `Usage: am shelf rename <old_name> <new_name>
+       am shelf mv <old_name> <new_name>
+
+Rename a shelved item without touching local source files.`
+	case "list", "ls":
+		return `Usage: am shelf list [options]
+       am shelf ls [options]
+
+List shelved items.
+
+Options:
+  -a, --all             List items across all workspaces
+  --json                Output results in JSON format
+  -h, --help            Show this help message`
+	case "tui", "ui":
+		return `Usage: am shelf tui [options]
+       am shelf ui [options]
+
+Launch interactive TUI browser & manager for shelved items.
+
+Options:
+  -a, --all             Include items from all workspaces
+  -h, --help            Show this help message`
+	default:
+		return shelfHelp
+	}
+}
+
 func handleShelf(cfg *config.Manager, args []string, globalHelp bool) {
-	if globalHelp || len(args) == 0 {
+	if len(args) == 0 {
 		fmt.Println(shelfHelp)
 		return
 	}
@@ -3017,10 +3099,14 @@ func handleShelf(cfg *config.Manager, args []string, globalHelp bool) {
 		fmt.Println(shelfHelp)
 		return
 	}
+	if globalHelp {
+		fmt.Println(shelfSubcommandHelp(subCmd))
+		return
+	}
 
 	for _, a := range subArgs {
 		if a == "-h" || a == "--help" {
-			fmt.Println(shelfHelp)
+			fmt.Println(shelfSubcommandHelp(subCmd))
 			return
 		}
 	}
@@ -3096,7 +3182,7 @@ func handleShelf(cfg *config.Manager, args []string, globalHelp bool) {
 			}
 		}
 		if len(positional) == 0 {
-			fmt.Fprintf(os.Stderr, "Error: 'am shelf add' requires <source>\n\n%s\n", shelfHelp)
+			fmt.Fprintf(os.Stderr, "Error: 'am shelf add' requires <source>\n\n%s\n", shelfSubcommandHelp("add"))
 			os.Exit(1)
 		}
 		item, addErr := mgr.Add(shelf.AddOptions{
@@ -3168,7 +3254,7 @@ func handleShelf(cfg *config.Manager, args []string, globalHelp bool) {
 			}
 		}
 		if len(positional) == 0 {
-			fmt.Fprintf(os.Stderr, "Error: 'am shelf remove' requires <name>\n\n%s\n", shelfHelp)
+			fmt.Fprintf(os.Stderr, "Error: 'am shelf remove' requires <name>\n\n%s\n", shelfSubcommandHelp("remove"))
 			os.Exit(1)
 		}
 		removed, rmErr := mgr.Remove(shelf.RemoveOptions{
@@ -3183,7 +3269,7 @@ func handleShelf(cfg *config.Manager, args []string, globalHelp bool) {
 
 	case "rename", "mv", "move":
 		if len(subArgs) < 2 {
-			fmt.Fprintf(os.Stderr, "Error: 'am shelf rename' requires <old_name> <new_name>\n\n%s\n", shelfHelp)
+			fmt.Fprintf(os.Stderr, "Error: 'am shelf rename' requires <old_name> <new_name>\n\n%s\n", shelfSubcommandHelp("rename"))
 			os.Exit(1)
 		}
 		renamed, rnErr := mgr.Rename(subArgs[0], subArgs[1])

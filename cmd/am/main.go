@@ -2584,6 +2584,8 @@ func handleSession(r *runner.Runner, args []string, globalHelp bool) {
 		executeSessionFuzzy(r, subArgs, false)
 	case "resume":
 		executeSessionResume(subArgs)
+	case "tui", "ui":
+		executeSessionList(r, append([]string{"--tui"}, subArgs...), false)
 	default:
 		fmt.Fprintf(os.Stderr, "Error: unknown session subcommand %q\n\n%s\n", subCmd, sessionHelp)
 		os.Exit(1)
@@ -2644,6 +2646,10 @@ func handleSessionShortcut(r *runner.Runner, args []string, globalHelp bool) {
 		executeSessionGrep(r, args[1:], false)
 	case "fuzzy":
 		executeSessionFuzzy(r, args[1:], false)
+	case "resume":
+		executeSessionResume(args[1:])
+	case "tui", "ui":
+		executeSessionList(r, append([]string{"--tui"}, args[1:]...), false)
 	default:
 		// am ss [cmd] / am sessions [cmd]: 若不是已知子命令，作为 am session list 的参数透明透传
 		// 例如 am ss --all, am ss -q keyword, am ss /path/to/project

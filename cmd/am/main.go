@@ -48,10 +48,9 @@ Status & Synchronization Commands:
   unarchive    Restore workspace from archived OneDrive Git bundle (alias: am git unarchive)
   unbundle     Alias for 'am unarchive'
 
-Agent Session & Gallery Commands:
+Agent Session & Shelf Commands:
   session      Inspect which local Agent sessions (Antigravity, Codex, Devin) operated on projects
   sessions, ss Shortcut to list local Agent sessions (alias for 'am session list')
-  gallery, g   Organize and index workspace documentation & sites (md, html, pdf, site)
   shelf, sh    Publish & update repository deliverables (md, pdf, site zip) to ~/OneDrive/shelf
 
 Access & Node Management Commands:
@@ -443,31 +442,6 @@ Examples:
   am node grant node-a node-b            # Grant node-a SSH access to node-b
 
 Use 'am node <subcommand> --help' for details on a specific subcommand.`
-
-const galleryHelp = `Usage: am gallery <subcommand> [arguments] [options]
-       am g <subcommand> [arguments] [options]
-
-Organize and index workspace documentation & site entries (md, html, pdf, site) into ~/.config/agents-management/gallery.json.
-
-Subcommands:
-  update [path]           Scan current (or specified) workspace repo and update its gallery index & summaries
-  remove, rm [rel-path]   Remove current (or specified) workspace repo from the gallery index
-  list, ls [rel-path]     Display indexed gallery items (supports --json)
-
-Supported Assets:
-  md                      Extracts heading title and strips Markdown markup into plain summary
-  html                    Extracts <title>, <meta description>, and falls back to <body> text
-  pdf                     Extracts text via 'mtb pdf extract --stdout' and builds summary (cached by file hash)
-  site                    Detects 'make serve', 'npm run serve', and 'dist/index.html' as separate site entries
-
-Environment Variables:
-  AM_GALLERY_SUMMARY_LEN  Override maximum summary length in characters (default: 200)
-
-Examples:
-  am gallery update                      # Index/refresh docs & sites in current workspace
-  am gallery remove                      # Remove current workspace from gallery index
-  am gallery remove 2-scripts/old_repo   # Remove by relative path under ~/Works/
-  am gallery list --json                 # Print full gallery index as JSON`
 
 const nodeSpeedHelp = `Usage: am node speed <node> [value] [options]
        am node max-size <node> [value] [options]

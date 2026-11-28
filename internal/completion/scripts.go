@@ -44,8 +44,6 @@ _am_commands() {
         'session:Manage and inspect AI Agent sessions (subcommands: list, grep, fuzzy)'
         'sessions:List AI Agent sessions (shortcut for am session list)'
         'ss:List AI Agent sessions (shortcut for am session list)'
-        'gallery:Organize and index workspace documentation (md, html, pdf, site)'
-        'g:Alias for gallery'
         'shelf:Publish and update workspace deliverables (md, pdf, site zip) to shelf'
         'sh:Alias for shelf'
         'config:Manage global client settings (Ollama URL, model, thinking, etc.)'
@@ -955,15 +953,6 @@ _am_completion() {
             esac
         elif [ $cword -eq 4 ] && [[ "${words[2]}" == "set" ]] && [[ "${words[3]}" == "ollama-thinking" ]]; then
             COMPREPLY=($(compgen -W "true false" -- "$cur"))
-        fi
-        ;;
-    gallery|g)
-        if [ $cword -eq 2 ]; then
-            COMPREPLY=($(compgen -W "update remove rm list ls -h --help" -- "$cur"))
-        elif [[ "${words[2]}" == "list" || "${words[2]}" == "ls" ]]; then
-            COMPREPLY=($(compgen -W "--json -h --help" -- "$cur"))
-        else
-            COMPREPLY=($(compgen -d -- "$cur"))
         fi
         ;;
     completion)

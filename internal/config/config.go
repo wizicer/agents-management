@@ -439,7 +439,38 @@ func (m *Manager) saveNodesUnlocked(nodes []ManagedNode) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(m.nodesFilePath(), data, 0644)
+	return writeFileAtomic(m.nodesFilePath(), data, 0644)
+}
+
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 // LoadLedger 读取本地期望权限账本
@@ -548,7 +579,7 @@ func (m *Manager) saveLedgerUnlocked(ledger *AuthLedger) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(m.ledgerFilePath(), data, 0644)
+	return writeFileAtomic(m.ledgerFilePath(), data, 0644)
 }
 
 // settingsFilePath 获取 settings.json 物理路径 (全小写)
@@ -850,7 +881,7 @@ func (m *Manager) saveSettingsUnlocked(s *Settings) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(m.settingsFilePath(), data, 0644)
+	return writeFileAtomic(m.settingsFilePath(), data, 0644)
 }
 
 const (

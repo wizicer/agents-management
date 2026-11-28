@@ -47,7 +47,7 @@ func (m *Manager) saveMoveHistoryUnlocked(records []MoveRecord) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(m.moveHistoryFilePath(), data, 0644)
+	return writeFileAtomic(m.moveHistoryFilePath(), data, 0644)
 }
 
 // RecordMove 无条件追加一条工作区迁移记录到 move_history.json

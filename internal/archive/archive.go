@@ -100,6 +100,9 @@ func (m *Manager) Archive(opts ArchiveOptions) error {
 	if err != nil {
 		return fmt.Errorf("cannot archive an empty Git repository (0 commits); commit at least once or remove manually")
 	}
+	if firstHash := workspace.DetectFirstCommitHash(m.WS.RepoRoot); firstHash != "" {
+		_ = m.Cfg.SetWorkspaceFirstCommitHash(m.WS.RelPath, firstHash)
+	}
 
 	// 2. 前置检查：仅在非 BackupOnly (archive) 模式下检查关联远端节点与本地工作区干净度
 	wsNodes, _ := m.Cfg.GetWorkspaceNodes(m.WS.RelPath)

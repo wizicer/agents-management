@@ -3571,6 +3571,9 @@ func handleGitSync(r *runner.Runner, cfg *config.Manager, args []string, globalH
 		fmt.Fprintf(os.Stderr, "Error: current workspace %q is not a Git repository.\nCannot sync an uninitialized directory.\n👉 Run: am pull [node] (to clone repository first), or run 'git init'\n", ws.RepoRoot)
 		os.Exit(1)
 	}
+	if firstHash := workspace.DetectFirstCommitHash(ws.RepoRoot); firstHash != "" {
+		_ = cfg.SetWorkspaceFirstCommitHash(ws.RelPath, firstHash)
+	}
 
 	defaultNode, _ := cfg.GetWorkspaceDefaultNode(ws.RelPath)
 	var targetNode string

@@ -1,7 +1,13 @@
 package session
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
+
+	"agents_management/internal/config"
+	"agents_management/internal/workspace"
 )
 
 func TestNormalizeDir(t *testing.T) {
@@ -88,5 +94,76 @@ func TestParseTimeStr(t *testing.T) {
 		if !c.shouldValid && val != 0 {
 			t.Errorf("expected 0 for %q, got %d", c.input, val)
 		}
+	}
+}
+
+func TestExpandHistoricalDirs_FirstCommitHashOnlyLinksMissingDir(t *testing.T) {
+	tmpHome := t.TempDir()
+	t.Setenv("HOME", tmpHome)
+
+	worksRoot := filepath.Join(tmpHome, "Works")
+	newRepo := filepath.Join(worksRoot, "2-scripts", "new-repo")
+	existingOldRepo := filepath.Join(worksRoot, "2-scripts", "existing-old")
+	missingOldRel := "2-scripts/missing-old"
+
+	if err := os.MkdirAll(newRepo, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(existingOldRepo, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = newRepo
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+	runGit("init")
+	if err := os.WriteFile(filepath.Join(newRepo, "README.md"), []byte("hi"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "README.md")
+	runGit("commit", "-m", "init")
+
+	firstHash := workspace.DetectFirstCommitHash(newRepo)
+	if firstHash == "" {
+		t.Fatal("expected non-empty first commit hash")
+	}
+
+	cfg, err := config.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = cfg.SetWorkspaceFirstCommitHash("2-scripts/new-repo", firstHash)
+	_ = cfg.SetWorkspaceFirstCommitHash("2-scripts/existing-old", firstHash)
+	_ = cfg.SetWorkspaceFirstCommitHash(missingOldRel, firstHash)
+
+	dirs := ExpandHistoricalDirs(newRepo)
+	hasMissing := false
+	hasExisting := false
+	missingAbs := normalizeDir(filepath.Join(worksRoot, filepath.FromSlash(missingOldRel)))
+	existingAbs := normalizeDir(existingOldRepo)
+	for _, d := range dirs {
+		if d == missingAbs {
+			hasMissing = true
+		}
+		if d == existingAbs {
+			hasExisting = true
+		}
+	}
+	if !hasMissing {
+		t.Errorf("expected missing old repo %q to be linked, got %v", missingAbs, dirs)
+	}
+	if hasExisting {
+		t.Errorf("expected existing old repo %q NOT to be linked, got %v", existingAbs, dirs)
 	}
 }

@@ -311,3 +311,24 @@ func TestNodeMaxSizeAndSpeedPresets(t *testing.T) {
 	}
 }
 
+func TestWorkspaceFirstCommitHash(t *testing.T) {
+	tmpDir := t.TempDir()
+	mgr := &Manager{configDir: tmpDir}
+
+	hash := "abc1234567890"
+	if err := mgr.SetWorkspaceFirstCommitHash("1-playground/old-repo", hash); err != nil {
+		t.Fatalf("SetWorkspaceFirstCommitHash failed: %v", err)
+	}
+	if err := mgr.SetWorkspaceFirstCommitHash("1-playground/new-repo", hash); err != nil {
+		t.Fatalf("SetWorkspaceFirstCommitHash second failed: %v", err)
+	}
+
+	matches, err := mgr.FindWorkspacesByFirstCommitHash(hash, "1-playground/new-repo")
+	if err != nil {
+		t.Fatalf("FindWorkspacesByFirstCommitHash failed: %v", err)
+	}
+	if len(matches) != 1 || matches[0] != "1-playground/old-repo" {
+		t.Fatalf("expected [1-playground/old-repo], got %v", matches)
+	}
+}
+

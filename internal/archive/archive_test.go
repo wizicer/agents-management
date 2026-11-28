@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"agents_management/internal/compare"
 	"agents_management/internal/config"
 	"agents_management/internal/runner"
 	"agents_management/internal/workspace"
@@ -200,5 +201,58 @@ func TestBundleBackupOnlyModeAndNonTTYConfirmGuard(t *testing.T) {
 	versions, err := scanArchivedVersions(filepath.Join(archiveRoot, "2-scripts", "backup_demo"))
 	if err != nil || len(versions) != 1 {
 		t.Fatalf("expected 1 bundle version, got %v (err: %v)", versions, err)
+	}
+}
+
+func TestRemoteNodeBlocker(t *testing.T) {
+	cases := []struct {
+		name     string
+		res      *compare.NodeCompareResult
+		wantSub  string
+		wantNone bool
+	}{
+		{
+			name: "evacuated_or_missing_workspace_is_cleared",
+			res: &compare.NodeCompareResult{
+				Node:            "macmini",
+				RemotePath:      "~/Works/3-docs/jobs/job-seeking",
+				WorkspaceExists: false,
+				ErrorMessage:    "remote workspace does not exist at ~/Works/3-docs/jobs/job-seeking",
+			},
+			wantNone: true,
+		},
+		{
+			name: "unreachable_node_blocks",
+			res: &compare.NodeCompareResult{
+				Node:            "macmini",
+				WorkspaceExists: false,
+				ErrorMessage:    "failed to reach node macmini: connection refused",
+			},
+			wantSub: "unreachable",
+		},
+		{
+			name: "existing_workspace_blocks",
+			res: &compare.NodeCompareResult{
+				Node:            "macmini",
+				RemotePath:      "~/Works/3-docs/jobs/job-seeking",
+				WorkspaceExists: true,
+			},
+			wantSub: "workspace still exists",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := remoteNodeBlocker("macmini", tc.res)
+			if tc.wantNone {
+				if got != "" {
+					t.Fatalf("expected no blocker, got %q", got)
+				}
+				return
+			}
+			if !strings.Contains(got, tc.wantSub) {
+				t.Fatalf("expected blocker containing %q, got %q", tc.wantSub, got)
+			}
+		})
 	}
 }

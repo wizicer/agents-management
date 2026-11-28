@@ -117,12 +117,8 @@ func (m *Manager) Archive(opts ArchiveOptions) error {
 		cmp := compare.New(m.Runner, m.WS, m.Cfg)
 		for _, node := range associatedNodes {
 			res := cmp.CompareNode(node)
-			if res.ErrorMessage != "" {
-				remoteBlockers = append(remoteBlockers, fmt.Sprintf("node %q unreachable (%s)", node, res.ErrorMessage))
-				continue
-			}
-			if res.WorkspaceExists {
-				remoteBlockers = append(remoteBlockers, fmt.Sprintf("workspace still exists on %q (%s) -> run 'am git evac %s' first", node, res.RemotePath, node))
+			if blocker := remoteNodeBlocker(node, res); blocker != "" {
+				remoteBlockers = append(remoteBlockers, blocker)
 			}
 		}
 
@@ -602,4 +598,22 @@ func indentLines(s, prefix string) string {
 		lines[i] = prefix + l
 	}
 	return strings.Join(lines, "\n")
+}
+
+// remoteNodeBlocker checks whether an associated remote node prevents archiving.
+// A reachable node whose remote workspace does not exist (e.g. already evacuated) is treated as cleared.
+func remoteNodeBlocker(node string, res *compare.NodeCompareResult) string {
+	if res == nil {
+		return fmt.Sprintf("node %q unreachable (empty comparison result)", node)
+	}
+	if !res.WorkspaceExists && strings.Contains(res.ErrorMessage, "remote workspace does not exist") {
+		return ""
+	}
+	if res.ErrorMessage != "" {
+		return fmt.Sprintf("node %q unreachable (%s)", node, res.ErrorMessage)
+	}
+	if res.WorkspaceExists {
+		return fmt.Sprintf("workspace still exists on %q (%s) -> run 'am git evac %s' first", node, res.RemotePath, node)
+	}
+	return ""
 }

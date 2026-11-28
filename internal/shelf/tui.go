@@ -851,9 +851,17 @@ func (t *shelfTUI) renderFilterBar() string {
 	if t.isTreeMode() {
 		modeTag = ui.Cyan(fmt.Sprintf("Tree (>%d, [e/c])", t.TreeThreshold))
 	}
+	hiddenCount := 0
+	if t.Tab == tuiTabShelf {
+		hiddenCount = len(t.Items) - len(t.visibleItems())
+	} else {
+		hiddenCount = len(t.Candidates) - len(t.visibleCandidates())
+	}
 	hiddenTag := ui.Dim(".*:off")
 	if t.ShowHidden {
-		hiddenTag = ui.Yellow(".*:on")
+		hiddenTag = ui.BoldCyan(".*:shown")
+	} else if hiddenCount > 0 {
+		hiddenTag = ui.BoldYellow(fmt.Sprintf("👁️ %d hidden (press '.' to show)", hiddenCount))
 	}
 
 	return fmt.Sprintf("Filter: %s %s %s %s   View: %s   %s",

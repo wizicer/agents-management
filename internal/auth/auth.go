@@ -641,7 +641,7 @@ if (-not (Test-Path $cfgFile)) {
 $content = Get-Content $cfgFile -Raw -ErrorAction SilentlyContinue
 $targetPattern = '(?i)^#\s*am-managed:\s*target=' + [regex]::Escape('%s') + '(?:\s|$)'
 if (-not $content -or $content -notmatch $targetPattern) {
-	Add-Content -Path $cfgFile -Value @("", "%s") -Encoding utf8
+	[System.IO.File]::AppendAllLines($cfgFile, [string[]]@("", "%s"), (New-Object System.Text.UTF8Encoding($false)))
 }
 `, toNode, strings.ReplaceAll(block, "\n", "`r`n"))
 		_, err := a.Runner.RunPowerShell(fromNode, psScript)
@@ -700,7 +700,7 @@ if (Test-Path $cfgFile) {
 		}
 		$out += $line
 	}
-	$out | Set-Content -Path $cfgFile -Encoding utf8
+	[System.IO.File]::WriteAllLines($cfgFile, [string[]]$out, (New-Object System.Text.UTF8Encoding($false)))
 }
 `, toNode, toNode)
 		_, err := a.Runner.RunPowerShell(fromNode, psScript)
@@ -776,7 +776,7 @@ foreach ($file in $targets) {
 	}
 	$content = Get-Content $file -Raw -ErrorAction SilentlyContinue
 	if (-not $content -or $content -notmatch [regex]::Escape($keyB64)) {
-		Add-Content -Path $file -Value @($tag, $fullKey) -Encoding utf8
+		[System.IO.File]::AppendAllLines($file, [string[]]@($tag, $fullKey), (New-Object System.Text.UTF8Encoding($false)))
 	}
 }
 `, keyBase64, tagComment, cleanPubKey)
@@ -847,7 +847,7 @@ foreach ($file in $targets) {
 		}
 		$out += $line
 	}
-	$out | Set-Content -Path $file -Encoding utf8
+	[System.IO.File]::WriteAllLines($file, [string[]]$out, (New-Object System.Text.UTF8Encoding($false)))
 }
 `, fromNode)
 		res, err := a.Runner.RunPowerShell(toNode, psScript)

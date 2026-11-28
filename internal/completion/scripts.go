@@ -540,28 +540,6 @@ _am() {
                 _values 'boolean' true false
             fi
             ;;
-        gallery|g)
-            if (( CURRENT == 2 )); then
-                local -a gallery_cmds
-                gallery_cmds=(
-                    'update:Scan workspace docs/sites and update gallery index'
-                    'remove:Remove workspace repo from gallery index'
-                    'rm:Alias for remove'
-                    'list:Display indexed gallery items'
-                    'ls:Alias for list'
-                )
-                _describe -t gallery_cmds 'gallery subcommand' gallery_cmds
-            else
-                case $words[2] in
-                update|remove|rm)
-                    _arguments $global_opts '1:directory:_files -/'
-                    ;;
-                list|ls)
-                    _arguments $global_opts '(--json)'--json'[Output in JSON format]' '1:rel-path:'
-                    ;;
-                esac
-            fi
-            ;;
         shelf|sh)
             if (( CURRENT == 2 )); then
                 local -a shelf_cmds

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -125,9 +126,10 @@ type AuthLedger struct {
 
 // WorkspaceSettings 记录指定工作区目录的首选项配置 (如默认对手节点及关联节点列表)
 type WorkspaceSettings struct {
-	DefaultNode string   `json:"default_node,omitempty"`
-	Nodes       []string `json:"nodes,omitempty"`
-	UpdatedAt   string   `json:"updated_at,omitempty"`
+	DefaultNode     string   `json:"default_node,omitempty"`
+	Nodes           []string `json:"nodes,omitempty"`
+	FirstCommitHash string   `json:"first_commit_hash,omitempty"`
+	UpdatedAt       string   `json:"updated_at,omitempty"`
 }
 
 // OllamaConfig 保存本地 Ollama / LLM 联想检索配置
@@ -613,6 +615,55 @@ func (m *Manager) GetWorkspaceNodes(workspaceRelPath string) ([]string, error) {
 		}
 	}
 	return []string{}, nil
+}
+
+// SetWorkspaceFirstCommitHash 记录工作区仓库的根提交指纹（若未变化则不写盘）
+func (m *Manager) SetWorkspaceFirstCommitHash(workspaceRelPath, hash string) error {
+	hash = strings.TrimSpace(hash)
+	if workspaceRelPath == "" || hash == "" {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	s, err := m.loadSettingsUnlocked()
+	if err != nil {
+		return err
+	}
+	if s.Workspaces == nil {
+		s.Workspaces = make(map[string]WorkspaceSettings)
+	}
+	ws := s.Workspaces[workspaceRelPath]
+	if ws.FirstCommitHash == hash {
+		return nil
+	}
+	ws.FirstCommitHash = hash
+	ws.UpdatedAt = time.Now().Format(time.RFC3339)
+	s.Workspaces[workspaceRelPath] = ws
+	return m.saveSettingsUnlocked(s)
+}
+
+// FindWorkspacesByFirstCommitHash 查找具有相同根提交指纹的其他工作区相对路径
+func (m *Manager) FindWorkspacesByFirstCommitHash(hash, excludeRel string) ([]string, error) {
+	hash = strings.TrimSpace(hash)
+	if hash == "" {
+		return nil, nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	s, err := m.loadSettingsUnlocked()
+	if err != nil {
+		return nil, err
+	}
+	var matches []string
+	for rel, ws := range s.Workspaces {
+		if rel != excludeRel && ws.FirstCommitHash == hash {
+			matches = append(matches, rel)
+		}
+	}
+	sort.Strings(matches)
+	return matches, nil
 }
 
 // SetWorkspaceDefaultNode 为指定工作区目录设置默认对手节点

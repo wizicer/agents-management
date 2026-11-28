@@ -2181,6 +2181,22 @@ func handleStatus(r *runner.Runner, cfg *config.Manager, args []string, globalHe
 		os.Exit(1)
 	}
 
+	if firstHash := workspace.DetectFirstCommitHash(ws.RepoRoot); firstHash != "" {
+		_ = cfg.SetWorkspaceFirstCommitHash(ws.RelPath, firstHash)
+		if !jsonOutput {
+			if matches, mErr := cfg.FindWorkspacesByFirstCommitHash(firstHash, ws.RelPath); mErr == nil {
+				if worksRoot, wErr := workspace.GetWorksRoot(); wErr == nil {
+					for _, oldRel := range matches {
+						oldAbs := filepath.Join(worksRoot, filepath.FromSlash(oldRel))
+						if _, statErr := os.Stat(oldAbs); os.IsNotExist(statErr) {
+							fmt.Printf("💡 Detected same-fingerprint repository previously at %s (local dir missing; historical sessions linked)\n", oldRel)
+						}
+					}
+				}
+			}
+		}
+	}
+
 	statusMgr := status.New(r, ws, cfg)
 	opts := status.StatusOptions{
 		TargetNode: targetNode,

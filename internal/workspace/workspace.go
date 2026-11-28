@@ -143,3 +143,21 @@ func GetCurrentBranch(repoDir string) (string, error) {
 	}
 	return branch, nil
 }
+
+// DetectFirstCommitHash 获取指定 Git 仓库的根提交（第一个 commit）hash，无提交或非仓库时返回空字符串。
+func DetectFirstCommitHash(repoDir string) string {
+	cmd := exec.Command("git", "rev-list", "--max-parents=0", "HEAD")
+	cmd.Dir = repoDir
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	if err := cmd.Run(); err != nil {
+		return ""
+	}
+	for _, line := range strings.Split(stdout.String(), "\n") {
+		h := strings.TrimSpace(line)
+		if h != "" {
+			return h
+		}
+	}
+	return ""
+}

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"agents_management/internal/config"
+	"agents_management/internal/workspace"
 )
 
 // ExpandHistoricalDirs 根据 move_history.json 将当前工作区目录扩展为包含所有历史迁移前路径的列表。
@@ -43,6 +44,21 @@ func ExpandHistoricalDirs(targetDir string) []string {
 		if histAbs != "" && !seen[histAbs] {
 			seen[histAbs] = true
 			dirs = append(dirs, histAbs)
+		}
+	}
+	if firstHash := workspace.DetectFirstCommitHash(cleaned); firstHash != "" {
+		if matches, mErr := cfg.FindWorkspacesByFirstCommitHash(firstHash, rel); mErr == nil {
+			for _, oldRel := range matches {
+				oldAbs := normalizeDir(filepath.Join(worksRoot, filepath.FromSlash(oldRel)))
+				if oldAbs == "" || seen[oldAbs] {
+					continue
+				}
+				// 仅当旧目录在本地已不存在时，才作为隐形 move 关联其历史 session
+				if _, statErr := os.Stat(oldAbs); os.IsNotExist(statErr) {
+					seen[oldAbs] = true
+					dirs = append(dirs, oldAbs)
+				}
+			}
 		}
 	}
 	return dirs

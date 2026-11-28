@@ -199,9 +199,8 @@ func (m *UntrackedManager) syncPush(opts SyncOptions, proto string, maxBytes int
 		} else {
 			// rsync push
 			rsyncDest := fmt.Sprintf("%s:/cygdrive/c/Works/%s/", opts.Node, m.WS.RelPath)
-			rsyncArgs := []string{"-avz", "--files-from=" + tmpList.Name(), "./", rsyncDest}
-			_, err := m.Runner.RunLocal(m.WS.RepoRoot, "rsync", rsyncArgs...)
-			if err != nil {
+			rsyncArgs := []string{"-az", "--progress", "--files-from=" + tmpList.Name(), "./", rsyncDest}
+			if err := m.runRsyncStream(rsyncArgs); err != nil {
 				return fmt.Errorf("rsync push to Windows node failed (hint: consider using --proto tar if remote has no rsync): %w", err)
 			}
 		}
@@ -211,9 +210,8 @@ func (m *UntrackedManager) syncPush(opts SyncOptions, proto string, maxBytes int
 		m.Runner.RunSSH(opts.Node, fmt.Sprintf("mkdir -p %s", remoteWorkDir))
 
 		if proto == "rsync" {
-			rsyncArgs := []string{"-avz", "--files-from=" + tmpList.Name(), "./", fmt.Sprintf("%s:%s/", opts.Node, remoteWorkDir)}
-			_, err := m.Runner.RunLocal(m.WS.RepoRoot, "rsync", rsyncArgs...)
-			if err != nil {
+			rsyncArgs := []string{"-az", "--progress", "--files-from=" + tmpList.Name(), "./", fmt.Sprintf("%s:%s/", opts.Node, remoteWorkDir)}
+			if err := m.runRsyncStream(rsyncArgs); err != nil {
 				return fmt.Errorf("rsync push failed: %w", err)
 			}
 		} else {
@@ -396,13 +394,13 @@ func (m *UntrackedManager) syncPull(opts SyncOptions, proto string, maxBytes int
 	} else {
 		// POSIX rsync 分支：使用本地临时文件作为 --files-from 清单
 		rsyncArgs := []string{
-			"-avz",
+			"-az",
+			"--progress",
 			"--files-from=" + tmpList.Name(),
 			fmt.Sprintf("%s:%s/", opts.Node, remoteWorkDir),
 			"./",
 		}
-		_, err = m.Runner.RunLocal(m.WS.RepoRoot, "rsync", rsyncArgs...)
-		if err != nil {
+		if err = m.runRsyncStream(rsyncArgs); err != nil {
 			return fmt.Errorf("rsync pull failed: %w", err)
 		}
 	}
@@ -411,6 +409,19 @@ func (m *UntrackedManager) syncPull(opts SyncOptions, proto string, maxBytes int
 		fmt.Printf("✅ Successfully pulled %d untracked file(s) (%s) from %s.\n", len(candidateFiles), formatBytes(totalSize), opts.Node)
 	}
 	return nil
+}
+
+func (m *UntrackedManager) runRsyncStream(args []string) error {
+	if m.Runner.Verbose {
+		fmt.Fprintf(os.Stderr, "➜ [rsync] %s\n", strings.Join(args, " "))
+	}
+	cmd := exec.Command("rsync", args...)
+	cmd.Dir = m.WS.RepoRoot
+	if !m.Runner.Quiet {
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+	}
+	return cmd.Run()
 }
 
 // getLocalUntrackedFiles 扫描本地 Git 工作区获取 ?? 标记且未被 ignore 的文件

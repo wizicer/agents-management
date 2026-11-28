@@ -16,7 +16,7 @@
 - **交互界面别名统一（`tui` / `ui`）**：所有支持 `tui` 子命令或 `--tui` 参数的地方，必须同步提供 `ui` / `--ui` 别名。
 - **CLI 变更同步联动**：新增或修改命令、子命令或参数时，须同步更新帮助文档（`cmd/am/main.go`）与 Zsh/Bash 补全脚本（`internal/completion/scripts.go`），并在验证后执行 `go install ./cmd/am`。
 - **全局配置收敛**：新增客户端全局配置项统一收敛在 `am config`（`settings.json`）及 `AM_*` 环境变量中。
-- **路径索引联动**：若新增按工作区 `rel_path` 索引的本地持久化数据，须同步在 `am move`（`internal/move/`）中接入路径迁移。
+- **路径索引联动**：`am move` 目前已联动 `settings.json`、`shelf.json`、`move_history.json`、归档备份目录迁移及 `am git restore`；`session`（外部 Agent 本地存储）保持只读不改写，通过 `move_history.json` 与 `first_commit_hash` 指纹自动关联历史路径。未来若新增按工作区 `rel_path` 索引的本地持久化数据，须同步在 `am move`（`internal/move/`）中接入路径迁移。
 
 ### 设计与交付流程（Design & Delivery）
 

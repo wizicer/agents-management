@@ -65,7 +65,7 @@ func (m *Manager) RunTUI(allRepos bool, treeThreshold int) error {
 		treeThreshold = 30
 	}
 
-	rows, cols := getTermSize()
+	rows, cols := ui.GetTerminalSize()
 	t := &shelfTUI{
 		Mgr:           m,
 		Tab:           tuiTabShelf,
@@ -90,7 +90,7 @@ func (m *Manager) RunTUI(allRepos bool, treeThreshold int) error {
 
 	reader := bufio.NewReader(os.Stdin)
 	for {
-		t.TermRows, t.TermCols = getTermSize()
+		t.TermRows, t.TermCols = ui.GetTerminalSize()
 		t.render()
 
 		key, err := readTUIKey(reader)
@@ -902,25 +902,6 @@ func enableRawMode() (func(), error) {
 		cmdRestore.Stdin = os.Stdin
 		_ = cmdRestore.Run()
 	}, nil
-}
-
-func getTermSize() (int, int) {
-	cmd := exec.Command("stty", "size")
-	cmd.Stdin = os.Stdin
-	out, err := cmd.Output()
-	if err != nil {
-		return 24, 80
-	}
-	parts := strings.Fields(strings.TrimSpace(string(out)))
-	if len(parts) != 2 {
-		return 24, 80
-	}
-	rows, err1 := strconv.Atoi(parts[0])
-	cols, err2 := strconv.Atoi(parts[1])
-	if err1 != nil || err2 != nil || rows <= 0 || cols <= 0 {
-		return 24, 80
-	}
-	return rows, cols
 }
 
 func readTUIKey(reader *bufio.Reader) (string, error) {

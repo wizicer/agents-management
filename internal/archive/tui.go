@@ -3,12 +3,10 @@ package archive
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -150,11 +148,11 @@ func (m *Manager) RunArchiveTUIWithScope(all bool) error {
 		model.applyFilter()
 	}
 
-	tc, err := setupArchiveTerminal()
+	tc, err := ui.SetupRawTerminal()
 	if err != nil {
 		return err
 	}
-	defer tc.restore()
+	defer tc.Restore()
 
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
@@ -164,7 +162,7 @@ func (m *Manager) RunArchiveTUIWithScope(all bool) error {
 	go func() {
 		select {
 		case <-sigChan:
-			tc.restore()
+			tc.Restore()
 			os.Exit(0)
 		case <-done:
 		}
@@ -172,24 +170,24 @@ func (m *Manager) RunArchiveTUIWithScope(all bool) error {
 	defer close(done)
 
 	for {
-		model.TermRows, model.TermCols = getArchiveTermSize()
+		model.TermRows, model.TermCols = ui.GetTerminalSize()
 		renderArchiveTUIFrame(model)
 
-		ev := readArchiveKeyEvent()
-		if ev.Type == archKeyCtrlC {
+		ev := ui.ReadKeyEvent()
+		if ev.Type == ui.KeyCtrlC {
 			return nil
 		}
 
 		// 处理二次确认弹窗
 		if model.ConfirmPrompt != "" {
-			if ev.Type == archKeyChar && (ev.Ch == 'y' || ev.Ch == 'Y') {
+			if ev.Type == ui.KeyChar && (ev.Ch == 'y' || ev.Ch == 'Y') {
 				act := model.ConfirmAction
 				model.ConfirmPrompt = ""
 				model.ConfirmAction = nil
 				if act != nil {
 					act()
 				}
-			} else if ev.Type == archKeyEsc || (ev.Type == archKeyChar && (ev.Ch == 'n' || ev.Ch == 'N' || ev.Ch == 'q' || ev.Ch == 'Q')) || ev.Type == archKeyEnter {
+			} else if ev.Type == ui.KeyEsc || (ev.Type == ui.KeyChar && (ev.Ch == 'n' || ev.Ch == 'N' || ev.Ch == 'q' || ev.Ch == 'Q')) || ev.Type == ui.KeyEnter {
 				model.ConfirmPrompt = ""
 				model.ConfirmAction = nil
 				model.setStatus("Cancelled.", false)
@@ -200,15 +198,15 @@ func (m *Manager) RunArchiveTUIWithScope(all bool) error {
 		// 处理搜索过滤输入模式
 		if model.Filtering {
 			switch ev.Type {
-			case archKeyEsc, archKeyEnter:
+			case ui.KeyEsc, ui.KeyEnter:
 				model.Filtering = false
-			case archKeyBackspace:
+			case ui.KeyBackspace:
 				if len(model.FilterQuery) > 0 {
 					runes := []rune(model.FilterQuery)
 					model.FilterQuery = string(runes[:len(runes)-1])
 					model.applyFilter()
 				}
-			case archKeyChar:
+			case ui.KeyChar:
 				if ev.Ch >= 32 {
 					model.FilterQuery += string(ev.Ch)
 					model.applyFilter()
@@ -218,11 +216,11 @@ func (m *Manager) RunArchiveTUIWithScope(all bool) error {
 		}
 
 		switch ev.Type {
-		case archKeyUp:
+		case ui.KeyUp:
 			model.moveCursor(-1)
-		case archKeyDown:
+		case ui.KeyDown:
 			model.moveCursor(1)
-		case archKeyLeft:
+		case ui.KeyLeft:
 			if model.Screen == tuiScreenVersions {
 				model.Screen = tuiScreenRepos
 				model.EmptyFocusedRepo = nil
@@ -242,7 +240,7 @@ func (m *Manager) RunArchiveTUIWithScope(all bool) error {
 					}
 				}
 			}
-		case archKeyRight, archKeyEnter:
+		case ui.KeyRight, ui.KeyEnter:
 			if model.Screen == tuiScreenRepos {
 				if model.ViewMode == tuiModeTree {
 					if row := model.currentTreeRow(); row != nil && row.IsDir {
@@ -263,14 +261,14 @@ func (m *Manager) RunArchiveTUIWithScope(all bool) error {
 			} else if model.Screen == tuiScreenVersions {
 				model.promptRestoreSelected()
 			}
-		case archKeyTab:
+		case ui.KeyTab:
 			if model.Screen == tuiScreenVersions {
 				model.Screen = tuiScreenRepos
 				model.EmptyFocusedRepo = nil
 				model.StatusMessage = ""
 			}
 			model.cycleViewMode()
-		case archKeyEsc:
+		case ui.KeyEsc:
 			if model.Screen == tuiScreenVersions {
 				model.Screen = tuiScreenRepos
 				model.EmptyFocusedRepo = nil
@@ -281,7 +279,7 @@ func (m *Manager) RunArchiveTUIWithScope(all bool) error {
 			} else {
 				return nil
 			}
-		case archKeyChar:
+		case ui.KeyChar:
 			switch ev.Ch {
 			case 'q', 'Q':
 				return nil
@@ -1080,113 +1078,4 @@ func formatArchiveBytes(b int64) string {
 		exp++
 	}
 	return fmt.Sprintf("%.1f %cB", float64(b)/float64(div), "KMGTPE"[exp])
-}
-
-type archTermController struct {
-	savedState string
-}
-
-func setupArchiveTerminal() (*archTermController, error) {
-	cmdGet := exec.Command("stty", "-g")
-	cmdGet.Stdin = os.Stdin
-	out, err := cmdGet.Output()
-	if err != nil {
-		return nil, fmt.Errorf("interactive TUI mode requires an interactive terminal (stdin/stdout must be a TTY)")
-	}
-	saved := strings.TrimSpace(string(out))
-
-	cmdSet := exec.Command("stty", "cbreak", "-echo")
-	cmdSet.Stdin = os.Stdin
-	if err := cmdSet.Run(); err != nil {
-		return nil, fmt.Errorf("failed to configure raw terminal mode: %w", err)
-	}
-
-	fmt.Print("\033[?1049h\033[?25l")
-	return &archTermController{savedState: saved}, nil
-}
-
-func (tc *archTermController) restore() {
-	fmt.Print("\033[?25h\033[?1049l")
-	if tc.savedState != "" {
-		args := strings.Fields(tc.savedState)
-		if len(args) > 0 {
-			cmdRestore := exec.Command("stty", args...)
-			cmdRestore.Stdin = os.Stdin
-			_ = cmdRestore.Run()
-		}
-	}
-}
-
-type archKeyType int
-
-const (
-	archKeyNone archKeyType = iota
-	archKeyUp
-	archKeyDown
-	archKeyLeft
-	archKeyRight
-	archKeyEnter
-	archKeyEsc
-	archKeyBackspace
-	archKeyTab
-	archKeyCtrlC
-	archKeyChar
-)
-
-type archKeyEvent struct {
-	Type archKeyType
-	Ch   rune
-}
-
-func readArchiveKeyEvent() archKeyEvent {
-	buf := make([]byte, 16)
-	n, err := os.Stdin.Read(buf)
-	if err != nil || n == 0 {
-		return archKeyEvent{Type: archKeyNone}
-	}
-
-	b := buf[0]
-	switch b {
-	case 3:
-		return archKeyEvent{Type: archKeyCtrlC}
-	case 10, 13:
-		return archKeyEvent{Type: archKeyEnter}
-	case 8, 127:
-		return archKeyEvent{Type: archKeyBackspace}
-	case 9:
-		return archKeyEvent{Type: archKeyTab}
-	case 27:
-		if n >= 3 && buf[1] == '[' {
-			switch buf[2] {
-			case 'A':
-				return archKeyEvent{Type: archKeyUp}
-			case 'B':
-				return archKeyEvent{Type: archKeyDown}
-			case 'C':
-				return archKeyEvent{Type: archKeyRight}
-			case 'D':
-				return archKeyEvent{Type: archKeyLeft}
-			}
-		}
-		return archKeyEvent{Type: archKeyEsc}
-	default:
-		return archKeyEvent{Type: archKeyChar, Ch: rune(b)}
-	}
-}
-
-func getArchiveTermSize() (int, int) {
-	cmd := exec.Command("stty", "size")
-	cmd.Stdin = os.Stdin
-	out, err := cmd.Output()
-	if err == nil {
-		fields := strings.Fields(string(out))
-		if len(fields) >= 2 {
-			rows, _ := strconv.Atoi(fields[0])
-			cols, _ := strconv.Atoi(fields[1])
-			if rows > 0 && cols > 0 {
-				return rows, cols
-			}
-		}
-	}
-	return 24, 80
 }

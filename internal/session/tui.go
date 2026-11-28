@@ -72,11 +72,11 @@ func RunTUI(report GrepReport, opts GrepOptions) error {
 	}
 
 	// 开启终端非规范模式与备用屏幕
-	tc, err := setupTerminal()
+	tc, err := ui.SetupRawTerminal()
 	if err != nil {
 		return err
 	}
-	defer tc.restore()
+	defer tc.Restore()
 
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
@@ -87,7 +87,7 @@ func RunTUI(report GrepReport, opts GrepOptions) error {
 	go func() {
 		select {
 		case <-sigChan:
-			tc.restore()
+			tc.Restore()
 			os.Exit(0)
 		case <-done:
 		}
@@ -102,15 +102,15 @@ func RunTUI(report GrepReport, opts GrepOptions) error {
 	}
 
 	for {
-		model.TermRows, model.TermCols = getTerminalSize()
+		model.TermRows, model.TermCols = ui.GetTerminalSize()
 		renderFrame(model)
 
-		key := readKeyEvent()
+		key := ui.ReadKeyEvent()
 		switch key.Type {
-		case keyCtrlC:
+		case ui.KeyCtrlC:
 			return nil
 
-		case keyChar:
+		case ui.KeyChar:
 			switch key.Ch {
 			case 'q', 'Q':
 				if model.CurrentScreen == screenInspect {
@@ -159,7 +159,7 @@ func RunTUI(report GrepReport, opts GrepOptions) error {
 					s := model.Report.Matches[model.SelectedSession]
 					bin, binArgs, err := BuildResumeArgs(s.Product, s.ID, opts.TargetDir)
 					if err == nil {
-						tc.restore()
+						tc.Restore()
 						cmd := exec.Command(bin, binArgs[1:]...)
 						cmd.Stdin = os.Stdin
 						cmd.Stdout = os.Stdout
@@ -169,11 +169,11 @@ func RunTUI(report GrepReport, opts GrepOptions) error {
 				}
 			}
 
-		case keyUp:
+		case ui.KeyUp:
 			model.moveSelection(-1)
-		case keyDown:
+		case ui.KeyDown:
 			model.moveSelection(1)
-		case keyLeft:
+		case ui.KeyLeft:
 			if model.CurrentScreen == screenInspect {
 				model.CurrentScreen = screenMatches
 				model.ScrollOffset = 0
@@ -181,7 +181,7 @@ func RunTUI(report GrepReport, opts GrepOptions) error {
 				model.CurrentScreen = screenSessions
 				model.ScrollOffset = 0
 			}
-		case keyRight, keyEnter:
+		case ui.KeyRight, ui.KeyEnter:
 			if model.CurrentScreen == screenSessions {
 				if len(model.Report.Matches) > 0 {
 					model.CurrentScreen = screenMatches
@@ -192,7 +192,7 @@ func RunTUI(report GrepReport, opts GrepOptions) error {
 				model.CurrentScreen = screenInspect
 				model.ScrollOffset = 0
 			}
-		case keyEsc:
+		case ui.KeyEsc:
 			if model.CurrentScreen == screenInspect {
 				model.CurrentScreen = screenMatches
 				model.ScrollOffset = 0
@@ -751,113 +751,3 @@ func formatTurnContent(t TurnInfo, kw string, isMatch bool) []string {
 }
 
 // 终端控制与按键事件辅助
-type termController struct {
-	savedState string
-}
-
-func setupTerminal() (*termController, error) {
-	cmdGet := exec.Command("stty", "-g")
-	cmdGet.Stdin = os.Stdin
-	out, err := cmdGet.Output()
-	if err != nil {
-		return nil, fmt.Errorf("interactive TUI mode requires an interactive terminal (stdin/stdout must be a TTY)")
-	}
-	saved := strings.TrimSpace(string(out))
-
-	// 进入 cbreak -echo 模式
-	cmdSet := exec.Command("stty", "cbreak", "-echo")
-	cmdSet.Stdin = os.Stdin
-	if err := cmdSet.Run(); err != nil {
-		return nil, fmt.Errorf("failed to configure raw terminal mode: %w", err)
-	}
-
-	// 进入备用屏幕并隐藏光标
-	fmt.Print("\033[?1049h\033[?25l")
-
-	return &termController{savedState: saved}, nil
-}
-
-func (tc *termController) restore() {
-	// 恢复光标与主屏幕
-	fmt.Print("\033[?25h\033[?1049l")
-
-	if tc.savedState != "" {
-		args := strings.Fields(tc.savedState)
-		if len(args) > 0 {
-			cmdRestore := exec.Command("stty", args...)
-			cmdRestore.Stdin = os.Stdin
-			_ = cmdRestore.Run()
-		}
-	}
-}
-
-type keyType int
-
-const (
-	keyNone keyType = iota
-	keyUp
-	keyDown
-	keyLeft
-	keyRight
-	keyEnter
-	keyEsc
-	keyCtrlC
-	keyChar
-)
-
-type keyEvent struct {
-	Type keyType
-	Ch   rune
-}
-
-func readKeyEvent() keyEvent {
-	buf := make([]byte, 16)
-	n, err := os.Stdin.Read(buf)
-	if err != nil || n == 0 {
-		return keyEvent{Type: keyNone}
-	}
-
-	b := buf[0]
-	switch b {
-	case 3: // Ctrl+C
-		return keyEvent{Type: keyCtrlC}
-	case 10, 13: // Enter
-		return keyEvent{Type: keyEnter}
-	case 27: // Escape 序列
-		if n == 1 {
-			return keyEvent{Type: keyEsc}
-		}
-		if n >= 3 && buf[1] == '[' {
-			switch buf[2] {
-			case 'A':
-				return keyEvent{Type: keyUp}
-			case 'B':
-				return keyEvent{Type: keyDown}
-			case 'C':
-				return keyEvent{Type: keyRight}
-			case 'D':
-				return keyEvent{Type: keyLeft}
-			}
-		}
-		return keyEvent{Type: keyEsc}
-	default:
-		return keyEvent{Type: keyChar, Ch: rune(b)}
-	}
-}
-
-func getTerminalSize() (int, int) {
-	cmd := exec.Command("stty", "size")
-	cmd.Stdin = os.Stdin
-	out, err := cmd.Output()
-	if err == nil {
-		fields := strings.Fields(string(out))
-		if len(fields) >= 2 {
-			rows, _ := strconv.Atoi(fields[0])
-			cols, _ := strconv.Atoi(fields[1])
-			if rows > 0 && cols > 0 {
-				return rows, cols
-			}
-		}
-	}
-	return 24, 80
-}

@@ -263,7 +263,7 @@ func printSessionsOutput(dirGroups map[string]map[string]*DisplaySession, target
 		if !exists || len(group) == 0 {
 			fmt.Printf("📂 Project: %s\n", targetDir)
 			fmt.Println("ℹ️  No matching local Agent sessions found for this directory.")
-			fmt.Println("💡 Tip: Use 'am ss --all' (or 'am sessions --all') to inspect all discovered directories across your system.")
+			fmt.Println("💡 Tip: Use 'am session list --all' (or 'am ss -a') to inspect all discovered directories across your system.")
 			return nil
 		}
 

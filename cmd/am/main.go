@@ -787,6 +787,7 @@ Options:
   --ignore-checks        Bypass remote/dirty-tree pre-flight safety checks
   --with-ignored, -i     Additionally pack gitignored files into a companion <ts>.ignored.tar.gz
   --purge                Permanently delete local contents instead of moving to System Trash (still preserves empty dir)
+  -d, --remove-dir, --rmdir   Remove the empty workspace directory itself after archiving
   --tui, --ui, --interactive   Launch interactive TUI archive manager (same as 'am git archive tui')
   --dry-run              Preview archive plan without creating bundle or deleting local files
   -h, --help             Show this help message
@@ -3057,9 +3058,9 @@ Options:
   -h, --help            Show this help message
 
 Examples:
-  am sh add README.md
-  am sh add dist/ --name my-slides
-  am sh add index.html --whole-dir`
+  am shelf add README.md
+  am shelf add dist/ --name my-slides
+  am shelf add index.html --whole-dir`
 	case "update":
 		return `Usage: am shelf update [name] [options]
 

@@ -123,6 +123,7 @@ _am() {
                 $global_opts \
                 '(-i --with-ignored)'{-i,--with-ignored}'[Also archive gitignored files]' \
                 '(--purge)'--purge'[Permanently purge local files instead of moving to Trash]' \
+                '(-d --remove-dir --rmdir)'{-d,--remove-dir,--rmdir}'[Remove empty workspace directory after archiving]' \
                 '(-f --force -y --yes)'{-f,--force,-y,--yes}'[Skip confirmation prompt]' \
                 '(--ignore-checks)'--ignore-checks'[Skip remote/dirty pre-flight checks]' \
                 '(--tui --ui --interactive)'{--tui,--ui,--interactive}'[Launch interactive TUI archive manager]' \
@@ -132,12 +133,14 @@ _am() {
         unarchive|unbundle)
             _arguments \
                 $global_opts \
-                '(--from)'--from'[Specify backup timestamp]:timestamp:' \
+                '(--from)'--from'[Restore specific timestamp version]:timestamp:' \
                 '(-l --list)'{-l,--list}'[List available archived versions]' \
+                '(-a --all)'{-a,--all}'[Show all archived repositories in tree view]' \
                 '(--delete-bundle)'--delete-bundle'[Delete bundle after restoring]' \
                 '(-f --force)'{-f,--force}'[Force restore into non-empty directory]' \
                 '(--tui --ui --interactive)'{--tui,--ui,--interactive}'[Launch interactive TUI archive manager]' \
-                '(--dry-run)'--dry-run'[Preview restore plan]'
+                '(--dry-run)'--dry-run'[Preview restore plan]' \
+                '1:subcommand:(tui ui)'
             ;;
         file)
             if (( CURRENT == 2 )); then
@@ -237,6 +240,7 @@ _am() {
                         $global_opts \
                         '(-i --with-ignored)'{-i,--with-ignored}'[Additionally pack gitignored files]' \
                         '(--purge)'--purge'[Permanently delete local contents instead of Trash]' \
+                        '(-d --remove-dir --rmdir)'{-d,--remove-dir,--rmdir}'[Remove empty workspace directory after archiving]' \
                         '(-f --force -y --yes)'{-f,--force,-y,--yes}'[Skip interactive delete confirmation]' \
                         '(--ignore-checks)'--ignore-checks'[Bypass remote/dirty-tree pre-flight checks]' \
                         '(--tui --ui --interactive)'{--tui,--ui,--interactive}'[Launch interactive TUI archive manager]' \
@@ -256,11 +260,12 @@ _am() {
                         $global_opts \
                         '(--from)'--from'[Restore specific timestamp version]:timestamp:' \
                         '(-l --list)'{-l,--list}'[List available archived versions]' \
+                        '(-a --all)'{-a,--all}'[Show all archived repositories in tree view]' \
                         '(--delete-bundle)'--delete-bundle'[Delete bundle after restore]' \
                         '(-f --force)'{-f,--force}'[Overwrite non-empty target directory]' \
                         '(--tui --ui --interactive)'{--tui,--ui,--interactive}'[Launch interactive TUI archive manager]' \
                         '(--dry-run)'--dry-run'[Preview unarchive plan without modifying files]' \
-                        '1:rel-path:'
+                        '1:subcommand:(tui ui)'
                     ;;
                 node)
                     local -a git_node_cmds
@@ -406,6 +411,9 @@ _am() {
                     'ls:Alias for list'
                     'grep:Search for keyword across Agent session transcripts and messages'
                     'fuzzy:Expand query via local Ollama LLM and search sessions semantically'
+                    'resume:Resume an Agent session by ID'
+                    'tui:Launch interactive TUI session browser'
+                    'ui:Alias for tui'
                 )
                 _describe -t session_cmds 'subcommand' session_cmds
             else
@@ -459,6 +467,9 @@ _am() {
                     'ls:Alias for list'
                     'grep:Search for keyword across Agent sessions'
                     'fuzzy:Expand query via local Ollama LLM and search sessions semantically'
+                    'resume:Resume an Agent session by ID'
+                    'tui:Launch interactive TUI session browser'
+                    'ui:Alias for tui'
                 )
                 _describe -t ss_cmds 'subcommand' ss_cmds
             fi
@@ -752,7 +763,7 @@ _am_completion() {
             ;;
         archive)
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=($(compgen -W "-i --with-ignored --purge -f --force -y --yes --ignore-checks --tui --ui --interactive --dry-run -h --help" -- "$cur"))
+                COMPREPLY=($(compgen -W "-i --with-ignored --purge -d --remove-dir --rmdir -f --force -y --yes --ignore-checks --tui --ui --interactive --dry-run -h --help" -- "$cur"))
             else
                 COMPREPLY=($(compgen -W "tui ui" -- "$cur"))
             fi
@@ -766,9 +777,9 @@ _am_completion() {
             ;;
         unarchive|unbundle)
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=($(compgen -W "--from -l --list --delete-bundle -f --force --tui --ui --interactive --dry-run -h --help" -- "$cur"))
+                COMPREPLY=($(compgen -W "--from -l --list -a --all --delete-bundle -f --force --tui --ui --interactive --dry-run -h --help" -- "$cur"))
             else
-                COMPREPLY=($(compgen -d -- "$cur"))
+                COMPREPLY=($(compgen -W "tui ui" -- "$cur"))
             fi
             ;;
         node)
@@ -950,13 +961,17 @@ _am_completion() {
         ;;
     archive|bundle)
         if [[ "$cur" == -* ]]; then
-            COMPREPLY=($(compgen -W "-i --with-ignored --purge -f --force -y --yes --ignore-checks --tui --ui --interactive --dry-run -h --help" -- "$cur"))
+            COMPREPLY=($(compgen -W "-i --with-ignored --purge -d --remove-dir --rmdir -f --force -y --yes --ignore-checks --tui --ui --interactive --dry-run -h --help" -- "$cur"))
         else
             COMPREPLY=($(compgen -W "tui ui" -- "$cur"))
         fi
         ;;
     unarchive|unbundle)
-        COMPREPLY=($(compgen -W "--from -l --list --delete-bundle -f --force --tui --ui --interactive --dry-run -h --help" -- "$cur"))
+        if [[ "$cur" == -* ]]; then
+            COMPREPLY=($(compgen -W "--from -l --list -a --all --delete-bundle -f --force --tui --ui --interactive --dry-run -h --help" -- "$cur"))
+        else
+            COMPREPLY=($(compgen -W "tui ui" -- "$cur"))
+        fi
         ;;
     shelf|sh)
         if [ $cword -eq 2 ]; then

@@ -69,8 +69,8 @@ Options:
   --stop-on-error          Abort loop immediately if a send fails (default: log & continue)
   --force                  Pass '--force' to 'hc send'
   --if <idle|working>      Pass '--if <status>' to 'hc send'
-  --wait                   Pass '--wait' to 'hc send'
-  --timeout <seconds>      Pass '--timeout <seconds>' to 'hc send'
+  --wait                   Wait for the turn started by 'hc send' to finish
+  --timeout <seconds>      Wait timeout in seconds (implies '--wait')
   --json                   Pass '--json' to 'hc send'
   -h, --help               Show help`
 
@@ -280,9 +280,24 @@ func handleHerdrSend(ctx context.Context, client *herdr.Client, args []string) {
 			opts.StopOnError = true
 		case "--force", "--wait", "--json":
 			opts.ExtraArgs = append(opts.ExtraArgs, key)
-		case "--if", "--timeout":
+		case "--if":
 			if !hasEq {
 				val = nextVal(&i, key)
+			}
+			opts.ExtraArgs = append(opts.ExtraArgs, key, val)
+		case "--timeout":
+			if !hasEq {
+				val = nextVal(&i, key)
+			}
+			hasWait := false
+			for _, ex := range opts.ExtraArgs {
+				if ex == "--wait" {
+					hasWait = true
+					break
+				}
+			}
+			if !hasWait {
+				opts.ExtraArgs = append(opts.ExtraArgs, "--wait")
 			}
 			opts.ExtraArgs = append(opts.ExtraArgs, key, val)
 		default:

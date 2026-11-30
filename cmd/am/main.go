@@ -16,6 +16,7 @@ import (
 	"agents_management/internal/config"
 	"agents_management/internal/evac"
 	"agents_management/internal/file"
+	"agents_management/internal/herdr"
 	"agents_management/internal/move"
 	"agents_management/internal/nodestatus"
 	"agents_management/internal/remotessh"
@@ -1182,14 +1183,25 @@ func printHelp(args []string) {
 			}
 		}
 		fmt.Println(nodeHelp)
+	case "hc", "herdr":
+		handleHerdr(subArgs, true, false, false)
 	default:
-		fmt.Println(rootHelp)
+		printRootHelp()
 	}
+}
+
+func printRootHelp() {
+	if herdr.IsAvailable() {
+		const herdrSection = "\n\nHerdr Terminal Commands:\n  hc, herdr    Probe, read, and send messages to Herdr terminal panes (probe, read, send)"
+		fmt.Println(strings.Replace(rootHelp, "\n\nGlobal Options:", herdrSection+"\n\nGlobal Options:", 1))
+		return
+	}
+	fmt.Println(rootHelp)
 }
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Println(rootHelp)
+		printRootHelp()
 		os.Exit(0)
 	}
 
@@ -1330,6 +1342,8 @@ func main() {
 		handleInstall(subArgs, showHelp)
 	case "completion":
 		handleCompletion(subArgs, showHelp)
+	case "hc", "herdr":
+		handleHerdr(subArgs, showHelp, verbose, quiet)
 	case "__complete":
 		if len(subArgs) > 0 && subArgs[0] == "nodes" {
 			handleCompleteNodes(cfgMgr)

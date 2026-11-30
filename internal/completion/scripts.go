@@ -52,6 +52,12 @@ _am_commands() {
         'version:Show am version'
         'help:Show help for am or a specific command'
     )
+    if (( $+commands[hc] )); then
+        commands+=(
+            'hc:Probe, read, and send messages to Herdr terminal panes (probe, read, send)'
+            'herdr:Alias for hc'
+        )
+    fi
     _describe -t commands 'command' commands
 }
 
@@ -510,6 +516,49 @@ _am() {
                     '1:directory:_files -/'
             fi
             ;;
+        hc|herdr)
+            if (( CURRENT == 2 )); then
+                local -a hc_cmds
+                hc_cmds=(
+                    'probe:Inspect basic info of a Herdr pane/terminal'
+                    'read:Print screen and history of a Herdr pane/terminal'
+                    'send:Send text to a Herdr pane/terminal with optional loop & delays'
+                )
+                _describe -t hc_cmds 'hc subcommand' hc_cmds
+            else
+                case $words[2] in
+                probe)
+                    _arguments \
+                        $global_opts \
+                        '(--json)'--json'[Output combined JSON metadata]' \
+                        '1:target:(p partner)'
+                    ;;
+                read)
+                    _arguments \
+                        $global_opts \
+                        '(--lines -n)'{--lines,-n}'[Lines of history above screen]:lines:' \
+                        '(--json)'--json'[JSON output]' \
+                        '1:target:(p partner)'
+                    ;;
+                send)
+                    _arguments \
+                        $global_opts \
+                        '(--target -t)'{--target,-t}'[Target panel/terminal]:target:(p partner)' \
+                        '(--count -n)'{--count,-n}'[Repeat count (0=infinite)]:count:' \
+                        '(--infinite --loop)'{--infinite,--loop}'[Repeat indefinitely]' \
+                        '(--initial-delay)'--initial-delay'[Wait before first send]:duration:' \
+                        '(--interval --delay)'{--interval,--delay}'[Wait between sends]:duration:' \
+                        '(--stop-on-error)'--stop-on-error'[Abort loop on first send failure]' \
+                        '(--force)'--force'[Pass --force to hc send]' \
+                        '(--if)'--if'[Only send if status matches]:status:(idle working)' \
+                        '(--wait)'--wait'[Wait for the turn started by send]' \
+                        '(--timeout)'--timeout'[Timeout seconds with --wait]:seconds:' \
+                        '(--json)'--json'[JSON output]' \
+                        '1:message:'
+                    ;;
+                esac
+            fi
+            ;;
         config)
             if (( CURRENT == 2 )); then
                 local -a config_cmds
@@ -649,6 +698,9 @@ _am_completion() {
     fi
 
     local commands="status s sync git file push pull move mv archive bundle unarchive unbundle ssh et node grant revoke session sessions ss shelf sh config install completion version help"
+    if command -v hc >/dev/null 2>&1; then
+        commands="$commands hc herdr"
+    fi
     local nodes=$(_am_get_nodes)
 
     if [ $cword -eq 1 ]; then
@@ -980,6 +1032,31 @@ _am_completion() {
             COMPREPLY=($(compgen -W "-n --name --as --whole-dir -a --all -f --force --keep-file --json -h --help" -- "$cur"))
         else
             COMPREPLY=($(compgen -f -- "$cur"))
+        fi
+        ;;
+    hc|herdr)
+        if [ $cword -eq 2 ]; then
+            COMPREPLY=($(compgen -W "probe read send -h --help" -- "$cur"))
+        elif [ "${words[2]}" = "probe" ]; then
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "--json -h --help" -- "$cur"))
+            else
+                COMPREPLY=($(compgen -W "p partner" -- "$cur"))
+            fi
+        elif [ "${words[2]}" = "read" ]; then
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "--lines -n --json -h --help" -- "$cur"))
+            else
+                COMPREPLY=($(compgen -W "p partner" -- "$cur"))
+            fi
+        elif [ "${words[2]}" = "send" ]; then
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "--target -t --count -n --infinite --loop --initial-delay --interval --delay --stop-on-error --force --if --wait --timeout --json -h --help" -- "$cur"))
+            elif [[ "$prev" == "--target" || "$prev" == "-t" ]]; then
+                COMPREPLY=($(compgen -W "p partner" -- "$cur"))
+            elif [[ "$prev" == "--if" ]]; then
+                COMPREPLY=($(compgen -W "idle working" -- "$cur"))
+            fi
         fi
         ;;
     esac

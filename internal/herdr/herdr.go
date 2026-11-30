@@ -554,6 +554,26 @@ func (c *Client) Send(ctx context.Context, opts SendOptions) error {
 	return nil
 }
 
+// ReadMessageFile reads message content from a file path (or "-" for stdin),
+// trimming trailing CR/LF so `hc send` does not append an extra blank line before Enter.
+func ReadMessageFile(path string) (string, error) {
+	var data []byte
+	var err error
+	if path == "-" {
+		data, err = io.ReadAll(os.Stdin)
+	} else {
+		data, err = os.ReadFile(path)
+	}
+	if err != nil {
+		return "", fmt.Errorf("failed to read message file %q: %w", path, err)
+	}
+	msg := strings.TrimRight(string(data), "\r\n")
+	if strings.TrimSpace(msg) == "" {
+		return "", fmt.Errorf("message file %q is empty", path)
+	}
+	return msg, nil
+}
+
 // ParseDuration parses a Go duration string (e.g. "5s", "1m30s") or a plain number as seconds.
 func ParseDuration(raw string) (time.Duration, error) {
 	s := strings.TrimSpace(raw)

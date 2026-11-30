@@ -53,12 +53,14 @@ Options:
 Additional flags are passed through directly to 'hc read'.`
 
 const herdrSendHelp = `Usage: am hc send <message> [options]
+       am hc send --file <path> [options]
 
 Send text to a Herdr panel via 'hc send' and press Enter.
 Supports one-shot or repeated/infinite sending with configurable delays.
 
 Options:
   --target, -t <target>    Target panel/terminal (default: partner)
+  --file, -f <path>        Read message content from file (use '-' for stdin)
   --count, -n <N>          Number of times to send (default: 1; 0 = infinite)
   --infinite, --loop       Repeat indefinitely until interrupted (Ctrl+C)
   --initial-delay <dur>    Wait before the first send (e.g. 5s, 1m, or seconds like 5)
@@ -194,6 +196,7 @@ func handleHerdrSend(ctx context.Context, client *herdr.Client, args []string) {
 		Count: 1,
 	}
 	var msgParts []string
+	var msgFile string
 	afterDoubleDash := false
 
 	nextVal := func(i *int, flag string) string {
@@ -232,6 +235,11 @@ func handleHerdrSend(ctx context.Context, client *herdr.Client, args []string) {
 				val = nextVal(&i, key)
 			}
 			opts.Target = val
+		case "--file", "-f":
+			if !hasEq {
+				val = nextVal(&i, key)
+			}
+			msgFile = val
 		case "--count", "-n":
 			if !hasEq {
 				val = nextVal(&i, key)
@@ -286,11 +294,24 @@ func handleHerdrSend(ctx context.Context, client *herdr.Client, args []string) {
 		}
 	}
 
-	if len(msgParts) == 0 {
-		fmt.Fprintf(os.Stderr, "Error: missing <message> for 'am hc send'\n\n%s\n", herdrSendHelp)
+	if msgFile != "" && len(msgParts) > 0 {
+		fmt.Fprintln(os.Stderr, "Error: cannot specify both <message> and --file")
 		os.Exit(1)
 	}
-	opts.Message = strings.Join(msgParts, " ")
+	if msgFile != "" {
+		msg, err := herdr.ReadMessageFile(msgFile)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		opts.Message = msg
+	} else {
+		if len(msgParts) == 0 {
+			fmt.Fprintf(os.Stderr, "Error: missing <message> or --file for 'am hc send'\n\n%s\n", herdrSendHelp)
+			os.Exit(1)
+		}
+		opts.Message = strings.Join(msgParts, " ")
+	}
 
 	if err := client.Send(ctx, opts); err != nil {
 		if err == context.Canceled {

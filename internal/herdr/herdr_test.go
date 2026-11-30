@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -287,6 +289,29 @@ func TestSendStripsHCTerminalIDAndInsertsDoubleDash(t *testing.T) {
 	wantArgs := []string{"send", "--", "t21", "-hello"}
 	if strings.Join(r.capturedArgs, " ") != strings.Join(wantArgs, " ") {
 		t.Fatalf("hc send args = %v, want %v", r.capturedArgs, wantArgs)
+	}
+}
+
+func TestReadMessageFile(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "msg.txt")
+	if err := os.WriteFile(p, []byte("line1\nline2\n\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadMessageFile(p)
+	if err != nil {
+		t.Fatalf("ReadMessageFile failed: %v", err)
+	}
+	if got != "line1\nline2" {
+		t.Fatalf("got %q, want %q", got, "line1\\nline2")
+	}
+
+	emptyPath := filepath.Join(dir, "empty.txt")
+	if err := os.WriteFile(emptyPath, []byte("   \n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadMessageFile(emptyPath); err == nil {
+		t.Fatal("expected error for empty message file")
 	}
 }
 

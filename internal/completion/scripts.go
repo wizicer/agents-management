@@ -544,6 +544,7 @@ _am() {
                     _arguments \
                         $global_opts \
                         '(--target -t)'{--target,-t}'[Target panel/terminal]:target:(p partner)' \
+                        '(--file -f)'{--file,-f}'[Read message content from file]:file:_files' \
                         '(--count -n)'{--count,-n}'[Repeat count (0=infinite)]:count:' \
                         '(--infinite --loop)'{--infinite,--loop}'[Repeat indefinitely]' \
                         '(--initial-delay)'--initial-delay'[Wait before first send]:duration:' \
@@ -1051,9 +1052,11 @@ _am_completion() {
             fi
         elif [ "${words[2]}" = "send" ]; then
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=($(compgen -W "--target -t --count -n --infinite --loop --initial-delay --interval --delay --stop-on-error --force --if --wait --timeout --json -h --help" -- "$cur"))
+                COMPREPLY=($(compgen -W "--target -t --file -f --count -n --infinite --loop --initial-delay --interval --delay --stop-on-error --force --if --wait --timeout --json -h --help" -- "$cur"))
             elif [[ "$prev" == "--target" || "$prev" == "-t" ]]; then
                 COMPREPLY=($(compgen -W "p partner" -- "$cur"))
+            elif [[ "$prev" == "--file" || "$prev" == "-f" ]]; then
+                COMPREPLY=($(compgen -f -- "$cur"))
             elif [[ "$prev" == "--if" ]]; then
                 COMPREPLY=($(compgen -W "idle working" -- "$cur"))
             fi

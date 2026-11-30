@@ -53,25 +53,27 @@ Options:
 Additional flags are passed through directly to 'hc read'.`
 
 const herdrSendHelp = `Usage: am hc send <message> [options]
-       am hc send --file <path> [options]
+       am hc send -f <path> [options]
 
 Send text to a Herdr panel via 'hc send' and press Enter.
-Supports one-shot or repeated/infinite sending with configurable delays.
 
-Options:
-  --target, -t <target>    Target panel/terminal (default: partner)
-  --file, -f <path>        Read message content from file (use '-' for stdin)
-  --count, -n <N>          Number of times to send (default: 1; 0 = infinite)
-  --infinite, --loop       Repeat indefinitely until interrupted (Ctrl+C)
-  --initial-delay <dur>    Wait before the first send (e.g. 5s, 1m, or seconds like 5)
-  --interval, --delay <dur>
-                           Wait between consecutive sends (e.g. 10s, 1m, or seconds like 10)
-  --stop-on-error          Abort loop immediately if a send fails (default: log & continue)
-  --force                  Pass '--force' to 'hc send'
-  --if <idle|working>      Pass '--if <status>' to 'hc send'
-  --wait                   Wait for the turn started by 'hc send' to finish
-  --timeout <seconds>      Wait timeout in seconds (implies '--wait')
-  --json                   Pass '--json' to 'hc send'
+Target & Input:
+  -t, --target <target>    Target panel/terminal (default: partner)
+  -f, --file <path>        Read message content from file ('-' for stdin)
+
+Schedule Options:
+  -d, --delay <dur>        Wait before sending the first message (e.g. 30s, 1m, or 30)
+  -i, --interval <dur>     Wait between consecutive sends in a loop (e.g. 10s, 1m)
+  -n, --count <N>          Number of times to send (default: 1; 0 = infinite)
+      --loop               Repeat indefinitely until interrupted (Ctrl+C)
+      --stop-on-error      Abort loop immediately if a send fails (default: log & continue)
+
+Wait & hc Pass-through Options:
+  -w, --wait               Wait for the turn started by 'hc send' to finish
+      --wait-timeout <sec> Wait timeout in seconds (automatically enables '--wait')
+      --force              Pass '--force' to 'hc send'
+      --if <idle|working>  Pass '--if <status>' to 'hc send'
+      --json               Pass '--json' to 'hc send'
   -h, --help               Show help`
 
 func handleHerdr(args []string, showHelp bool, verbose, quiet bool) {
@@ -254,9 +256,9 @@ func handleHerdrSend(ctx context.Context, client *herdr.Client, args []string) {
 			} else {
 				opts.Count = n
 			}
-		case "--infinite", "--loop":
+		case "--loop":
 			opts.Infinite = true
-		case "--initial-delay":
+		case "--delay", "-d":
 			if !hasEq {
 				val = nextVal(&i, key)
 			}
@@ -266,7 +268,7 @@ func handleHerdrSend(ctx context.Context, client *herdr.Client, args []string) {
 				os.Exit(1)
 			}
 			opts.InitialDelay = d
-		case "--interval", "--delay":
+		case "--interval", "-i":
 			if !hasEq {
 				val = nextVal(&i, key)
 			}
@@ -278,14 +280,16 @@ func handleHerdrSend(ctx context.Context, client *herdr.Client, args []string) {
 			opts.Interval = d
 		case "--stop-on-error":
 			opts.StopOnError = true
-		case "--force", "--wait", "--json":
+		case "--wait", "-w":
+			opts.ExtraArgs = append(opts.ExtraArgs, "--wait")
+		case "--force", "--json":
 			opts.ExtraArgs = append(opts.ExtraArgs, key)
 		case "--if":
 			if !hasEq {
 				val = nextVal(&i, key)
 			}
 			opts.ExtraArgs = append(opts.ExtraArgs, key, val)
-		case "--timeout":
+		case "--wait-timeout":
 			if !hasEq {
 				val = nextVal(&i, key)
 			}
@@ -299,7 +303,7 @@ func handleHerdrSend(ctx context.Context, client *herdr.Client, args []string) {
 			if !hasWait {
 				opts.ExtraArgs = append(opts.ExtraArgs, "--wait")
 			}
-			opts.ExtraArgs = append(opts.ExtraArgs, key, val)
+			opts.ExtraArgs = append(opts.ExtraArgs, "--timeout", val)
 		default:
 			if strings.HasPrefix(a, "-") {
 				fmt.Fprintf(os.Stderr, "Error: unknown flag %q for 'am hc send'\n", a)

@@ -543,17 +543,17 @@ _am() {
                 send)
                     _arguments \
                         $global_opts \
-                        '(--target -t)'{--target,-t}'[Target panel/terminal]:target:(p partner)' \
-                        '(--file -f)'{--file,-f}'[Read message content from file]:file:_files' \
-                        '(--count -n)'{--count,-n}'[Repeat count (0=infinite)]:count:' \
-                        '(--infinite --loop)'{--infinite,--loop}'[Repeat indefinitely]' \
-                        '(--initial-delay)'--initial-delay'[Wait before first send]:duration:' \
-                        '(--interval --delay)'{--interval,--delay}'[Wait between sends]:duration:' \
+                        '(-t --target)'{-t,--target}'[Target panel/terminal]:target:(p partner)' \
+                        '(-f --file)'{-f,--file}'[Read message content from file]:file:_files' \
+                        '(-d --delay)'{-d,--delay}'[Wait before sending the first message]:duration:' \
+                        '(-i --interval)'{-i,--interval}'[Wait between consecutive sends]:duration:' \
+                        '(-n --count)'{-n,--count}'[Repeat count (0=infinite)]:count:' \
+                        '(--loop)'--loop'[Repeat indefinitely]' \
                         '(--stop-on-error)'--stop-on-error'[Abort loop on first send failure]' \
+                        '(-w --wait)'{-w,--wait}'[Wait for the turn started by send]' \
+                        '(--wait-timeout)'--wait-timeout'[Wait timeout in seconds (enables --wait)]:seconds:' \
                         '(--force)'--force'[Pass --force to hc send]' \
                         '(--if)'--if'[Only send if status matches]:status:(idle working)' \
-                        '(--wait)'--wait'[Wait for the turn started by send]' \
-                        '(--timeout)'--timeout'[Timeout seconds with --wait]:seconds:' \
                         '(--json)'--json'[JSON output]' \
                         '1:message:'
                     ;;
@@ -1052,7 +1052,7 @@ _am_completion() {
             fi
         elif [ "${words[2]}" = "send" ]; then
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=($(compgen -W "--target -t --file -f --count -n --infinite --loop --initial-delay --interval --delay --stop-on-error --force --if --wait --timeout --json -h --help" -- "$cur"))
+                COMPREPLY=($(compgen -W "-t --target -f --file -d --delay -i --interval -n --count --loop --stop-on-error -w --wait --wait-timeout --force --if --json -h --help" -- "$cur"))
             elif [[ "$prev" == "--target" || "$prev" == "-t" ]]; then
                 COMPREPLY=($(compgen -W "p partner" -- "$cur"))
             elif [[ "$prev" == "--file" || "$prev" == "-f" ]]; then

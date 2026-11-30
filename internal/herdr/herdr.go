@@ -24,15 +24,44 @@ type CmdRunner interface {
 	Run(ctx context.Context, name string, args ...string) (stdout []byte, stderr []byte, err error)
 }
 
+// EnvRunner is an optional CmdRunner extension that accepts an explicit environment slice.
+type EnvRunner interface {
+	RunWithEnv(ctx context.Context, env []string, name string, args ...string) (stdout []byte, stderr []byte, err error)
+}
+
 type execRunner struct{}
 
 func (execRunner) Run(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
+	return (execRunner{}).RunWithEnv(ctx, nil, name, args...)
+}
+
+func (execRunner) RunWithEnv(ctx context.Context, env []string, name string, args ...string) ([]byte, []byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
+	if env != nil {
+		cmd.Env = env
+	}
 	var outBuf, errBuf bytes.Buffer
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &errBuf
 	err := cmd.Run()
 	return outBuf.Bytes(), errBuf.Bytes(), err
+}
+
+func filterEnv(environ []string, unsetKeys ...string) []string {
+	out := make([]string, 0, len(environ))
+	for _, entry := range environ {
+		skip := false
+		for _, k := range unsetKeys {
+			if strings.HasPrefix(entry, k+"=") {
+				skip = true
+				break
+			}
+		}
+		if !skip {
+			out = append(out, entry)
+		}
+	}
+	return out
 }
 
 // Client wraps `hc` and `herdr-app` invocations.
@@ -130,10 +159,25 @@ func hasAgent(t AppTerminal) bool {
 }
 
 func (c *Client) runCmd(ctx context.Context, name string, args ...string) ([]byte, error) {
+	return c.runCmdEnv(ctx, nil, name, args...)
+}
+
+func (c *Client) runCmdEnv(ctx context.Context, unsetEnv []string, name string, args ...string) ([]byte, error) {
 	if c.Verbose {
 		fmt.Fprintf(c.ErrOut, "▶ %s %s\n", name, strings.Join(args, " "))
 	}
-	stdout, stderr, err := c.Runner.Run(ctx, name, args...)
+	var stdout, stderr []byte
+	var err error
+	if len(unsetEnv) > 0 {
+		if er, ok := c.Runner.(EnvRunner); ok {
+			env := filterEnv(os.Environ(), unsetEnv...)
+			stdout, stderr, err = er.RunWithEnv(ctx, env, name, args...)
+		} else {
+			stdout, stderr, err = c.Runner.Run(ctx, name, args...)
+		}
+	} else {
+		stdout, stderr, err = c.Runner.Run(ctx, name, args...)
+	}
 	if err != nil {
 		msg := strings.TrimSpace(string(stderr))
 		if msg == "" {
@@ -443,10 +487,10 @@ func (c *Client) Send(ctx context.Context, opts SendOptions) error {
 		return err
 	}
 
-	args := make([]string, 0, 3+len(opts.ExtraArgs))
+	args := make([]string, 0, 4+len(opts.ExtraArgs))
 	args = append(args, "send")
 	args = append(args, opts.ExtraArgs...)
-	args = append(args, resolved.Terminal, opts.Message)
+	args = append(args, "--", resolved.Terminal, opts.Message)
 
 	if opts.InitialDelay > 0 {
 		if !c.Quiet {
@@ -473,7 +517,8 @@ func (c *Client) Send(ctx context.Context, opts SendOptions) error {
 			fmt.Fprintf(c.ErrOut, "📤 [%d/%s] Sending to %s...\n", i, total, resolved.Terminal)
 		}
 
-		out, err := c.runCmd(ctx, "hc", args...)
+		// Unset HC_TERMINAL_ID so `hc send` delivers raw text without wrapping in <hc from="...">.
+		out, err := c.runCmdEnv(ctx, []string{"HC_TERMINAL_ID"}, "hc", args...)
 		if len(out) > 0 {
 			_, _ = c.Out.Write(out)
 			if out[len(out)-1] != '\n' {

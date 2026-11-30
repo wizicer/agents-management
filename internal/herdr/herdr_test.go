@@ -251,6 +251,45 @@ func TestSendLoopDelaysAndErrorHandling(t *testing.T) {
 	}
 }
 
+type envMockRunner struct {
+	mockRunner
+	capturedEnv  []string
+	capturedArgs []string
+}
+
+func (m *envMockRunner) RunWithEnv(_ context.Context, env []string, _ string, args ...string) ([]byte, []byte, error) {
+	m.capturedEnv = append([]string(nil), env...)
+	m.capturedArgs = append([]string(nil), args...)
+	return nil, nil, nil
+}
+
+func TestSendStripsHCTerminalIDAndInsertsDoubleDash(t *testing.T) {
+	t.Setenv("HC_TERMINAL_ID", "t20")
+	r := &envMockRunner{}
+	c, _, _ := newTestClient(&r.mockRunner)
+	c.Runner = r
+
+	err := c.Send(context.Background(), SendOptions{
+		Target:  "t21",
+		Message: "-hello",
+		Count:   1,
+	})
+	if err != nil {
+		t.Fatalf("Send failed: %v", err)
+	}
+
+	for _, e := range r.capturedEnv {
+		if strings.HasPrefix(e, "HC_TERMINAL_ID=") {
+			t.Fatalf("expected HC_TERMINAL_ID to be stripped from hc send env, got %q", e)
+		}
+	}
+
+	wantArgs := []string{"send", "--", "t21", "-hello"}
+	if strings.Join(r.capturedArgs, " ") != strings.Join(wantArgs, " ") {
+		t.Fatalf("hc send args = %v, want %v", r.capturedArgs, wantArgs)
+	}
+}
+
 func TestParseDuration(t *testing.T) {
 	cases := []struct {
 		in      string

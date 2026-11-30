@@ -70,8 +70,7 @@ Schedule Options:
       --stop-on-error      Abort loop immediately if a send fails (default: log & continue)
 
 Wait & hc Pass-through Options:
-  -w, --wait               Wait for the turn started by 'hc send' to finish
-      --wait-timeout <sec> Wait timeout in seconds (automatically enables '--wait')
+  -w, --wait [sec|dur]     Wait for the turn to finish (optional timeout, e.g. -w or -w 30)
       --force              Pass '--force' to 'hc send'
       --if <idle|working>  Pass '--if <status>' to 'hc send'
       --json               Pass '--json' to 'hc send'
@@ -283,6 +282,19 @@ func handleHerdrSend(ctx context.Context, client *herdr.Client, args []string) {
 			opts.StopOnError = true
 		case "--wait", "-w":
 			opts.ExtraArgs = append(opts.ExtraArgs, "--wait")
+			if hasEq {
+				sec, ok := parseOptionalWaitTimeout(val)
+				if !ok {
+					fmt.Fprintf(os.Stderr, "Error: invalid %s timeout value %q\n", key, val)
+					os.Exit(1)
+				}
+				opts.ExtraArgs = append(opts.ExtraArgs, "--timeout", sec)
+			} else if i+1 < len(args) {
+				if sec, ok := parseOptionalWaitTimeout(args[i+1]); ok {
+					i++
+					opts.ExtraArgs = append(opts.ExtraArgs, "--timeout", sec)
+				}
+			}
 		case "--force", "--json":
 			opts.ExtraArgs = append(opts.ExtraArgs, key)
 		case "--if":
@@ -290,21 +302,6 @@ func handleHerdrSend(ctx context.Context, client *herdr.Client, args []string) {
 				val = nextVal(&i, key)
 			}
 			opts.ExtraArgs = append(opts.ExtraArgs, key, val)
-		case "--wait-timeout":
-			if !hasEq {
-				val = nextVal(&i, key)
-			}
-			hasWait := false
-			for _, ex := range opts.ExtraArgs {
-				if ex == "--wait" {
-					hasWait = true
-					break
-				}
-			}
-			if !hasWait {
-				opts.ExtraArgs = append(opts.ExtraArgs, "--wait")
-			}
-			opts.ExtraArgs = append(opts.ExtraArgs, "--timeout", val)
 		default:
 			if strings.HasPrefix(a, "-") {
 				fmt.Fprintf(os.Stderr, "Error: unknown flag %q for 'am hc send'\n", a)
@@ -342,4 +339,21 @@ func handleHerdrSend(ctx context.Context, client *herdr.Client, args []string) {
 		os.Exit(1)
 	}
 	_ = time.Second
+}
+
+func parseOptionalWaitTimeout(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", false
+	}
+	if n, err := strconv.Atoi(s); err == nil && n >= 0 {
+		return s, true
+	}
+	lower := strings.ToLower(s)
+	if strings.HasSuffix(lower, "s") || strings.HasSuffix(lower, "m") || strings.HasSuffix(lower, "h") {
+		if d, err := herdr.ParseDuration(lower); err == nil && d >= 0 {
+			return strconv.Itoa(int(d.Seconds())), true
+		}
+	}
+	return "", false
 }

@@ -550,8 +550,7 @@ _am() {
                         '(-n --count)'{-n,--count}'[Repeat count (0=infinite)]:count:' \
                         '(--loop)'--loop'[Repeat indefinitely]' \
                         '(--stop-on-error)'--stop-on-error'[Abort loop on first send failure]' \
-                        '(-w --wait)'{-w,--wait}'[Wait for the turn started by send]' \
-                        '(--wait-timeout)'--wait-timeout'[Wait timeout in seconds (enables --wait)]:seconds:' \
+                        '(-w --wait)'{-w,--wait}'[Wait for the turn to finish (optional timeout)]::seconds:' \
                         '(--force)'--force'[Pass --force to hc send]' \
                         '(--if)'--if'[Only send if status matches]:status:(idle working)' \
                         '(--json)'--json'[JSON output]' \
@@ -1052,7 +1051,7 @@ _am_completion() {
             fi
         elif [ "${words[2]}" = "send" ]; then
             if [[ "$cur" == -* ]]; then
-                COMPREPLY=($(compgen -W "-t --target -f --file -d --delay -i --interval -n --count --loop --stop-on-error -w --wait --wait-timeout --force --if --json -h --help" -- "$cur"))
+                COMPREPLY=($(compgen -W "-t --target -f --file -d --delay -i --interval -n --count --loop --stop-on-error -w --wait --force --if --json -h --help" -- "$cur"))
             elif [[ "$prev" == "--target" || "$prev" == "-t" ]]; then
                 COMPREPLY=($(compgen -W "p partner" -- "$cur"))
             elif [[ "$prev" == "--file" || "$prev" == "-f" ]]; then

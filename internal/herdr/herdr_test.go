@@ -307,11 +307,34 @@ func TestReadMessageFile(t *testing.T) {
 	}
 
 	emptyPath := filepath.Join(dir, "empty.txt")
-	if err := os.WriteFile(emptyPath, []byte("   \n"), 0644); err != nil {
+	if err := os.WriteFile(emptyPath, []byte("\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ReadMessageFile(emptyPath); err == nil {
-		t.Fatal("expected error for empty message file")
+	emptyGot, err := ReadMessageFile(emptyPath)
+	if err != nil {
+		t.Fatalf("expected empty file to succeed, got %v", err)
+	}
+	if emptyGot != "" {
+		t.Fatalf("got %q, want empty string", emptyGot)
+	}
+}
+
+func TestSendEmptyMessagePressesEnter(t *testing.T) {
+	r := &envMockRunner{}
+	c, _, _ := newTestClient(&r.mockRunner)
+	c.Runner = r
+
+	if err := c.Send(context.Background(), SendOptions{
+		Target:  "t21",
+		Message: "",
+		Count:   1,
+	}); err != nil {
+		t.Fatalf("Send empty failed: %v", err)
+	}
+
+	wantArgs := []string{"keys", "--", "t21", "enter"}
+	if strings.Join(r.capturedArgs, " ") != strings.Join(wantArgs, " ") {
+		t.Fatalf("empty message args = %v, want %v", r.capturedArgs, wantArgs)
 	}
 }
 

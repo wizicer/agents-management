@@ -474,12 +474,10 @@ type SendOptions struct {
 
 // Send dispatches a message to the target panel via `hc send`, supporting
 // initial delay, repeat count or infinite loop, per-iteration interval, and stop-on-error.
+// An empty message sends an Enter key press via `hc keys` (or `hc send ""` if send-specific flags are set).
 func (c *Client) Send(ctx context.Context, opts SendOptions) error {
-	if opts.Message == "" {
-		return fmt.Errorf("message cannot be empty")
-	}
 	if !opts.Infinite && opts.Count <= 0 {
-		return fmt.Errorf("count must be >= 1 (or pass --infinite / --loop for unlimited repeats)")
+		return fmt.Errorf("count must be >= 1 (or pass --loop for unlimited repeats)")
 	}
 
 	resolved, err := c.ResolveTarget(ctx, opts.Target)
@@ -487,10 +485,7 @@ func (c *Client) Send(ctx context.Context, opts SendOptions) error {
 		return err
 	}
 
-	args := make([]string, 0, 4+len(opts.ExtraArgs))
-	args = append(args, "send")
-	args = append(args, opts.ExtraArgs...)
-	args = append(args, "--", resolved.Terminal, opts.Message)
+	subcmd, args := buildSendCommand(resolved.Terminal, opts.Message, opts.ExtraArgs)
 
 	if opts.InitialDelay > 0 {
 		if !c.Quiet {
@@ -518,7 +513,7 @@ func (c *Client) Send(ctx context.Context, opts SendOptions) error {
 		}
 
 		// Unset HC_TERMINAL_ID so `hc send` delivers raw text without wrapping in <hc from="...">.
-		out, err := c.runCmdEnv(ctx, []string{"HC_TERMINAL_ID"}, "hc", args...)
+		out, err := c.runCmdEnv(ctx, []string{"HC_TERMINAL_ID"}, subcmd, args...)
 		if len(out) > 0 {
 			_, _ = c.Out.Write(out)
 			if out[len(out)-1] != '\n' {
@@ -554,6 +549,33 @@ func (c *Client) Send(ctx context.Context, opts SendOptions) error {
 	return nil
 }
 
+func buildSendCommand(terminal, message string, extraArgs []string) (string, []string) {
+	if message == "" {
+		var keysArgs []string
+		hasSendOnlyFlag := false
+		for _, a := range extraArgs {
+			if a == "--json" {
+				keysArgs = append(keysArgs, a)
+			} else {
+				hasSendOnlyFlag = true
+			}
+		}
+		if !hasSendOnlyFlag {
+			args := make([]string, 0, 3+len(keysArgs))
+			args = append(args, "keys")
+			args = append(args, keysArgs...)
+			args = append(args, "--", terminal, "enter")
+			return "hc", args
+		}
+	}
+
+	args := make([]string, 0, 4+len(extraArgs))
+	args = append(args, "send")
+	args = append(args, extraArgs...)
+	args = append(args, "--", terminal, message)
+	return "hc", args
+}
+
 // ReadMessageFile reads message content from a file path (or "-" for stdin),
 // trimming trailing CR/LF so `hc send` does not append an extra blank line before Enter.
 func ReadMessageFile(path string) (string, error) {
@@ -567,11 +589,7 @@ func ReadMessageFile(path string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("failed to read message file %q: %w", path, err)
 	}
-	msg := strings.TrimRight(string(data), "\r\n")
-	if strings.TrimSpace(msg) == "" {
-		return "", fmt.Errorf("message file %q is empty", path)
-	}
-	return msg, nil
+	return strings.TrimRight(string(data), "\r\n"), nil
 }
 
 // ParseDuration parses a Go duration string (e.g. "5s", "1m30s") or a plain number as seconds.

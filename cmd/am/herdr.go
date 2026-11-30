@@ -52,10 +52,11 @@ Options:
 
 Additional flags are passed through directly to 'hc read'.`
 
-const herdrSendHelp = `Usage: am hc send <message> [options]
+const herdrSendHelp = `Usage: am hc send [message] [options]
        am hc send -f <path> [options]
 
 Send text to a Herdr panel via 'hc send' and press Enter.
+If [message] is omitted or empty, sends an Enter key press.
 
 Target & Input:
   -t, --target <target>    Target panel/terminal (default: partner)
@@ -324,11 +325,7 @@ func handleHerdrSend(ctx context.Context, client *herdr.Client, args []string) {
 			os.Exit(1)
 		}
 		opts.Message = msg
-	} else {
-		if len(msgParts) == 0 {
-			fmt.Fprintf(os.Stderr, "Error: missing <message> or --file for 'am hc send'\n\n%s\n", herdrSendHelp)
-			os.Exit(1)
-		}
+	} else if len(msgParts) > 0 {
 		opts.Message = strings.Join(msgParts, " ")
 	}
 

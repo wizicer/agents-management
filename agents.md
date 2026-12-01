@@ -1,25 +1,25 @@
 ### Git Commit Guidelines
 
-- **及时与原子化提交**：功能实现或代码修改后立即提交，避免积攒大型变更。保持提交的高内聚性，逻辑代码、生成数据或配置资产等不同职责的文件必须分批独立提交（Atomic Commit）。
-- **精准暂存，严禁全量添加**：由于仓库内可能存在多项并行工作，执行 `git add` 时严禁使用 `.`、`-A`、`--all` 等全量添加命令，必须显式指定与当前提交紧密相关的具体文件或目录路径。
-- **Staging 冲突与历史保护**：在执行任何 Git 提交操作前，必须先检查暂存区（Stage）。若发现已有待提交内容，立即停止后续操作并通知我处理，严禁自动追加、覆盖现有暂存状态，或未经明确同意执行 --amend 修改历史提交。
-- **避免本地信息泄露**：提交前必须检查暂存内容，严禁硬编码包含系统绝对路径（如 `/Users/...`、`C:\...`、`/home/...`）与本地专有协议（如 `file://`），一律改用相对路径或环境变量替代；同时严禁提交本地私有配置、Token 与缓存数据。
-- 禁止包含 AI 工具署名与生成声明：严禁在任何 Commit Message、Tag、Pull Request、Release Notes、Issue 或源代码文件中添加任何 AI 工具的署名（Attribution）、共同作者标记（如 Co-authored-by）或自动生成声明。
-- **未签入时的提交建议与状态汇总**：当由于用户要求或者存在Commit可能会污染正常代码库的情况，暂未执行代码签入时，若当前存在代码修改，须在每一步操作中推荐符合规范的英文 Commit Message（仅限有代码变更时提供）；同时须主动汇总并列出所有尚未提交的修改清单，涵盖 Staged 与 Unstaged 状态的所有文件。没有要求或属于正常开发过程，无污染风险，则直接Commit，无须询问。
-- **代码可读性硬性约束**：严禁编写人类无法阅读或难以维护的代码；必须遵循规范的代码格式化与换行标准，严禁将多条逻辑、长表达式或大块实现压缩挤在单行之中。
-- **提交详情与上下文阐释**：每次完成修改并产生提交后，须对每一个 Commit 进行独立拆解说明；严禁简单复述 Commit Message，须详细阐明背后的变更动机（Why）、具体实施的改动点（What）以及可能引入的潜在影响或连带风险（Impact）。
-- **维护单一事实来源（SSOT）**：确保仓库内各项状态仅保留唯一权威源头。核心在于防范构建冗余，严禁签入由源码经命令行或构建工具生成的衍生文件。提交前若无法断定某文件是否违背该原则或具有特殊入库必要，严禁擅自签入，必须停止操作并通知我确认。
+- **Commit promptly and atomically**: Commit completed features or code changes promptly rather than accumulating large changes. Keep each commit cohesive. Files with different responsibilities, such as application logic, data, or configuration assets, must be committed separately.
+- **Stage explicit paths only**: Other work may be in progress in this repository. Never use `git add .`, `git add -A`, `git add --all`, or another blanket staging operation. Explicitly name only the files or directories relevant to the commit.
+- **Protect the staging area and history**: Before any commit operation, inspect the staging area. If it already contains pending changes, stop and notify the user. Never append to or overwrite that staging state automatically, and never amend an existing commit without explicit permission.
+- **Prevent local information leaks**: Before committing, inspect the staged content. Do not hardcode system absolute paths or local URI schemes; use relative paths or environment variables instead. Never commit private local configuration, tokens, or cache data.
+- **No tool attribution or generation statements**: Do not add tool attribution, co-author trailers, or generation statements to commit messages, tags, pull requests, release notes, issues, or source files.
+- **Report uncommitted work**: If changes are left uncommitted at the user's request or because committing them could contaminate the normal repository, recommend a compliant English commit message at each step that includes code changes. Also list every uncommitted file, including both staged and unstaged changes. During normal development without these concerns, commit directly without asking for confirmation.
+- **Keep code readable**: Never write code that is unreadable or difficult to maintain. Follow standard formatting and line-breaking conventions. Do not compress multiple statements, long expressions, or large implementations onto a single line.
+- **Explain each commit**: After completing changes and creating commits, explain each commit separately. Describe why the change was needed, what was changed, and its potential impact or associated risks. Do not simply repeat the commit message.
+- **Maintain a single source of truth**: Keep one authoritative source for each repository state and avoid redundant build artifacts. Never commit files derived from source by command-line or build tools. If it is unclear whether a file violates this rule or has a special reason to be tracked, stop and ask the user before committing it.
 
-### CLI 动词原型与术语规范（Primitive Terminology）
+### CLI Terminology and Aliases
 
-- **统一删除动词原型为 `remove`（`rm` 作为 Alias）**：在 CLI 命令设计、帮助文档与示例展示中，全称 `remove` 优先于短名展示（例如 `remove, rm`、`am node remove`、`am git node remove`），所有支持 `rm` 的地方均须默认同时支持 `remove`，并保持 `rm` 作为向后兼容及日常高频使用的短别名。
-- **提示信息中使用全称**：CLI 的错误提示、操作引导、帮助文档与示例输出中，命令、子命令与参数必须优先使用完整全称（如 `am shelf list --all`，而非 `am sh ls -a`）；短别名仅可作为括号补充或日常快捷输入。
-- **根命令快捷方式约束**：未来增加新命令时，除非用户特别要求，不要默认将快捷方式放到根命令级别（保持顶层命名空间简洁）。
-- **交互界面别名统一（`tui` / `ui`）**：所有支持 `tui` 子命令或 `--tui` 参数的地方，必须同步提供 `ui` / `--ui` 别名。
-- **CLI 变更同步联动**：新增或修改命令、子命令或参数时，须同步更新帮助文档（`cmd/am/main.go`）与 Zsh/Bash 补全脚本（`internal/completion/scripts.go`），并在验证后执行 `go install ./cmd/am`。
-- **全局配置收敛**：新增客户端全局配置项统一收敛在 `am config`（`settings.json`）及 `AM_*` 环境变量中。
-- **路径索引联动**：`am move` 目前已联动 `settings.json`、`shelf.json`、`move_history.json`、归档备份目录迁移及 `am git restore`；`session`（外部 Agent 本地存储）保持只读不改写，通过 `move_history.json` 与 `first_commit_hash` 指纹自动关联历史路径。未来若新增按工作区 `rel_path` 索引的本地持久化数据，须同步在 `am move`（`internal/move/`）中接入路径迁移。
+- **Use `remove` as the canonical deletion verb**: Prefer the full name in command design, help, and examples, such as `remove, rm`, `am node remove`, and `am git node remove`. Every command that supports `rm` must also support `remove`; retain `rm` for compatibility and convenient interactive use.
+- **Use full names in messages**: Error messages, guidance, help, and examples must prefer full command, subcommand, and option names, such as `am shelf list --all`. Short aliases may appear as supplementary hints.
+- **Keep the root namespace small**: Do not add root-level shortcuts for new commands unless the user specifically requests them.
+- **Keep interactive aliases consistent**: Every `tui` subcommand or `--tui` option must also provide the corresponding `ui` or `--ui` alias.
+- **Synchronize CLI changes**: When adding or changing commands, subcommands, or options, update the help in `cmd/am/main.go` and the Zsh/Bash completions in `internal/completion/scripts.go`. After validation, run `go install ./cmd/am`.
+- **Centralize global configuration**: Add new global client settings through `am config` (`settings.json`) and `AM_*` environment variables.
+- **Migrate path-indexed state together**: `am move` currently migrates `settings.json`, `shelf.json`, `move_history.json`, archive/backup directories, and paths used by `am git restore`. External agent session storage remains read-only; historical paths are linked through `move_history.json` and the `first_commit_hash` fingerprint. Any new local persistent state indexed by workspace `rel_path` must also be integrated into path migration in `internal/move/`.
 
-### 设计与交付流程（Design & Delivery）
+### Design and Delivery
 
-- **重功能设计先行**：复杂或高风险功能（如跨机目录迁移、交互式 TUI、外部服务集成）须先输出精简设计方案（核心思路、关键关注点、待决选项），对齐后再进入编码实现。
+- **Design substantial features first**: For complex or high-risk features, such as moving directories across machines, interactive TUIs, or external service integrations, present a concise design covering the core approach, key concerns, and open choices. Align on the design before implementation.

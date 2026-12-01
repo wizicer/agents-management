@@ -109,7 +109,7 @@ func (m *SessionManager) List(opts SessionOptions) error {
 
 		title := strings.TrimSpace(s.Title)
 		if title == "" {
-			title = "无标题"
+			title = "Untitled"
 		}
 
 		for _, d := range dirs {
@@ -326,7 +326,7 @@ func printSessionsOutput(dirGroups map[string]map[string]*DisplaySession, target
 
 		dirTitle := d
 		if dirTitle == "" {
-			dirTitle = "(未关联目录)"
+			dirTitle = "(No associated directory)"
 		}
 		var prods []string
 		for p := range prodSet {

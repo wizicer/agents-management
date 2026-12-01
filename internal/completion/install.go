@@ -14,7 +14,7 @@ const (
 	bashBlockBody  = "# >>> agents-management completion >>>\nif [ -f \"$HOME/.config/agents-management/completion.bash\" ]; then\n    source \"$HOME/.config/agents-management/completion.bash\"\nfi\n# <<< agents-management completion <<<\n"
 )
 
-// InstallOptions 定义自动补全安装选项
+// InstallOptions configures completion installation.
 type InstallOptions struct {
 	InstallZsh  bool
 	InstallBash bool
@@ -22,7 +22,7 @@ type InstallOptions struct {
 	Uninstall   bool
 }
 
-// InstallResult 记录安装/卸载的操作结果
+// InstallResult records installation or removal results.
 type InstallResult struct {
 	GeneratedFiles     []string
 	ModifiedConfigs    []string
@@ -30,7 +30,7 @@ type InstallResult struct {
 	Warnings           []string
 }
 
-// RunInstall 执行补全安装或卸载
+// RunInstall installs or removes shell completion.
 func RunInstall(opts InstallOptions) (*InstallResult, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -42,12 +42,12 @@ func RunInstall(opts InstallOptions) (*InstallResult, error) {
 	zshCompPath := filepath.Join(configDir, "completion.zsh")
 	bashCompPath := filepath.Join(configDir, "completion.bash")
 
-	// 1. 卸载流程
+	// 1. Uninstall.
 	if opts.Uninstall {
 		return runUninstall(home, zshCompPath, bashCompPath, opts.DryRun)
 	}
 
-	// 若未明确指定 shell，则默认同时为 zsh 和 bash 安装
+	// Install for both Zsh and Bash unless a shell was explicitly selected.
 	installZsh := opts.InstallZsh
 	installBash := opts.InstallBash
 	if !installZsh && !installBash {
@@ -61,7 +61,7 @@ func RunInstall(opts InstallOptions) (*InstallResult, error) {
 		}
 	}
 
-	// 2. 写入 Zsh 补全脚本
+	// 2. Write the Zsh completion script.
 	if installZsh {
 		if opts.DryRun {
 			res.GeneratedFiles = append(res.GeneratedFiles, zshCompPath+" (dry-run)")
@@ -72,7 +72,7 @@ func RunInstall(opts InstallOptions) (*InstallResult, error) {
 			res.GeneratedFiles = append(res.GeneratedFiles, zshCompPath)
 		}
 
-		// 配置 ~/.zshrc
+		// Update ~/.zshrc.
 		zshrcPath := filepath.Join(home, ".zshrc")
 		modified, err := updateShellConfigFile(zshrcPath, zshBlockStart, zshBlockEnd, zshBlockBody, opts.DryRun)
 		if err != nil {
@@ -81,7 +81,7 @@ func RunInstall(opts InstallOptions) (*InstallResult, error) {
 			res.ModifiedConfigs = append(res.ModifiedConfigs, zshrcPath)
 		}
 
-		// 尝试同步到 ~/.zfunc/_am 或 ~/.zsh/completion/_am (如果目录存在)
+		// Also update existing ~/.zfunc or ~/.zsh/completion directories.
 		for _, extraDir := range []string{filepath.Join(home, ".zfunc"), filepath.Join(home, ".zsh", "completion")} {
 			if fi, err := os.Stat(extraDir); err == nil && fi.IsDir() {
 				targetFile := filepath.Join(extraDir, "_am")
@@ -93,7 +93,7 @@ func RunInstall(opts InstallOptions) (*InstallResult, error) {
 		}
 	}
 
-	// 3. 写入 Bash 补全脚本
+	// 3. Write the Bash completion script.
 	if installBash {
 		if opts.DryRun {
 			res.GeneratedFiles = append(res.GeneratedFiles, bashCompPath+" (dry-run)")
@@ -104,7 +104,7 @@ func RunInstall(opts InstallOptions) (*InstallResult, error) {
 			res.GeneratedFiles = append(res.GeneratedFiles, bashCompPath)
 		}
 
-		// 寻找要配置的 Bash 启动文件
+		// Select the Bash startup file to update.
 		bashTarget := selectBashConfigFile(home)
 		modified, err := updateShellConfigFile(bashTarget, zshBlockStart, zshBlockEnd, bashBlockBody, opts.DryRun)
 		if err != nil {
@@ -113,7 +113,7 @@ func RunInstall(opts InstallOptions) (*InstallResult, error) {
 			res.ModifiedConfigs = append(res.ModifiedConfigs, bashTarget)
 		}
 
-		// 尝试同步到 ~/.bash_completion.d/am (如果目录存在)
+		// Also update ~/.bash_completion.d/am if its directory exists.
 		bashCompDir := filepath.Join(home, ".bash_completion.d")
 		if fi, err := os.Stat(bashCompDir); err == nil && fi.IsDir() {
 			targetFile := filepath.Join(bashCompDir, "am")
@@ -127,7 +127,7 @@ func RunInstall(opts InstallOptions) (*InstallResult, error) {
 	return res, nil
 }
 
-// runUninstall 卸载配置文件与补全脚本
+// runUninstall removes integration blocks and completion scripts.
 func runUninstall(home, zshCompPath, bashCompPath string, dryRun bool) (*InstallResult, error) {
 	res := &InstallResult{}
 
@@ -160,7 +160,7 @@ func runUninstall(home, zshCompPath, bashCompPath string, dryRun bool) (*Install
 	return res, nil
 }
 
-// updateShellConfigFile 幂等地向 shell 配置文件中注入或更新标记代码块
+// updateShellConfigFile idempotently inserts or updates a marked shell configuration block.
 func updateShellConfigFile(path, startMarker, endMarker, blockContent string, dryRun bool) (bool, error) {
 	var originalContent string
 	if data, err := os.ReadFile(path); err == nil {
@@ -174,15 +174,15 @@ func updateShellConfigFile(path, startMarker, endMarker, blockContent string, dr
 	endIdx := strings.Index(newContent, endMarker)
 
 	if startIdx != -1 && endIdx != -1 && endIdx >= startIdx {
-		// 已存在标记块，判断是否需要更新
+		// Check whether the existing marked block needs an update.
 		existingBlock := newContent[startIdx : endIdx+len(endMarker)]
 		cleanBlockContent := strings.TrimRight(blockContent, "\n")
 		if strings.TrimSpace(existingBlock) == strings.TrimSpace(cleanBlockContent) {
-			return false, nil // 内容已是最新，无须写入
+			return false, nil // The content is already current; no write is needed.
 		}
 		newContent = newContent[:startIdx] + cleanBlockContent + newContent[endIdx+len(endMarker):]
 	} else {
-		// 不存在标记块，追加到文件末尾
+		// Append a marked block when none exists.
 		if len(newContent) > 0 && !strings.HasSuffix(newContent, "\n") {
 			newContent += "\n"
 		}
@@ -199,7 +199,7 @@ func updateShellConfigFile(path, startMarker, endMarker, blockContent string, dr
 	return true, nil
 }
 
-// removeBlockFromFile 从文件中移除指定起止标记的代码块
+// removeBlockFromFile removes the block between the specified markers.
 func removeBlockFromFile(path, startMarker, endMarker string, dryRun bool) (bool, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -217,13 +217,13 @@ func removeBlockFromFile(path, startMarker, endMarker string, dryRun bool) (bool
 		return false, nil
 	}
 
-	// 寻找标记块末尾换行符
+	// Find the newline after the block.
 	cutEnd := endIdx + len(endMarker)
 	if cutEnd < len(content) && content[cutEnd] == '\n' {
 		cutEnd++
 	}
 
-	// 寻找标记块前置多余空行
+	// Find an extra blank line before the block.
 	cutStart := startIdx
 	if cutStart > 0 && content[cutStart-1] == '\n' {
 		cutStart--
@@ -240,23 +240,23 @@ func removeBlockFromFile(path, startMarker, endMarker string, dryRun bool) (bool
 	return true, nil
 }
 
-// selectBashConfigFile 选择最适宜的 Bash 配置文件
+// selectBashConfigFile selects the appropriate Bash startup file.
 func selectBashConfigFile(home string) string {
 	profile := filepath.Join(home, ".bash_profile")
 	bashrc := filepath.Join(home, ".bashrc")
 
-	// 若 .bash_profile 存在且 .bashrc 不存在 (常见于 macOS)，优先使用 .bash_profile
+	// Prefer .bash_profile when it exists without .bashrc, as is common on macOS.
 	if _, err := os.Stat(profile); err == nil {
 		if _, err2 := os.Stat(bashrc); os.IsNotExist(err2) {
 			return profile
 		}
 	}
 
-	// 若 .bashrc 存在，使用 .bashrc
+	// Use .bashrc when present.
 	if _, err := os.Stat(bashrc); err == nil {
 		return bashrc
 	}
 
-	// 两者均不存在时，默认使用 .bashrc
+	// Default to .bashrc when neither file exists.
 	return bashrc
 }

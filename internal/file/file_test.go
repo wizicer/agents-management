@@ -17,7 +17,7 @@ func TestCollectLocalFiles(t *testing.T) {
 	}
 	defer os.RemoveAll(tmpDir)
 
-	// 创建结构:
+	// Create the directory structure:
 	// target/
 	//   debug/
 	//     app.exe (5 bytes)
@@ -51,7 +51,7 @@ func TestCollectLocalFiles(t *testing.T) {
 	r := runner.New(false, true)
 	mgr := New(r, ws)
 
-	// 测试同时传入目录 target 与单个文件 single.txt
+	// Test selecting both target/ and single.txt.
 	files, err := mgr.collectLocalFiles([]string{
 		filepath.Join(tmpDir, "target"),
 		filepath.Join(tmpDir, "single.txt"),
@@ -106,7 +106,7 @@ func TestNormalizeTargetPaths(t *testing.T) {
 		t.Fatalf("unexpected normalized paths: %+v", paths)
 	}
 
-	// 测试路径逃逸
+	// Test rejection of paths escaping the workspace.
 	_, err = mgr.normalizeTargetPaths([]string{"/etc/passwd"})
 	if err == nil {
 		t.Errorf("expected error for path outside workspace")
@@ -114,7 +114,7 @@ func TestNormalizeTargetPaths(t *testing.T) {
 }
 
 func TestParseScanError(t *testing.T) {
-	// 1. 目标子路径不存在
+	// 1. The requested subpath does not exist.
 	err1 := parseScanError(os.ErrNotExist, "AM_NOT_FOUND:ref\n", "node-a", "C:/Works/repo")
 	if err1 == nil || !filepath.IsAbs(filepath.Clean("/dummy")) { // basic check
 	}
@@ -122,7 +122,7 @@ func TestParseScanError(t *testing.T) {
 		t.Errorf("unexpected error message: %v", err1)
 	}
 
-	// 2. 远端工作区本身不存在
+	// 2. The remote workspace itself does not exist.
 	err2 := parseScanError(os.ErrNotExist, "AM_WS_NOT_FOUND:C:/Works/repo\n", "node-a", "C:/Works/repo")
 	if !strings.Contains(err2.Error(), "remote workspace does not exist at C:/Works/repo on node-a") {
 		t.Errorf("unexpected error message: %v", err2)
@@ -162,7 +162,7 @@ func TestCollectLocalFiles_Wildcards(t *testing.T) {
 	}
 	mgr := New(runner.New(false, true), ws)
 
-	// 1. 使用 *.zip 递归收集所有 zip 文件
+	// 1. Use *.zip to collect ZIP files recursively.
 	files, err := mgr.collectLocalFiles([]string{filepath.Join(tmpDir, "*.zip")})
 	if err != nil {
 		t.Fatalf("collectLocalFiles with wildcard failed: %v", err)
@@ -172,13 +172,13 @@ func TestCollectLocalFiles_Wildcards(t *testing.T) {
 		t.Fatalf("expected 3 zip files, got %d: %+v", len(files), files)
 	}
 
-	// 2. 模式未匹配到任何文件报错
+	// 2. Report an error when a pattern matches nothing.
 	_, err = mgr.collectLocalFiles([]string{filepath.Join(tmpDir, "*.nonexistent")})
 	if err == nil {
 		t.Fatalf("expected error for non-matching wildcard pattern, got nil")
 	}
 
-	// 3. 指定子目录通配符 nested/*.zip 仅匹配子目录
+	// 3. Restrict nested/*.zip to files in the specified subdirectory.
 	subFiles, err := mgr.collectLocalFiles([]string{filepath.Join(tmpDir, "nested", "*.zip")})
 	if err != nil {
 		t.Fatalf("collectLocalFiles with nested/*.zip failed: %v", err)

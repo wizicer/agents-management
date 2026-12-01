@@ -17,14 +17,14 @@ import (
 	"agents_management/internal/workspace"
 )
 
-// UnarchiveOptions 保存 am git unarchive 命令的参数
+// UnarchiveOptions contains options for am git unarchive.
 type UnarchiveOptions struct {
-	TargetRelPath string // 目标仓库相对路径 (可选，为空时从当前工作目录推断)
-	From          string // 指定恢复的时间戳版本 (默认使用最新时间戳)
-	ListOnly      bool   // 仅列出可恢复的归档版本 (-l / --list)
-	DeleteBundle  bool   // 恢复成功后删除 OneDrive 中对应的归档快照 (--delete-bundle)
-	Force         bool   // 若目标目录非空，强制清空后覆盖恢复 (-f / --force)
-	DryRun        bool   // 仅预览恢复计划 (--dry-run)
+	TargetRelPath string // Optional workspace-relative path; infer it from the current directory when empty.
+	From          string // Snapshot timestamp to restore; default to the latest.
+	ListOnly      bool   // List available archive versions only (--list).
+	DeleteBundle  bool   // Delete the archive snapshot after successful restoration (--delete-bundle).
+	Force         bool   // Clear and overwrite a non-empty target directory (--force).
+	DryRun        bool   // Preview the restore plan only (--dry-run).
 }
 
 type archivedVersion struct {
@@ -35,7 +35,7 @@ type archivedVersion struct {
 	Meta        *ArchiveMetadata
 }
 
-// Unarchive 从归档目录展开并还原 Git 仓库、分支、remote 及工作区节点配置
+// Unarchive restores the repository, branches, remotes, and workspace node settings.
 func (m *Manager) Unarchive(opts UnarchiveOptions) error {
 	archiveRoot, err := ResolveArchiveRoot()
 	if err != nil {
@@ -75,7 +75,7 @@ func (m *Manager) Unarchive(opts UnarchiveOptions) error {
 		return printRepoVersions(relPath, versions)
 	}
 
-	// 1. 选择目标时间戳版本（默认最新）
+	// 1. Select a snapshot timestamp, defaulting to the latest.
 	var chosen archivedVersion
 	if opts.From != "" {
 		found := false
@@ -90,10 +90,10 @@ func (m *Manager) Unarchive(opts UnarchiveOptions) error {
 			return fmt.Errorf("archived version %q not found for %q (run 'am git unarchive -l' to inspect available timestamps)", opts.From, relPath)
 		}
 	} else {
-		chosen = versions[0] // 已按时间戳降序排列，默认最新
+		chosen = versions[0] // Timestamps are sorted newest first.
 	}
 
-	// 2. 校验 Bundle 完整性
+	// 2. Verify bundle integrity.
 	if !m.Runner.Quiet {
 		fmt.Printf("🔍 Verifying bundle %s...\n", chosen.BundlePath)
 	}
@@ -101,7 +101,7 @@ func (m *Manager) Unarchive(opts UnarchiveOptions) error {
 		return fmt.Errorf("bundle verification failed for %q: %w", chosen.BundlePath, err)
 	}
 
-	// 3. 检查目标目录状态（空目录可直接复用，非空目录需 -f）
+	// 3. Check the target directory; a non-empty target requires --force.
 	nonEmpty, err := isDirNonEmpty(destDir)
 	if err != nil {
 		return err
@@ -136,7 +136,7 @@ func (m *Manager) Unarchive(opts UnarchiveOptions) error {
 		}
 	}
 
-	// 4. 从 Bundle 克隆恢复
+	// 4. Restore by cloning the bundle.
 	if !m.Runner.Quiet {
 		fmt.Printf("📦 Restoring %s from %s...\n", ui.BoldCyan(relPath), filepath.Base(chosen.BundlePath))
 	}
@@ -145,7 +145,7 @@ func (m *Manager) Unarchive(opts UnarchiveOptions) error {
 		return fmt.Errorf("git clone from bundle failed: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
 
-	// 5. 还原所有分支、原始 Branch 及原始 Git Remotes
+	// 5. Restore all branches, the original branch, and Git remotes.
 	restoreBundledBranches(destDir)
 	if chosen.Meta != nil {
 		if chosen.Meta.Branch != "" && chosen.Meta.Branch != "HEAD" {
@@ -156,7 +156,7 @@ func (m *Manager) Unarchive(opts UnarchiveOptions) error {
 		_ = runGit(destDir, "remote", "remove", "origin")
 	}
 
-	// 6. 若存在 ignored 备份包，解压还原
+	// 6. Restore ignored files if a companion archive exists.
 	if chosen.IgnoredPath != "" {
 		if !m.Runner.Quiet {
 			fmt.Printf("🗜️  Restoring ignored files from %s...\n", filepath.Base(chosen.IgnoredPath))
@@ -166,7 +166,7 @@ func (m *Manager) Unarchive(opts UnarchiveOptions) error {
 		}
 	}
 
-	// 7. 恢复 am 工作区关联节点配置
+	// 7. Restore workspace node associations.
 	if chosen.Meta != nil && m.Cfg != nil {
 		for _, n := range chosen.Meta.WorkspaceNodes {
 			_ = m.Cfg.AddWorkspaceNode(relPath, n)
@@ -176,7 +176,7 @@ func (m *Manager) Unarchive(opts UnarchiveOptions) error {
 		}
 	}
 
-	// 8. 可选删除本次使用的归档快照
+	// 8. Optionally delete the restored snapshot.
 	if opts.DeleteBundle {
 		_ = os.Remove(chosen.BundlePath)
 		if chosen.MetaPath != "" {
@@ -253,7 +253,7 @@ func scanArchivedVersions(repoArchiveDir string) ([]archivedVersion, error) {
 		return nil, fmt.Errorf("no .bundle files found")
 	}
 
-	// 按时间戳降序排序（YYYYMMDD-HHMMSS 字典序降序即最新在前）
+	// Sort timestamps descending; their YYYYMMDD-HHMMSS format preserves chronological order.
 	sort.Slice(versions, func(i, j int) bool {
 		return versions[i].Timestamp > versions[j].Timestamp
 	})
@@ -342,8 +342,8 @@ func printRepoVersions(relPath string, versions []archivedVersion) error {
 }
 
 func verifyBundleStandalone(bundlePath string) error {
-	// git bundle verify 在独立目录外需临时 init 校验或直接运行于任意 git 环境；
-	// 使用临时空 git repo 校验确保无依赖外部环境
+	// git bundle verify requires a Git context when run outside an existing repository.
+	// Use a temporary empty repository so verification is independent of the environment.
 	tmpRepo, err := os.MkdirTemp("", "am-bundle-verify-*")
 	if err != nil {
 		return err
@@ -478,7 +478,7 @@ func pruneEmptyParents(dir, stopAt string) {
 	}
 }
 
-// MoveRepoBackups 在 am move 迁移仓库时，同步将 archive/bundle 备份目录从 oldRel 迁移到 newRel（目标已存在时安全合并）
+// MoveRepoBackups moves archive directories with a workspace, safely merging an existing target.
 func MoveRepoBackups(oldRel, newRel string) (int, error) {
 	oldKey := filepath.ToSlash(strings.TrimSpace(oldRel))
 	newKey := filepath.ToSlash(strings.TrimSpace(newRel))

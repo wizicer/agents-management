@@ -21,9 +21,9 @@ const (
 )
 
 const (
-	tuiModeRepo    = 0 // 当前工程目录
-	tuiModeSubtree = 1 // 当前目录作为父目录，显示所有子项目
-	tuiModeTree    = 2 // 全局树形结构
+	tuiModeRepo    = 0 // Current project directory.
+	tuiModeSubtree = 1 // Show child projects beneath the current directory.
+	tuiModeTree    = 2 // Global tree view.
 )
 
 type archiveTreeRow struct {
@@ -71,12 +71,12 @@ type archiveTUIModel struct {
 	TermCols       int
 }
 
-// RunArchiveTUI 启动交互式归档管理与恢复 TUI
+// RunArchiveTUI starts the interactive archive and restore manager.
 func (m *Manager) RunArchiveTUI() error {
 	return m.RunArchiveTUIWithScope(false)
 }
 
-// RunArchiveTUIWithScope 启动交互式归档管理与恢复 TUI（支持默认作用域或 --all 全局树形视图）
+// RunArchiveTUIWithScope starts the archive manager with the default scope or a global tree.
 func (m *Manager) RunArchiveTUIWithScope(all bool) error {
 	fi, err := os.Stdin.Stat()
 	if err != nil || (fi.Mode()&os.ModeCharDevice) == 0 {
@@ -120,7 +120,7 @@ func (m *Manager) RunArchiveTUIWithScope(all bool) error {
 	}
 	model.reloadRepos()
 
-	// 如果初始处于当前工程模式，有归档则直接聚焦二级版本视图；若无归档则自动回退到子树或全局树形视图
+	// Open versions directly when the project has archives; otherwise use subtree or global scope.
 	if initialMode == tuiModeRepo && currentRepoRel != "" {
 		found := false
 		for _, r := range model.Repos {
@@ -178,7 +178,7 @@ func (m *Manager) RunArchiveTUIWithScope(all bool) error {
 			return nil
 		}
 
-		// 处理二次确认弹窗
+		// Handle the confirmation dialog.
 		if model.ConfirmPrompt != "" {
 			if ev.Type == ui.KeyChar && (ev.Ch == 'y' || ev.Ch == 'Y') {
 				act := model.ConfirmAction
@@ -195,7 +195,7 @@ func (m *Manager) RunArchiveTUIWithScope(all bool) error {
 			continue
 		}
 
-		// 处理搜索过滤输入模式
+		// Handle search-filter input.
 		if model.Filtering {
 			switch ev.Type {
 			case ui.KeyEsc, ui.KeyEnter:
@@ -381,7 +381,7 @@ func (m *archiveTUIModel) reloadRepos() {
 		return nil
 	})
 
-	// 按最新归档时间降序排列
+	// Sort by archive time, newest first.
 	sort.Slice(entries, func(i, j int) bool {
 		if entries[i].Versions[0].Timestamp != entries[j].Versions[0].Timestamp {
 			return entries[i].Versions[0].Timestamp > entries[j].Versions[0].Timestamp
@@ -639,7 +639,7 @@ func (m *archiveTUIModel) promptRestoreSelected() {
 		return
 	}
 
-	// 严格规则：目标目录不为空时不允许恢复
+	// Never restore into a non-empty target directory.
 	repo.LocalStatus = inspectLocalStatus(repo.LocalPath)
 	if repo.LocalStatus == "non-empty" {
 		m.setStatus(fmt.Sprintf("⛔ Restore blocked: %s is not empty!", repo.LocalPath), true)

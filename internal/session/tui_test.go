@@ -94,7 +94,7 @@ func TestTUIModelNavigation(t *testing.T) {
 		t.Fatalf("expected selectedSession=1, got %d", model.SelectedSession)
 	}
 
-	// 越界保护
+	// Protect against out-of-bounds navigation.
 	model.moveSelection(5)
 	if model.SelectedSession != 1 {
 		t.Fatalf("expected clamped selectedSession=1, got %d", model.SelectedSession)
@@ -105,14 +105,14 @@ func TestTUIModelNavigation(t *testing.T) {
 		t.Fatalf("expected selectedSession=0, got %d", model.SelectedSession)
 	}
 
-	// Matches 视图导航
+	// Navigate the matches view.
 	model.CurrentScreen = screenMatches
 	model.moveSelection(1)
 	if model.SelectedMatch != 1 {
 		t.Fatalf("expected selectedMatch=1, got %d", model.SelectedMatch)
 	}
 
-	// 循环跳转
+	// Wrap navigation at the ends.
 	model.jumpMatch(1)
 	if model.SelectedMatch != 0 {
 		t.Fatalf("expected wrapped selectedMatch=0, got %d", model.SelectedMatch)

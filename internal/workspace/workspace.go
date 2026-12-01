@@ -10,17 +10,17 @@ import (
 	"strings"
 )
 
-// Info 保存当前工作区的核心定位信息
+// Info identifies the current workspace.
 type Info struct {
-	RepoRoot  string // 当前 Git 仓库绝对路径（或未初始化 Git 时的当前工作目录）
-	RelPath   string // 相对于 ~/Works/ 的规范化相对路径 (POSIX 格式斜杠)
-	Branch    string // 当前签出的工作分支名称 (未初始化 Git 时为空)
-	IsGitRepo bool   // 当前工作区是否已初始化为 Git 仓库
+	RepoRoot  string // Absolute Git root, or the current directory when Git is not initialized.
+	RelPath   string // Path relative to the Works root with POSIX separators.
+	Branch    string // Current checked-out branch, or empty outside a Git repository.
+	IsGitRepo bool   // Whether the workspace is a Git repository.
 }
 
-// DetectContext 自动探测当前工作目录下的 Git 仓库上下文，并对齐 ~/Works/ 规范
+// DetectContext discovers the Git workspace and checks its location under the Works root.
 func DetectContext() (*Info, error) {
-	// 1. 获取 Works 根基准 (Windows 下固定为 C:\Works，macOS/Linux 为 ~/Works，支持 AM_WORKS_ROOT 环境变量重载)
+	// 1. Resolve the platform's Works root, honoring AM_WORKS_ROOT.
 	worksRoot, err := getWorksRoot()
 	if err != nil {
 		return nil, err
@@ -29,14 +29,14 @@ func DetectContext() (*Info, error) {
 		worksRoot = realWorksRoot
 	}
 
-	// 2. 尝试获取当前 Git 仓库的顶层根目录
+	// 2. Find the current Git repository's top-level directory.
 	repoRoot, err := getGitRoot()
 	if err == nil {
 		if realRepoRoot, err := filepath.EvalSymlinks(repoRoot); err == nil {
 			repoRoot = realRepoRoot
 		}
 
-		// 校验 Git 根目录是否位于 Works 根目录之下
+		// Require the Git root to be beneath the Works root.
 		relPath, err := filepath.Rel(worksRoot, repoRoot)
 		if err != nil || strings.HasPrefix(relPath, "..") {
 			return nil, fmt.Errorf("repository %q is not located under ~/Works/ (detected: %q)", repoRoot, worksRoot)
@@ -45,13 +45,13 @@ func DetectContext() (*Info, error) {
 			return nil, fmt.Errorf("cannot operate directly in the root ~/Works/ directory; please navigate to a project subdirectory")
 		}
 
-		// 将相对路径统一转换为 POSIX 标准正斜杠格式 (跨 OS 规范化)
+		// Normalize path separators to POSIX slashes for cross-platform indexing.
 		normalizedRelPath := filepath.ToSlash(relPath)
 
-		// 获取当前活跃分支名称
+		// Read the active branch.
 		branch, err := GetCurrentBranch(repoRoot)
 		if err != nil {
-			// 若无法获取当前分支（例如 detached HEAD），退回为 HEAD
+			// Fall back to HEAD if branch discovery fails, such as in detached HEAD state.
 			branch = "HEAD"
 		}
 
@@ -63,7 +63,7 @@ func DetectContext() (*Info, error) {
 		}, nil
 	}
 
-	// 3. 当前目录不在 Git 仓库内，退回检查当前工作目录 (os.Getwd) 是否在 Works 根目录之下
+	// 3. Outside Git, require the current working directory to be beneath the Works root.
 	cwd, cwdErr := os.Getwd()
 	if cwdErr != nil {
 		return nil, fmt.Errorf("failed to get current working directory: %w", cwdErr)
@@ -91,12 +91,12 @@ func DetectContext() (*Info, error) {
 	}, nil
 }
 
-// GetWorksRoot 返回 Works 根基准路径
+// GetWorksRoot returns the Works root directory.
 func GetWorksRoot() (string, error) {
 	return getWorksRoot()
 }
 
-// getWorksRoot 返回 Works 根基准路径
+// getWorksRoot resolves the Works root directory.
 func getWorksRoot() (string, error) {
 	if envRoot := os.Getenv("AM_WORKS_ROOT"); envRoot != "" {
 		return filepath.Clean(envRoot), nil
@@ -111,7 +111,7 @@ func getWorksRoot() (string, error) {
 	return filepath.Join(homeDir, "Works"), nil
 }
 
-// getGitRoot 调用 git rev-parse 获取顶层根目录
+// getGitRoot calls git rev-parse --show-toplevel.
 func getGitRoot() (string, error) {
 	cmd := exec.Command("git", "rev-parse", "--show-toplevel")
 	var stdout, stderr bytes.Buffer
@@ -126,7 +126,7 @@ func getGitRoot() (string, error) {
 	return filepath.Clean(root), nil
 }
 
-// GetCurrentBranch 获取指定 Git 仓库的当前分支名称
+// GetCurrentBranch reads the active branch name in a repository.
 func GetCurrentBranch(repoDir string) (string, error) {
 	cmd := exec.Command("git", "branch", "--show-current")
 	cmd.Dir = repoDir
@@ -144,7 +144,7 @@ func GetCurrentBranch(repoDir string) (string, error) {
 	return branch, nil
 }
 
-// DetectFirstCommitHash 获取指定 Git 仓库的根提交（第一个 commit）hash，无提交或非仓库时返回空字符串。
+// DetectFirstCommitHash returns a repository's root commit, or empty if unavailable.
 func DetectFirstCommitHash(repoDir string) string {
 	cmd := exec.Command("git", "rev-list", "--max-parents=0", "HEAD")
 	cmd.Dir = repoDir

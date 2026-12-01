@@ -35,7 +35,7 @@ func TestDetectContextInCurrentRepo(t *testing.T) {
 }
 
 func TestWorksValidationOutsideWorks(t *testing.T) {
-	// 创建临时目录（非 ~/Works/ 下）进行独立测试
+	// Create a temporary directory outside the Works root for an isolated test.
 	tempDir, err := os.MkdirTemp("", "not_in_works_*")
 	if err != nil {
 		t.Fatal(err)

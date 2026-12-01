@@ -14,7 +14,7 @@ func TestConfigManagerNodesAndLedger(t *testing.T) {
 
 	mgr := &Manager{configDir: tempDir}
 
-	// 1. 测试节点列表初始化
+	// 1. Test initial node inventory.
 	nodes, err := mgr.LoadNodes()
 	if err != nil {
 		t.Fatalf("LoadNodes failed: %v", err)
@@ -23,14 +23,14 @@ func TestConfigManagerNodesAndLedger(t *testing.T) {
 		t.Errorf("expected 0 nodes, got %d", len(nodes))
 	}
 
-	// 2. 测试添加节点
+	// 2. Test node registration.
 	if err := mgr.AddNode("node-a"); err != nil {
 		t.Fatalf("AddNode failed: %v", err)
 	}
 	if err := mgr.AddNode("node-b"); err != nil {
 		t.Fatalf("AddNode failed: %v", err)
 	}
-	// 重复添加测试
+	// Test duplicate registration.
 	if err := mgr.AddNode("node-a"); err != nil {
 		t.Fatalf("AddNode duplicate failed: %v", err)
 	}
@@ -40,7 +40,7 @@ func TestConfigManagerNodesAndLedger(t *testing.T) {
 		t.Errorf("expected 2 unique nodes, got %d", len(nodes))
 	}
 
-	// 3. 测试移除节点
+	// 3. Test node removal.
 	if err := mgr.RemoveNode("node-a"); err != nil {
 		t.Fatalf("RemoveNode failed: %v", err)
 	}
@@ -49,7 +49,7 @@ func TestConfigManagerNodesAndLedger(t *testing.T) {
 		t.Errorf("expected only node-b remaining, got %+v", nodes)
 	}
 
-	// 4. 测试权限账本
+	// 4. Test the authorization ledger.
 	ledger, err := mgr.LoadLedger()
 	if err != nil {
 		t.Fatalf("LoadLedger failed: %v", err)
@@ -74,7 +74,7 @@ func TestConfigManagerNodesAndLedger(t *testing.T) {
 		t.Errorf("expected 0 grants after remove, got %d", len(ledger.Grants))
 	}
 
-	// 5. 测试按工作区目录隔离的默认对手节点与关联节点列表
+	// 5. Test workspace isolation of default nodes and associated node lists.
 	wsA := "project-a/repo"
 	wsB := "project-b/repo"
 
@@ -83,15 +83,15 @@ func TestConfigManagerNodesAndLedger(t *testing.T) {
 		t.Errorf("expected empty default node for wsA, got %q, err %v", nodeA, err)
 	}
 
-	// 为目录 A 设置默认 node-a (自动将其纳入关联列表)
+	// Set node-a as workspace A's default and associate it automatically.
 	if err := mgr.SetWorkspaceDefaultNode(wsA, "node-a"); err != nil {
 		t.Fatalf("SetWorkspaceDefaultNode wsA failed: %v", err)
 	}
-	// 为目录 A 额外关联 node-c
+	// Also associate node-c with workspace A.
 	if err := mgr.AddWorkspaceNode(wsA, "node-c"); err != nil {
 		t.Fatalf("AddWorkspaceNode wsA failed: %v", err)
 	}
-	// 为目录 B 设置默认 node-b
+	// Set node-b as workspace B's default.
 	if err := mgr.SetWorkspaceDefaultNode(wsB, "node-b"); err != nil {
 		t.Fatalf("SetWorkspaceDefaultNode wsB failed: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestConfigManagerNodesAndLedger(t *testing.T) {
 		t.Errorf("expected wsB default node 'node-b', got %q", nodeB)
 	}
 
-	// 移除目录 A 的非默认关联节点 node-c
+	// Remove workspace A's non-default node-c association.
 	if err := mgr.RemoveWorkspaceNode(wsA, "node-c"); err != nil {
 		t.Fatalf("RemoveWorkspaceNode node-c failed: %v", err)
 	}
@@ -124,7 +124,7 @@ func TestConfigManagerNodesAndLedger(t *testing.T) {
 		t.Errorf("expected wsA default node still 'node-a', got %q", nodeA)
 	}
 
-	// 移除目录 A 的默认节点 node-a，默认节点应同时被置空
+	// Removing workspace A's default node-a must also clear its default setting.
 	if err := mgr.RemoveWorkspaceNode(wsA, "node-a"); err != nil {
 		t.Fatalf("RemoveWorkspaceNode node-a failed: %v", err)
 	}
@@ -137,13 +137,13 @@ func TestConfigManagerNodesAndLedger(t *testing.T) {
 		t.Errorf("expected 0 nodes in wsA, got %+v", nodesA)
 	}
 
-	// 目录 B 不受影响
+	// Workspace B must remain unaffected.
 	nodeB, _ = mgr.GetWorkspaceDefaultNode(wsB)
 	if nodeB != "node-b" {
 		t.Errorf("expected wsB to remain 'node-b', got %q", nodeB)
 	}
 
-	// 测试 ClearWorkspaceDefaultNode (保留关联节点，只清除 default)
+	// Clear only the default while retaining associated nodes.
 	if err := mgr.AddWorkspaceNode(wsB, "node-d"); err != nil {
 		t.Fatalf("AddWorkspaceNode wsB failed: %v", err)
 	}
@@ -170,7 +170,7 @@ func TestWorkspaceLegacyDefaultNodeMigration(t *testing.T) {
 	mgr := &Manager{configDir: tempDir}
 	ws := "project-legacy/repo"
 
-	// 模拟老版本 settings.json 物理存储状态 (仅有 default_node，无 nodes 数组)
+	// Simulate legacy settings.json with default_node but no nodes array.
 	legacyJSON := `{
   "workspaces": {
     "project-legacy/repo": {
@@ -182,7 +182,7 @@ func TestWorkspaceLegacyDefaultNodeMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. 读取老版本配置，应自动能识别出 18835 既是 default_node 也在关联 nodes 中
+	// 1. Recognize 18835 as both the default and an associated node in legacy settings.
 	def, err := mgr.GetWorkspaceDefaultNode(ws)
 	if err != nil || def != "18835" {
 		t.Fatalf("expected default node 18835, got %q, err %v", def, err)
@@ -192,12 +192,12 @@ func TestWorkspaceLegacyDefaultNodeMigration(t *testing.T) {
 		t.Fatalf("expected nodes ['18835'], got %+v, err %v", nodes, err)
 	}
 
-	// 2. 在未手动迁移的情况下，直接向该工作区执行 AddWorkspaceNode
+	// 2. Call AddWorkspaceNode without manually migrating the workspace first.
 	if err := mgr.AddWorkspaceNode(ws, "macmini2"); err != nil {
 		t.Fatalf("AddWorkspaceNode failed: %v", err)
 	}
 
-	// 3. 验证 18835 依然是 default_node，且关联列表中同时包含 18835 和 macmini2
+	// 3. Preserve default 18835 and retain both 18835 and macmini2 in the node list.
 	def, _ = mgr.GetWorkspaceDefaultNode(ws)
 	if def != "18835" {
 		t.Errorf("expected default node still '18835', got %q", def)
@@ -218,7 +218,7 @@ func TestNodeMaxSizeAndSpeedPresets(t *testing.T) {
 
 	mgr := &Manager{configDir: tempDir}
 
-	// 1. 测试 ParseSizeToBytes
+	// 1. Test ParseSizeToBytes.
 	bFast, err := ParseSizeToBytes("300M")
 	if err != nil || bFast != 300*1024*1024 {
 		t.Errorf("expected 300MB, got %d, err %v", bFast, err)
@@ -235,7 +235,7 @@ func TestNodeMaxSizeAndSpeedPresets(t *testing.T) {
 		t.Errorf("expected error for bad-size")
 	}
 
-	// 2. 测试 ResolveSizePreset
+	// 2. Test ResolveSizePreset.
 	if s, err := ResolveSizePreset("fast"); err != nil || s != "300M" {
 		t.Errorf("expected 300M, got %q, err %v", s, err)
 	}
@@ -252,7 +252,7 @@ func TestNodeMaxSizeAndSpeedPresets(t *testing.T) {
 		t.Errorf("expected error for unknown_preset")
 	}
 
-	// 3. 测试 FormatSpeedProfile
+	// 3. Test FormatSpeedProfile.
 	if p := FormatSpeedProfile("300M"); p != "⚡ fast (default)" {
 		t.Errorf("expected fast profile, got %q", p)
 	}
@@ -266,7 +266,7 @@ func TestNodeMaxSizeAndSpeedPresets(t *testing.T) {
 		t.Errorf("expected custom profile, got %q", p)
 	}
 
-	// 4. 测试添加与设置节点大小
+	// 4. Test node registration and size settings.
 	if err := mgr.AddNode("node-default"); err != nil {
 		t.Fatalf("AddNode failed: %v", err)
 	}
@@ -281,7 +281,7 @@ func TestNodeMaxSizeAndSpeedPresets(t *testing.T) {
 		t.Errorf("expected 1M for node-slow, got %q", s)
 	}
 
-	// 更改节点大小为自定义数值
+	// Change the node limit to a custom size.
 	if err := mgr.SetNodeMaxSize("node-default", "50M"); err != nil {
 		t.Fatalf("SetNodeMaxSize failed: %v", err)
 	}
@@ -289,7 +289,7 @@ func TestNodeMaxSizeAndSpeedPresets(t *testing.T) {
 		t.Errorf("expected 50M for node-default, got %q", s)
 	}
 
-	// 更改已有节点为 slow
+	// Switch an existing node to slow mode.
 	if err := mgr.SetNodeMaxSize("node-default", "slow"); err != nil {
 		t.Fatalf("SetNodeMaxSize slow failed: %v", err)
 	}
@@ -297,7 +297,7 @@ func TestNodeMaxSizeAndSpeedPresets(t *testing.T) {
 		t.Errorf("expected 1M for node-default after setting slow, got %q", s)
 	}
 
-	// 设置不存在的节点会自动创建并赋予设定的大小
+	// Setting a limit on an unknown node registers it with that limit.
 	if err := mgr.SetNodeMaxSize("node-new", "100M"); err != nil {
 		t.Fatalf("SetNodeMaxSize new node failed: %v", err)
 	}
@@ -305,7 +305,7 @@ func TestNodeMaxSizeAndSpeedPresets(t *testing.T) {
 		t.Errorf("expected 100M for node-new, got %q", s)
 	}
 
-	// 未注册节点的查询回退为 300M
+	// Unknown nodes use the 300M fallback.
 	if s := mgr.GetNodeMaxSize("non-existent"); s != "300M" {
 		t.Errorf("expected 300M for non-existent node, got %q", s)
 	}

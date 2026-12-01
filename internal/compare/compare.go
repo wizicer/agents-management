@@ -18,7 +18,7 @@ import (
 	"agents_management/internal/workspace"
 )
 
-// GitStatusInfo 保存单侧 (本地或远端) 的 Git 状态
+// GitStatusInfo holds Git state for one side of a comparison.
 type GitStatusInfo struct {
 	Branch          string   `json:"branch"`
 	HeadCommitHash  string   `json:"head_commit_hash"`
@@ -31,7 +31,7 @@ type GitStatusInfo struct {
 	IsClean         bool     `json:"is_clean"`
 }
 
-// GitComparison 保存本地与远端 Git 状态的比对结果
+// GitComparison compares local and remote Git state.
 type GitComparison struct {
 	Local          GitStatusInfo `json:"local"`
 	Remote         GitStatusInfo `json:"remote"`
@@ -44,7 +44,7 @@ type GitComparison struct {
 	Summary        string        `json:"summary"`
 }
 
-// UntrackedFileDiff 记录单个未追踪文件的比对状态
+// UntrackedFileDiff records the comparison of one untracked file.
 type UntrackedFileDiff struct {
 	RelPath    string `json:"rel_path"`
 	Status     string `json:"status"` // "local_only", "remote_only", "both_match", "both_size_mismatch"
@@ -52,7 +52,7 @@ type UntrackedFileDiff struct {
 	RemoteSize int64  `json:"remote_size,omitempty"`
 }
 
-// UntrackedComparison 保存未追踪文件的整体比对结果
+// UntrackedComparison summarizes untracked-file differences.
 type UntrackedComparison struct {
 	LocalOnlyCount  int                 `json:"local_only_count"`
 	RemoteOnlyCount int                 `json:"remote_only_count"`
@@ -61,16 +61,16 @@ type UntrackedComparison struct {
 	Files           []UntrackedFileDiff `json:"files"`
 }
 
-// WorkspaceSizeInfo 记录工作区各维度的磁盘存储体积 (字节)
+// WorkspaceSizeInfo records workspace disk usage in bytes.
 type WorkspaceSizeInfo struct {
-	RepoSize      int64 `json:"repo_size"`      // 仓库总尺寸 (字节, 包含 .git + tracked + untracked + ignored)
-	GitDirSize    int64 `json:"git_dir_size"`   // .git 目录尺寸 (字节)
-	TrackedSize   int64 `json:"tracked_size"`   // 已追踪文件尺寸 (字节)
-	UntrackedSize int64 `json:"untracked_size"` // 未追踪文件尺寸 (字节)
-	IgnoredSize   int64 `json:"ignored_size"`   // 忽略文件尺寸 (字节)
+	RepoSize      int64 `json:"repo_size"`      // Total repository size, including Git metadata, tracked, untracked, and ignored files.
+	GitDirSize    int64 `json:"git_dir_size"`   // Git metadata directory size in bytes.
+	TrackedSize   int64 `json:"tracked_size"`   // Tracked-file size in bytes.
+	UntrackedSize int64 `json:"untracked_size"` // Untracked-file size in bytes.
+	IgnoredSize   int64 `json:"ignored_size"`   // Ignored-file size in bytes.
 }
 
-// FormatSummary 格式化输出体积概览
+// FormatSummary formats a disk-usage summary.
 func (s *WorkspaceSizeInfo) FormatSummary() string {
 	if s == nil {
 		return "N/A"
@@ -92,13 +92,13 @@ func (s *WorkspaceSizeInfo) FormatSummary() string {
 	)
 }
 
-// SizeComparison 保存本地与远端工作区的体积对比
+// SizeComparison compares local and remote workspace sizes.
 type SizeComparison struct {
 	Local  WorkspaceSizeInfo `json:"local"`
 	Remote WorkspaceSizeInfo `json:"remote"`
 }
 
-// NodeCompareResult 记录单一节点的完整对比结果
+// NodeCompareResult contains the complete comparison for one node.
 type NodeCompareResult struct {
 	Node            string               `json:"node"`
 	RemotePath      string               `json:"remote_path"`
@@ -110,7 +110,7 @@ type NodeCompareResult struct {
 	Size            *SizeComparison      `json:"size,omitempty"`
 }
 
-// Comparator 提供工作区对比业务
+// Comparator compares workspaces.
 type Comparator struct {
 	Runner      *runner.Runner
 	WS          *workspace.Info
@@ -118,7 +118,7 @@ type Comparator struct {
 	IncludeSize bool
 }
 
-// New 创建 Comparator 实例
+// New creates a Comparator.
 func New(r *runner.Runner, ws *workspace.Info, cfg *config.Manager) *Comparator {
 	return &Comparator{
 		Runner: r,
@@ -127,7 +127,7 @@ func New(r *runner.Runner, ws *workspace.Info, cfg *config.Manager) *Comparator 
 	}
 }
 
-// Compare 对比指定 target 或关联清单中的全部节点
+// Compare inspects the specified target or all associated nodes.
 func (c *Comparator) Compare(target string, jsonOutput bool) error {
 	var targets []string
 
@@ -161,7 +161,7 @@ func (c *Comparator) Compare(target string, jsonOutput bool) error {
 	return PrintResults(results, jsonOutput)
 }
 
-// CompareNode 对单个远端节点或路径执行对比
+// CompareNode compares a single remote node or path.
 func (c *Comparator) CompareNode(target string) *NodeCompareResult {
 	node := target
 	customRemotePath := ""
@@ -174,7 +174,7 @@ func (c *Comparator) CompareNode(target string) *NodeCompareResult {
 		Node: node,
 	}
 
-	// 1. 获取本地 Git 状态与未追踪文件及本地体积
+	// 1. Read local Git state, untracked files, and disk usage.
 	localGit, _ := c.getLocalGitStatus()
 	localUntracked, _ := c.getLocalUntrackedFiles()
 
@@ -214,10 +214,10 @@ func (c *Comparator) CompareNode(target string) *NodeCompareResult {
 	}
 	res.RemotePath = remoteWorkDir
 
-	// 2. 一次性获取远端 Git 状态与未追踪文件
+	// 2. Fetch remote Git state and untracked files in one call.
 	remoteRaw, err := c.fetchRemoteData(node, remoteWorkDir, env.IsWindows)
 	if err != nil {
-		// 若使用了本地缓存的 OS 信息但执行失败，重新探测一次节点环境；若 OS 发生变化则更新后重试
+		// If cached OS information fails, probe again and retry with updated platform details.
 		if newEnv, rErr := c.Runner.RefreshNodeEnv(node); rErr == nil && newEnv.IsWindows != env.IsWindows {
 			env = newEnv
 			if env.OS != "" {
@@ -250,20 +250,20 @@ func (c *Comparator) CompareNode(target string) *NodeCompareResult {
 	}
 	res.WorkspaceExists = true
 
-	// 3. 解析远端数据
+	// 3. Parse remote data.
 	remoteGit, remoteUntracked, remoteSize := parseRemoteData(remoteRaw)
 
-	// 4. 对比 Git 状态
+	// 4. Compare Git state.
 	if localGit != nil {
 		gitCmp := c.compareGit(localGit, remoteGit)
 		res.Git = gitCmp
 	}
 
-	// 5. 对比未追踪文件
+	// 5. Compare untracked files.
 	untrackedCmp := compareUntracked(localUntracked, remoteUntracked)
 	res.Untracked = untrackedCmp
 
-	// 6. 体积对比与记录
+	// 6. Compare and record disk usage.
 	if c.IncludeSize && localSize != nil && remoteSize != nil {
 		res.Size = &SizeComparison{
 			Local:  *localSize,
@@ -358,16 +358,16 @@ func (c *Comparator) getLocalUntrackedFiles() (map[string]int64, error) {
 	return files, nil
 }
 
-// getLocalWorkspaceSize 获取本地工作区的各维度体积 (Git目录、Tracked、Untracked、Ignored、Repo总计)
+// getLocalWorkspaceSize measures Git metadata, tracked, untracked, ignored, and total sizes.
 func (c *Comparator) getLocalWorkspaceSize(localUntracked map[string]int64) (*WorkspaceSizeInfo, error) {
 	size := &WorkspaceSizeInfo{}
 
-	// 1. Untracked 文件体积
+	// 1. Measure untracked files.
 	for _, sz := range localUntracked {
 		size.UntrackedSize += sz
 	}
 
-	// 2. Tracked 文件体积 (来自 HEAD 的 blob 尺寸总和)
+	// 2. Sum tracked blob sizes from HEAD.
 	resTracked, err := c.Runner.RunLocal(c.WS.RepoRoot, "git", "ls-tree", "-r", "-l", "HEAD")
 	if err == nil {
 		scanner := bufio.NewScanner(strings.NewReader(resTracked.Stdout))
@@ -382,7 +382,7 @@ func (c *Comparator) getLocalWorkspaceSize(localUntracked map[string]int64) (*Wo
 		}
 	}
 
-	// 3. Git 目录尺寸 (.git)
+	// 3. Measure the Git metadata directory.
 	gitDir := filepath.Join(c.WS.RepoRoot, ".git")
 	resRev, err := c.Runner.RunLocal(c.WS.RepoRoot, "git", "rev-parse", "--git-dir")
 	if err == nil && strings.TrimSpace(resRev.Stdout) != "" {
@@ -402,7 +402,7 @@ func (c *Comparator) getLocalWorkspaceSize(localUntracked map[string]int64) (*Wo
 		return nil
 	})
 
-	// 4. Ignored 文件/目录尺寸 (来自 git status --porcelain --ignored 中的 !! 项)
+	// 4. Measure ignored entries reported by git status --porcelain --ignored.
 	resIgnored, err := c.Runner.RunLocal(c.WS.RepoRoot, "git", "-c", "core.quotepath=false", "status", "--porcelain", "--ignored")
 	if err == nil {
 		scanner := bufio.NewScanner(strings.NewReader(resIgnored.Stdout))
@@ -662,14 +662,14 @@ func parseRemoteData(raw string) (*GitStatusInfo, map[string]int64, *WorkspaceSi
 		return gitInfo, untrackedFiles, nil
 	}
 
-	// 若远程未单独上报 untracked_bytes，则从 untrackedFiles 累加
+	// If remote untracked_bytes is absent, sum the untracked-file sizes.
 	if remoteSize.UntrackedSize == 0 && len(untrackedFiles) > 0 {
 		for _, sz := range untrackedFiles {
 			remoteSize.UntrackedSize += sz
 		}
 	}
 
-	// 汇总仓库总体积
+	// Sum total repository size.
 	remoteSize.RepoSize = remoteSize.GitDirSize + remoteSize.TrackedSize + remoteSize.UntrackedSize + remoteSize.IgnoredSize
 
 	return gitInfo, untrackedFiles, remoteSize
@@ -694,7 +694,7 @@ func (c *Comparator) compareGit(local, remote *GitStatusInfo) *GitComparison {
 		return cmp
 	}
 
-	// 比较两端创建时间
+	// Compare creation times on both sides.
 	if local.HeadCommitTime > remote.HeadCommitTime {
 		cmp.NewerSide = "local"
 	} else if remote.HeadCommitTime > local.HeadCommitTime {
@@ -703,7 +703,7 @@ func (c *Comparator) compareGit(local, remote *GitStatusInfo) *GitComparison {
 		cmp.NewerSide = "same"
 	}
 
-	// 1. 检查 remote.HeadCommitHash 是否在 local 的最近提交链中 (Local 领先 Remote)
+	// 1. Check whether the local recent history contains the remote head: local is ahead.
 	for i, h := range local.RecentHashes {
 		if i > 0 && h == remote.HeadCommitHash {
 			cmp.CommitStatus = "ahead"
@@ -715,7 +715,7 @@ func (c *Comparator) compareGit(local, remote *GitStatusInfo) *GitComparison {
 		}
 	}
 
-	// 2. 检查 local.HeadCommitHash 是否在 remote 的最近提交链中 (Local 落后 Remote)
+	// 2. Check whether the remote recent history contains the local head: local is behind.
 	for j, h := range remote.RecentHashes {
 		if j > 0 && h == local.HeadCommitHash {
 			cmp.CommitStatus = "behind"
@@ -727,7 +727,7 @@ func (c *Comparator) compareGit(local, remote *GitStatusInfo) *GitComparison {
 		}
 	}
 
-	// 3. 寻找最近共同祖先 (Diverged 分叉)
+	// 3. Find the nearest common ancestor when histories diverge.
 	remoteMap := make(map[string]int)
 	for j, h := range remote.RecentHashes {
 		remoteMap[h] = j
@@ -766,7 +766,7 @@ func (c *Comparator) compareGit(local, remote *GitStatusInfo) *GitComparison {
 		return cmp
 	}
 
-	// 4. 若最近列表内无共同祖先，退回尝试 git cat-file 深度计算
+	// 4. If recent history has no common ancestor, try a deeper git cat-file calculation.
 	if local.HeadCommitHash != "" && remote.HeadCommitHash != "" {
 		ahead, behind, ok := c.calculateAheadBehind(remote.HeadCommitHash, local.HeadCommitHash)
 		if ok {
@@ -794,7 +794,7 @@ func (c *Comparator) compareGit(local, remote *GitStatusInfo) *GitComparison {
 		}
 	}
 
-	// 5. 完全分叉且无祖先交集
+	// 5. Histories are unrelated with no common ancestor.
 	cmp.CommitStatus = "diverged"
 	newerDesc := "unknown"
 	if cmp.NewerSide == "local" {
@@ -807,7 +807,7 @@ func (c *Comparator) compareGit(local, remote *GitStatusInfo) *GitComparison {
 }
 
 func (c *Comparator) calculateAheadBehind(remoteHash, localHash string) (ahead int, behind int, ok bool) {
-	// 检查 remoteHash 是否在本地对象库中已知
+	// Check whether the local object database contains remoteHash.
 	resCat, err := c.Runner.RunLocal(c.WS.RepoRoot, "git", "cat-file", "-t", remoteHash)
 	if err != nil || strings.TrimSpace(resCat.Stdout) != "commit" {
 		return 0, 0, false
@@ -889,7 +889,7 @@ func compareUntracked(local, remote map[string]int64) *UntrackedComparison {
 	return cmp
 }
 
-// CollectDifferences 汇总当前对比结果中发现的全部差异项 (若完全一致则返回空切片)
+// CollectDifferences gathers all differences, returning an empty slice when states match.
 func (res *NodeCompareResult) CollectDifferences() []string {
 	var diffs []string
 
@@ -903,12 +903,12 @@ func (res *NodeCompareResult) CollectDifferences() []string {
 		return diffs
 	}
 
-	// 1. 分支差异 (本地分支与远端分支不同)
+	// 1. Local and remote branch names differ.
 	if res.Git != nil && !res.Git.BranchMatch {
 		diffs = append(diffs, ui.Badge("Branch", fmt.Sprintf("local(%s) ≠ remote(%s)", res.Git.Local.Branch, res.Git.Remote.Branch), "magenta"))
 	}
 
-	// 2. Git 提交差异
+	// 2. Git history differences.
 	if res.Git != nil {
 		switch res.Git.CommitStatus {
 		case "ahead":
@@ -920,7 +920,7 @@ func (res *NodeCompareResult) CollectDifferences() []string {
 		}
 	}
 
-	// 3. 工作区未提交变动
+	// 3. Uncommitted workspace changes.
 	if res.Git != nil {
 		if !res.Git.Local.IsClean && !res.Git.Remote.IsClean {
 			diffs = append(diffs, ui.Badge("Working Tree", fmt.Sprintf("Both Dirty (local %d, remote %d)", len(res.Git.Local.ModifiedFiles), len(res.Git.Remote.ModifiedFiles)), "yellow"))
@@ -931,12 +931,12 @@ func (res *NodeCompareResult) CollectDifferences() []string {
 		}
 	}
 
-	// 4. Untracked 文件差异
+	// 4. Untracked-file differences.
 	if res.Untracked != nil && (res.Untracked.LocalOnlyCount > 0 || res.Untracked.RemoteOnlyCount > 0 || res.Untracked.MismatchCount > 0) {
 		diffs = append(diffs, ui.Badge("Untracked", fmt.Sprintf("Diffs: local +%d, remote +%d, mismatch %d", res.Untracked.LocalOnlyCount, res.Untracked.RemoteOnlyCount, res.Untracked.MismatchCount), "yellow"))
 	}
 
-	// 5. 工作环境 / 操作系统差异
+	// 5. Working-environment and operating-system differences.
 	if res.RemoteOS != "" && !strings.EqualFold(res.RemoteOS, runtime.GOOS) {
 		diffs = append(diffs, ui.Badge("Environment", fmt.Sprintf("OS: local(%s) ⟷ remote(%s)", runtime.GOOS, res.RemoteOS), "cyan"))
 	}
@@ -944,7 +944,7 @@ func (res *NodeCompareResult) CollectDifferences() []string {
 	return diffs
 }
 
-// PrintResults 格式化输出比对报告 (人类可读表格或纯 JSON)
+// PrintResults renders the comparison as a table or JSON.
 func PrintResults(results []*NodeCompareResult, jsonOutput bool) error {
 	if jsonOutput {
 		data, err := json.MarshalIndent(results, "", "  ")
@@ -983,11 +983,11 @@ func PrintResults(results []*NodeCompareResult, jsonOutput bool) error {
 			continue
 		}
 
-		// 1. Git 状态对比
+		// 1. Compare Git state.
 		fmt.Println("\n📊 [1/3] Git Status Comparison:")
 		fmt.Println(strings.Repeat("-", 80))
 
-		// Branch: 若一致则平静展示，若不同则醒目标记
+		// Branch: display matching names quietly and highlight mismatches.
 		if !res.Git.BranchMatch {
 			fmt.Printf("  Branch:        Local: %s | Remote: %s (%s)\n",
 				ui.Bold(res.Git.Local.Branch), ui.Bold(res.Git.Remote.Branch), ui.BoldMagenta("⚠️  Branch Mismatch"))
@@ -1054,7 +1054,7 @@ func PrintResults(results []*NodeCompareResult, jsonOutput bool) error {
 			}
 		}
 
-		// 2. Untracked 文件对比
+		// 2. Compare untracked files.
 		fmt.Println("\n📦 [2/3] Untracked Files Comparison:")
 		fmt.Println(strings.Repeat("-", 80))
 
@@ -1070,7 +1070,7 @@ func PrintResults(results []*NodeCompareResult, jsonOutput bool) error {
 				ui.Yellow(fmt.Sprintf("%d local only, %d remote only, %d in both (%d size mismatch)",
 					u.LocalOnlyCount, u.RemoteOnlyCount, u.BothCount, u.MismatchCount)))
 
-			// 分组展示
+			// Display grouped results.
 			var localOnly, remoteOnly, sizeMismatch []UntrackedFileDiff
 			for _, f := range u.Files {
 				switch f.Status {
@@ -1109,7 +1109,7 @@ func PrintResults(results []*NodeCompareResult, jsonOutput bool) error {
 			}
 		}
 
-		// 3. 存储体积对比
+		// 3. Compare disk usage.
 		if res.Size != nil {
 			fmt.Println("\n💾 [3/3] Workspace Storage Comparison:")
 			fmt.Println(strings.Repeat("-", 80))
@@ -1117,7 +1117,7 @@ func PrintResults(results []*NodeCompareResult, jsonOutput bool) error {
 			fmt.Printf("  Remote Storage: %s\n", res.Size.Remote.FormatSummary())
 		}
 
-		// 综合操作建议
+		// Combined action recommendations.
 		fmt.Println("\n💡 Next Steps & Suggestions:")
 		hasSuggestion := false
 		if res.Git.CommitStatus == "ahead" {

@@ -17,7 +17,7 @@ var (
 	reHTMLTag     = regexp.MustCompile(`(?s)<[^>]+>`)
 )
 
-// ExtractHTMLSummary 从 HTML 内容中提取标题与摘要。
+// ExtractHTMLSummary extracts a title and summary from HTML.
 func ExtractHTMLSummary(raw, fallbackRelPath string, summaryLen int) (string, string) {
 	if summaryLen <= 0 {
 		summaryLen = defaultHTMLSummaryLen

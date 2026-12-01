@@ -1245,7 +1245,7 @@ func main() {
 		os.Exit(0)
 	}
 
-	// 支持 "am help <subcmd>..." 或全局/子级带 -h/--help 标志
+	// Support "am help <subcommand>..." and help flags at any command level.
 	if subCmd == "help" {
 		printHelp(subArgs)
 		os.Exit(0)
@@ -1608,7 +1608,7 @@ func handleNodeSpeed(cfg *config.Manager, args []string, globalHelp bool) {
 		os.Exit(1)
 	}
 
-	// 查看模式
+	// Read mode.
 	if len(positional) == 1 {
 		maxSize := cfg.GetNodeMaxSize(nodeName)
 		profile := config.FormatSpeedProfile(maxSize)
@@ -1616,7 +1616,7 @@ func handleNodeSpeed(cfg *config.Manager, args []string, globalHelp bool) {
 		return
 	}
 
-	// 设置模式
+	// Write mode.
 	val := positional[1]
 	if err := cfg.SetNodeMaxSize(nodeName, val); err != nil {
 		fmt.Fprintf(os.Stderr, "Error setting file limit: %v\n", err)
@@ -2290,7 +2290,7 @@ func handleWorkspaceNode(r *runner.Runner, cfg *config.Manager, args []string, g
 			return
 		}
 
-		// 检查 target 是否在全局托管清单中，若不存在则拦截提示
+		// Require the target to be registered in the global managed-node inventory.
 		managedNodes, _ := cfg.LoadNodes()
 		isRegistered := false
 		for _, n := range managedNodes {
@@ -2659,8 +2659,8 @@ func handleSessionShortcut(r *runner.Runner, args []string, globalHelp bool) {
 	case "tui", "ui":
 		executeSessionList(r, append([]string{"--tui"}, args[1:]...), false)
 	default:
-		// am ss [cmd] / am sessions [cmd]: 若不是已知子命令，作为 am session list 的参数透明透传
-		// 例如 am ss --all, am ss -q keyword, am ss /path/to/project
+		// Forward unknown subcommands and arguments from session shortcuts to session list.
+		// For example: am sessions --all, am sessions --query keyword, or a project path.
 		executeSessionList(r, args, false)
 	}
 }
@@ -3387,7 +3387,7 @@ func handleShelf(cfg *config.Manager, args []string, globalHelp bool) {
 	}
 }
 
-// formatMissingNodeError 生成没有配置默认节点时的清晰格式化错误提示
+// formatMissingNodeError formats guidance when no default node is configured.
 func formatMissingNodeError(cfg *config.Manager, cmdName string) string {
 	nodes, _ := cfg.LoadNodes()
 	var coloredNames []string
@@ -3643,7 +3643,7 @@ func handleGitSync(r *runner.Runner, cfg *config.Manager, args []string, globalH
 		return
 	}
 
-	// 单次执行模式 (One-shot safe sync)
+	// Run a single safe synchronization.
 	if !dryRun {
 		if _, recErr := move.CheckAndReconcileRemote(r, cfg, targetNode, ws.RelPath, false); recErr != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", recErr)
@@ -3957,7 +3957,7 @@ func handleTransfer(r *runner.Runner, cfg *config.Manager, direction string, arg
 			fmt.Fprintf(os.Stderr, "Error: current workspace %q is not a Git repository.\nCannot synchronize untracked or ignored files in an uninitialized directory.\n👉 Run: am pull [node] (to clone repository first)\n", ws.RepoRoot)
 			os.Exit(1)
 		}
-		// -u 或 -i 模式: 验证 node 必须在 flag 之前，path 必须在 flag 之后
+		// In file modes, require the node before the mode flag and paths after it.
 		if len(positionalBefore) > 1 {
 			fmt.Fprintf(os.Stderr, "Error: unexpected argument %q before flag '%s'.\nWhen using %s, the remote node must precede the flag, followed by target paths:\n👉 Run: am %s %s %s %s\n",
 				positionalBefore[1], activeModeFlag, activeModeFlag, direction, positionalBefore[0], activeModeFlag, positionalBefore[1])
@@ -4027,7 +4027,7 @@ func handleTransfer(r *runner.Runner, cfg *config.Manager, direction string, arg
 		return
 	}
 
-	// 纯 Git 提交同步模式
+	// Synchronize committed Git history only.
 	var targetNode string
 	if len(positionalBefore) == 0 {
 		if defaultNode == "" {
@@ -4047,7 +4047,7 @@ func handleTransfer(r *runner.Runner, cfg *config.Manager, direction string, arg
 		}
 
 		if !isRegistered {
-			// 诊断检查: 是否是本地路径或带路径分隔符
+			// Check whether the argument looks like a local path or contains a path separator.
 			localTarget := filepath.Join(ws.RepoRoot, candidate)
 			if _, err := os.Stat(localTarget); err == nil || candidate == "." || strings.Contains(candidate, "/") || strings.Contains(candidate, "\\") {
 				fmt.Fprintf(os.Stderr, "Error: %q is a local path, but Git %s only synchronizes branch commits.\n👉 Did you mean: am %s -i %s (ignored) or am %s -u %s (untracked)?\n",
@@ -4057,7 +4057,7 @@ func handleTransfer(r *runner.Runner, cfg *config.Manager, direction string, arg
 		}
 		targetNode = candidate
 	} else {
-		// 传入了多个位置参数 (例如 am push node-a target/)
+		// Multiple positional arguments were supplied, such as a node followed by a path.
 		fmt.Fprintf(os.Stderr, "Error: Git %s only accepts [node], got multiple arguments: %v\n👉 Did you mean: am %s %s -i %s or am %s %s -u %s?\n",
 			direction, positionalBefore, direction, positionalBefore[0], strings.Join(positionalBefore[1:], " "), direction, positionalBefore[0], strings.Join(positionalBefore[1:], " "))
 		os.Exit(1)
@@ -4574,8 +4574,8 @@ func handleRemoteShell(r *runner.Runner, cfg *config.Manager, args []string, glo
 		targetNode = defaultNode
 	}
 
-	// 探测远端操作系统环境 (Linux/macOS vs Windows)
-	// 若探测因网络或认证暂时受阻，回退至默认 POSIX 并由原生命令接管展示交互提示
+	// Detect the remote operating system: Linux/macOS or Windows.
+	// If network or authentication prevents detection, use POSIX and let the native command prompt.
 	isWindows := false
 	env, err := r.DetectNodeEnv(targetNode)
 	if err == nil && env != nil {

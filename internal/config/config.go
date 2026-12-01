@@ -13,22 +13,22 @@ import (
 )
 
 const (
-	// DefaultFastMaxSize 高速网络节点默认单文件传输限额 (放宽至 300MB)
+	// DefaultFastMaxSize allows up to 300 MB per file on fast nodes.
 	DefaultFastMaxSize = "300M"
-	// DefaultSlowMaxSize 低速网络节点默认单文件传输限额 (谨慎控制至 1MB)
+	// DefaultSlowMaxSize limits slow nodes to 1 MB per file.
 	DefaultSlowMaxSize = "1M"
 )
 
-// ManagedNode 记录受控节点信息
+// ManagedNode describes a managed node.
 type ManagedNode struct {
 	Name      string `json:"name"`
-	MaxSize   string `json:"max_size,omitempty"` // 单文件传输大小上限，如 "300M", "1M", "50M", "0" (未配置视为 "300M")
+	MaxSize   string `json:"max_size,omitempty"` // Per-file transfer limit, such as "300M", "1M", "50M", or "0"; defaults to "300M".
 	AddedAt   string `json:"added_at"`
-	OS        string `json:"os,omitempty"`          // 缓存的操作系统标识 (如 "darwin", "linux", "windows")
-	GitShPath string `json:"git_sh_path,omitempty"` // Windows 环境下 Git sh.exe 路径
+	OS        string `json:"os,omitempty"`          // Cached OS identifier, such as "darwin", "linux", or "windows".
+	GitShPath string `json:"git_sh_path,omitempty"` // Path to Git's sh.exe on Windows.
 }
 
-// GetMaxSize 返回节点的有效单文件大小限制，未配置时自动回退为 DefaultFastMaxSize ("300M")
+// GetMaxSize returns the effective per-file limit, falling back to DefaultFastMaxSize.
 func (n *ManagedNode) GetMaxSize() string {
 	if n.MaxSize != "" {
 		return n.MaxSize
@@ -36,7 +36,7 @@ func (n *ManagedNode) GetMaxSize() string {
 	return DefaultFastMaxSize
 }
 
-// ParseSizeToBytes 将字符串大小 (如 "300M", "1M", "50KB", "2G", "0", "unlimited") 解析为字节数
+// ParseSizeToBytes parses sizes such as "300M", "50KB", "2G", "0", or "unlimited".
 func ParseSizeToBytes(s string) (int64, error) {
 	s = strings.TrimSpace(strings.ToUpper(s))
 	if s == "" {
@@ -70,7 +70,7 @@ func ParseSizeToBytes(s string) (int64, error) {
 	return val * multiplier, nil
 }
 
-// ResolveSizePreset 解析用户输入的尺寸或预设别名 ("fast" -> "300M", "slow" -> "1M", "unlimited" -> "0")
+// ResolveSizePreset resolves named presets or explicit sizes to transfer limits.
 func ResolveSizePreset(val string) (string, error) {
 	trimmed := strings.TrimSpace(val)
 	lower := strings.ToLower(trimmed)
@@ -83,7 +83,7 @@ func ResolveSizePreset(val string) (string, error) {
 		return "0", nil
 	}
 
-	// 校验自定义数值
+	// Validate a custom size.
 	_, err := ParseSizeToBytes(trimmed)
 	if err != nil {
 		return "", fmt.Errorf("invalid size %q (examples: 'fast', 'slow', '1M', '50M', '300M', '0')", val)
@@ -91,7 +91,7 @@ func ResolveSizePreset(val string) (string, error) {
 	return trimmed, nil
 }
 
-// FormatSpeedProfile 返回格式化的网络特征标签，例如 "⚡ fast (default)", "🐢 slow", "🔧 custom"
+// FormatSpeedProfile formats the fast, slow, or custom network-profile label.
 func FormatSpeedProfile(maxSize string) string {
 	norm := strings.TrimSpace(maxSize)
 	if norm == "" || strings.EqualFold(norm, DefaultFastMaxSize) || strings.EqualFold(norm, "300MB") {
@@ -103,12 +103,12 @@ func FormatSpeedProfile(maxSize string) string {
 	return "🔧 custom"
 }
 
-// NodesConfig 对应 nodes.json
+// NodesConfig represents nodes.json.
 type NodesConfig struct {
 	Nodes []ManagedNode `json:"nodes"`
 }
 
-// GrantRecord 记录本地权限账本中的单条授权条目
+// GrantRecord describes one authorization entry in the local ledger.
 type GrantRecord struct {
 	From        string `json:"from"`
 	To          string `json:"to"`
@@ -117,14 +117,14 @@ type GrantRecord struct {
 	GrantedAt   string `json:"granted_at"`
 }
 
-// AuthLedger 对应 auth_ledger.json
+// AuthLedger represents auth_ledger.json.
 type AuthLedger struct {
 	Version   int           `json:"version"`
 	UpdatedAt string        `json:"updated_at"`
 	Grants    []GrantRecord `json:"grants"`
 }
 
-// WorkspaceSettings 记录指定工作区目录的首选项配置 (如默认对手节点及关联节点列表)
+// WorkspaceSettings contains a workspace's default node and associated nodes.
 type WorkspaceSettings struct {
 	DefaultNode     string   `json:"default_node,omitempty"`
 	Nodes           []string `json:"nodes,omitempty"`
@@ -132,7 +132,7 @@ type WorkspaceSettings struct {
 	UpdatedAt       string   `json:"updated_at,omitempty"`
 }
 
-// OllamaConfig 保存本地 Ollama / LLM 联想检索配置
+// OllamaConfig configures Ollama query expansion for session search.
 type OllamaConfig struct {
 	URL           string `json:"url,omitempty"`
 	Model         string `json:"model,omitempty"`
@@ -141,7 +141,7 @@ type OllamaConfig struct {
 	FuzzyMaxTerms int    `json:"fuzzy_max_terms,omitempty"`
 }
 
-// EffectiveOllamaConfig 返回填充默认值与环境变量覆盖后的有效 Ollama 配置
+// EffectiveOllamaConfig contains settings after defaults and environment overrides.
 type EffectiveOllamaConfig struct {
 	URL           string
 	Model         string
@@ -150,14 +150,14 @@ type EffectiveOllamaConfig struct {
 	FuzzyMaxTerms int
 }
 
-// ConfigItem 用于展示全局配置项的当前值与来源
+// ConfigItem describes a global setting's effective value and source.
 type ConfigItem struct {
 	Key       string
 	Value     string
 	IsDefault bool
 }
 
-// Settings 记录客户端首选项配置 (按工作区目录隔离 + 全局 LLM / Shelf 配置)
+// Settings contains workspace preferences and global Ollama and shelf settings.
 type Settings struct {
 	Workspaces         map[string]WorkspaceSettings `json:"workspaces,omitempty"`
 	Ollama             OllamaConfig                 `json:"ollama,omitempty"`
@@ -166,13 +166,13 @@ type Settings struct {
 	UpdatedAt          string                       `json:"updated_at,omitempty"`
 }
 
-// Manager 统一管理 ~/.config/agents-management/ 下的全部小写配置文件
+// Manager manages the configuration files under ~/.config/agents-management.
 type Manager struct {
 	configDir string
 	mu        sync.RWMutex
 }
 
-// New 创建配置管理器实例 (延迟按需创建目录)
+// New creates a configuration manager, creating directories only when needed.
 func New() (*Manager, error) {
 	if envDir := strings.TrimSpace(os.Getenv("AM_CONFIG_DIR")); envDir != "" {
 		return &Manager{configDir: filepath.Clean(envDir)}, nil
@@ -186,22 +186,22 @@ func New() (*Manager, error) {
 	return &Manager{configDir: dir}, nil
 }
 
-// ensureDir 确保配置目录存在
+// ensureDir ensures the configuration directory exists.
 func (m *Manager) ensureDir() error {
 	return os.MkdirAll(m.configDir, 0755)
 }
 
-// nodesFilePath 获取 nodes.json 物理路径 (全小写)
+// nodesFilePath returns the path to nodes.json.
 func (m *Manager) nodesFilePath() string {
 	return filepath.Join(m.configDir, "nodes.json")
 }
 
-// ledgerFilePath 获取 auth_ledger.json 物理路径 (全小写)
+// ledgerFilePath returns the path to auth_ledger.json.
 func (m *Manager) ledgerFilePath() string {
 	return filepath.Join(m.configDir, "auth_ledger.json")
 }
 
-// LoadNodes 读取当前受控节点列表
+// LoadNodes reads the managed-node inventory.
 func (m *Manager) LoadNodes() ([]ManagedNode, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -224,12 +224,12 @@ func (m *Manager) LoadNodes() ([]ManagedNode, error) {
 	return cfg.Nodes, nil
 }
 
-// AddNode 向受控节点池添加节点 (幂等，默认赋予 300M 高速配置)
+// AddNode idempotently registers a node with the default fast transfer limit.
 func (m *Manager) AddNode(nodeName string) error {
 	return m.AddNodeWithMaxSize(nodeName, DefaultFastMaxSize)
 }
 
-// AddNodeWithMaxSize 向受控节点池添加节点并指定单文件传输上限
+// AddNodeWithMaxSize registers a node with a specified per-file transfer limit.
 func (m *Manager) AddNodeWithMaxSize(nodeName, maxSize string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -253,7 +253,7 @@ func (m *Manager) AddNodeWithMaxSize(nodeName, maxSize string) error {
 				nodes[i].MaxSize = resolved
 				return m.saveNodesUnlocked(nodes)
 			}
-			return nil // 已存在，无需重复添加
+			return nil // The node is already registered; do not add it again.
 		}
 	}
 
@@ -266,7 +266,7 @@ func (m *Manager) AddNodeWithMaxSize(nodeName, maxSize string) error {
 	return m.saveNodesUnlocked(nodes)
 }
 
-// SetNodeMaxSize 设置指定节点的单文件传输上限 (支持预设别名 "fast" -> "300M", "slow" -> "1M" 或具体数值如 "50M")
+// SetNodeMaxSize sets a node's transfer limit using a preset or explicit size.
 func (m *Manager) SetNodeMaxSize(nodeName, maxSize string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -301,7 +301,7 @@ func (m *Manager) SetNodeMaxSize(nodeName, maxSize string) error {
 	return m.saveNodesUnlocked(nodes)
 }
 
-// GetNodeMaxSize 获取指定节点的单文件传输上限 (未配置或未找到时默认返回 DefaultFastMaxSize "300M")
+// GetNodeMaxSize returns the node limit, defaulting to DefaultFastMaxSize if absent.
 func (m *Manager) GetNodeMaxSize(nodeName string) string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -320,7 +320,7 @@ func (m *Manager) GetNodeMaxSize(nodeName string) string {
 	return DefaultFastMaxSize
 }
 
-// GetNodeEnv 从 nodes.json 读取已缓存的节点操作系统信息
+// GetNodeEnv reads cached node OS information from nodes.json.
 func (m *Manager) GetNodeEnv(nodeName string) (osName string, gitShPath string, ok bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -337,7 +337,7 @@ func (m *Manager) GetNodeEnv(nodeName string) (osName string, gitShPath string, 
 	return "", "", false
 }
 
-// SetNodeEnv 将探测到的节点操作系统信息写入 nodes.json（仅更新已登记的节点）
+// SetNodeEnv saves detected OS information for registered nodes only.
 func (m *Manager) SetNodeEnv(nodeName, osName, gitShPath string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -365,7 +365,7 @@ func (m *Manager) SetNodeEnv(nodeName, osName, gitShPath string) error {
 	return m.saveNodesUnlocked(nodes)
 }
 
-// ClearNodeEnv 清除 nodes.json 中指定节点的操作系统缓存
+// ClearNodeEnv clears a node's cached OS information in nodes.json.
 func (m *Manager) ClearNodeEnv(nodeName string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -390,7 +390,7 @@ func (m *Manager) ClearNodeEnv(nodeName string) error {
 	return m.saveNodesUnlocked(nodes)
 }
 
-// RemoveNode 从受控节点池移除节点
+// RemoveNode unregisters a managed node.
 func (m *Manager) RemoveNode(nodeName string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -410,7 +410,7 @@ func (m *Manager) RemoveNode(nodeName string) error {
 	return m.saveNodesUnlocked(updated)
 }
 
-// loadNodesUnlocked 内部免锁读取节点
+// loadNodesUnlocked reads nodes without acquiring the manager lock.
 func (m *Manager) loadNodesUnlocked() ([]ManagedNode, error) {
 	path := m.nodesFilePath()
 	if _, err := os.Stat(path); os.IsNotExist(err) {
@@ -429,7 +429,7 @@ func (m *Manager) loadNodesUnlocked() ([]ManagedNode, error) {
 	return cfg.Nodes, nil
 }
 
-// saveNodesUnlocked 内部免锁保存节点
+// saveNodesUnlocked saves nodes without acquiring the manager lock.
 func (m *Manager) saveNodesUnlocked(nodes []ManagedNode) error {
 	if err := m.ensureDir(); err != nil {
 		return err
@@ -473,7 +473,7 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
-// LoadLedger 读取本地期望权限账本
+// LoadLedger reads the expected local authorization ledger.
 func (m *Manager) LoadLedger() (*AuthLedger, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -495,7 +495,7 @@ func (m *Manager) LoadLedger() (*AuthLedger, error) {
 	return &ledger, nil
 }
 
-// RecordGrant 记录单次授权条目至本地账本 (幂等)
+// RecordGrant idempotently records an authorization in the local ledger.
 func (m *Manager) RecordGrant(from, to, keyType, fingerprint string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -531,7 +531,7 @@ func (m *Manager) RecordGrant(from, to, keyType, fingerprint string) error {
 	return m.saveLedgerUnlocked(ledger)
 }
 
-// RemoveGrant 从本地账本移除授权条目
+// RemoveGrant removes an authorization from the local ledger.
 func (m *Manager) RemoveGrant(from, to string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -582,19 +582,19 @@ func (m *Manager) saveLedgerUnlocked(ledger *AuthLedger) error {
 	return writeFileAtomic(m.ledgerFilePath(), data, 0644)
 }
 
-// settingsFilePath 获取 settings.json 物理路径 (全小写)
+// settingsFilePath returns the path to settings.json.
 func (m *Manager) settingsFilePath() string {
 	return filepath.Join(m.configDir, "settings.json")
 }
 
-// LoadSettings 读取客户端全局首选项
+// LoadSettings reads global client preferences.
 func (m *Manager) LoadSettings() (*Settings, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.loadSettingsUnlocked()
 }
 
-// GetWorkspaceSettings 获取指定工作区路径配置
+// GetWorkspaceSettings reads settings for a workspace path.
 func (m *Manager) GetWorkspaceSettings(workspaceRelPath string) (*WorkspaceSettings, error) {
 	s, err := m.LoadSettings()
 	if err != nil {
@@ -608,7 +608,7 @@ func (m *Manager) GetWorkspaceSettings(workspaceRelPath string) (*WorkspaceSetti
 	return &WorkspaceSettings{}, nil
 }
 
-// GetWorkspaceDefaultNode 获取指定工作区路径配置的默认对手节点 (未配置返回空字符串)
+// GetWorkspaceDefaultNode returns the workspace default, or an empty string if unset.
 func (m *Manager) GetWorkspaceDefaultNode(workspaceRelPath string) (string, error) {
 	s, err := m.LoadSettings()
 	if err != nil {
@@ -622,7 +622,7 @@ func (m *Manager) GetWorkspaceDefaultNode(workspaceRelPath string) (string, erro
 	return "", nil
 }
 
-// GetWorkspaceNodes 获取指定工作区路径配置的所有关联节点列表
+// GetWorkspaceNodes returns all nodes associated with a workspace.
 func (m *Manager) GetWorkspaceNodes(workspaceRelPath string) ([]string, error) {
 	s, err := m.LoadSettings()
 	if err != nil {
@@ -638,7 +638,7 @@ func (m *Manager) GetWorkspaceNodes(workspaceRelPath string) ([]string, error) {
 					hasDefault = true
 				}
 			}
-			// 兜底保护：若 DefaultNode 存在但尚未在 Nodes 列表中，自动将其加入首位
+			// If DefaultNode is absent from Nodes, insert it first as a compatibility fallback.
 			if ws.DefaultNode != "" && !hasDefault {
 				result = append([]string{ws.DefaultNode}, result...)
 			}
@@ -648,7 +648,7 @@ func (m *Manager) GetWorkspaceNodes(workspaceRelPath string) ([]string, error) {
 	return []string{}, nil
 }
 
-// SetWorkspaceFirstCommitHash 记录工作区仓库的根提交指纹（若未变化则不写盘）
+// SetWorkspaceFirstCommitHash records the root-commit fingerprint only when it changes.
 func (m *Manager) SetWorkspaceFirstCommitHash(workspaceRelPath, hash string) error {
 	hash = strings.TrimSpace(hash)
 	if workspaceRelPath == "" || hash == "" {
@@ -674,7 +674,7 @@ func (m *Manager) SetWorkspaceFirstCommitHash(workspaceRelPath, hash string) err
 	return m.saveSettingsUnlocked(s)
 }
 
-// FindWorkspacesByFirstCommitHash 查找具有相同根提交指纹的其他工作区相对路径
+// FindWorkspacesByFirstCommitHash finds other workspace paths with the same fingerprint.
 func (m *Manager) FindWorkspacesByFirstCommitHash(hash, excludeRel string) ([]string, error) {
 	hash = strings.TrimSpace(hash)
 	if hash == "" {
@@ -697,8 +697,8 @@ func (m *Manager) FindWorkspacesByFirstCommitHash(hash, excludeRel string) ([]st
 	return matches, nil
 }
 
-// SetWorkspaceDefaultNode 为指定工作区目录设置默认对手节点
-// 如果该节点尚未在关联节点列表 (Nodes) 中，自动将其添加
+// SetWorkspaceDefaultNode sets the default counterpart node for a workspace.
+// Also associate the node if it is not already in Nodes.
 func (m *Manager) SetWorkspaceDefaultNode(workspaceRelPath, nodeName string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -714,7 +714,7 @@ func (m *Manager) SetWorkspaceDefaultNode(workspaceRelPath, nodeName string) err
 	ws := s.Workspaces[workspaceRelPath]
 	ws.DefaultNode = nodeName
 
-	// 自动同步加入 Nodes 关联列表
+	// Keep the associated Nodes list in sync.
 	if nodeName != "" {
 		exists := false
 		for _, n := range ws.Nodes {
@@ -734,7 +734,7 @@ func (m *Manager) SetWorkspaceDefaultNode(workspaceRelPath, nodeName string) err
 	return m.saveSettingsUnlocked(s)
 }
 
-// AddWorkspaceNode 为指定工作区目录添加关联节点 (幂等)
+// AddWorkspaceNode idempotently associates a node with a workspace.
 func (m *Manager) AddWorkspaceNode(workspaceRelPath, nodeName string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -767,8 +767,8 @@ func (m *Manager) AddWorkspaceNode(workspaceRelPath, nodeName string) error {
 	return nil
 }
 
-// RemoveWorkspaceNode 从指定工作区目录移除关联节点
-// 若移除的节点恰好是当前的 DefaultNode，则一并清空 DefaultNode
+// RemoveWorkspaceNode removes a workspace node association.
+// Also clear DefaultNode when removing the current default.
 func (m *Manager) RemoveWorkspaceNode(workspaceRelPath, nodeName string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -809,7 +809,7 @@ func (m *Manager) RemoveWorkspaceNode(workspaceRelPath, nodeName string) error {
 	return m.saveSettingsUnlocked(s)
 }
 
-// ClearWorkspaceDefaultNode 清除指定工作区目录的默认对手节点配置 (保留其他关联节点)
+// ClearWorkspaceDefaultNode clears the default while retaining associated nodes.
 func (m *Manager) ClearWorkspaceDefaultNode(workspaceRelPath string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -849,9 +849,9 @@ func (m *Manager) loadSettingsUnlocked() (*Settings, error) {
 		return nil, fmt.Errorf("corrupted %s: %w", path, err)
 	}
 
-	// 自动数据迁移与一致性归一化：
-	// 若工作区配置了 DefaultNode，但 Nodes 中尚未包含 DefaultNode，自动将其补齐到 Nodes 中首位，
-	// 彻底杜绝从老版本升级后由于单独调用 AddWorkspaceNode 导致丢失已有 DefaultNode 关联的问题。
+	// Migrate and normalize legacy settings automatically:
+	// If DefaultNode is missing from Nodes, insert it at the start of Nodes.
+	// This prevents AddWorkspaceNode from losing the legacy default-node association.
 	if s.Workspaces != nil {
 		for k, ws := range s.Workspaces {
 			if ws.DefaultNode != "" {
@@ -890,7 +890,7 @@ const (
 	DefaultFuzzyMaxTerms       = 8
 )
 
-// GetOllamaConfig 返回生效的 Ollama 配置（配置文件 + 默认值 + 环境变量覆盖）
+// GetOllamaConfig combines saved settings, defaults, and environment overrides.
 func (m *Manager) GetOllamaConfig() (EffectiveOllamaConfig, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -937,7 +937,7 @@ func (m *Manager) GetOllamaConfig() (EffectiveOllamaConfig, error) {
 
 const DefaultShelfTreeThreshold = 30
 
-// GetShelfTreeThreshold 返回 shelf TUI 自动切换为树形结构的条目阈值（默认 30，支持 AM_SHELF_TREE_THRESHOLD 覆盖）
+// GetShelfTreeThreshold returns the tree-view threshold, defaulting to 30 with an environment override.
 func (m *Manager) GetShelfTreeThreshold() int {
 	if envVal := strings.TrimSpace(os.Getenv("AM_SHELF_TREE_THRESHOLD")); envVal != "" {
 		if n, err := strconv.Atoi(envVal); err == nil && n > 0 {
@@ -954,7 +954,7 @@ func (m *Manager) GetShelfTreeThreshold() int {
 	return DefaultShelfTreeThreshold
 }
 
-// GetShelfRoot 返回生效的 Shelf 物理存储根目录（默认 ~/OneDrive/shelf，支持 AM_SHELF_ROOT 覆盖）
+// GetShelfRoot resolves the shelf root, defaulting to ~/OneDrive/shelf with an environment override.
 func (m *Manager) GetShelfRoot() (string, error) {
 	if envRoot := strings.TrimSpace(os.Getenv("AM_SHELF_ROOT")); envRoot != "" {
 		return expandHomePath(envRoot)
@@ -989,7 +989,7 @@ func expandHomePath(p string) (string, error) {
 	return filepath.Clean(trimmed), nil
 }
 
-// GetConfigValue 读取指定配置键的当前生效值
+// GetConfigValue returns the effective value for a configuration key.
 func (m *Manager) GetConfigValue(key string) (string, bool, error) {
 	eff, err := m.GetOllamaConfig()
 	if err != nil {
@@ -1019,7 +1019,7 @@ func (m *Manager) GetConfigValue(key string) (string, bool, error) {
 	}
 }
 
-// SetConfigValue 设置全局配置项并持久化至 settings.json
+// SetConfigValue saves a global setting in settings.json.
 func (m *Manager) SetConfigValue(key, value string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1078,7 +1078,7 @@ func (m *Manager) SetConfigValue(key, value string) error {
 	return m.saveSettingsUnlocked(s)
 }
 
-// UnsetConfigValue 重置指定全局配置项为默认值
+// UnsetConfigValue resets a global setting to its default.
 func (m *Manager) UnsetConfigValue(key string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1111,7 +1111,7 @@ func (m *Manager) UnsetConfigValue(key string) error {
 	return m.saveSettingsUnlocked(s)
 }
 
-// ListConfig 返回所有支持的配置项及其当前值和是否为默认状态
+// ListConfig lists supported settings, effective values, and default-state indicators.
 func (m *Manager) ListConfig() ([]ConfigItem, error) {
 	m.mu.RLock()
 	s, err := m.loadSettingsUnlocked()

@@ -15,14 +15,14 @@ import (
 	"agents_management/internal/workspace"
 )
 
-// EvacOptions 保存 evac 命令的执行参数
+// EvacOptions configures remote workspace evacuation.
 type EvacOptions struct {
-	Node   string // 目标远端节点 (若为空则采用默认对手节点)
-	Force  bool   // 若远端存在未同步 commit 或工作区 dirty，强制执行
-	DryRun bool   // 仅预览清理动作，不实际移动
+	Node   string // Remote node; use the workspace default when empty.
+	Force  bool   // Allow evacuation despite unsynchronized commits or a dirty working tree.
+	DryRun bool   // Preview cleanup without moving files.
 }
 
-// TrashEntry 记录被清理移入 .trash 的目录元数据 (供未来 LRU 淘汰使用)
+// TrashEntry records evacuated-directory metadata for future LRU cleanup.
 type TrashEntry struct {
 	RelPath      string `json:"rel_path"`
 	TrashRel     string `json:"trash_rel"`
@@ -35,14 +35,14 @@ type TrashEntry struct {
 	Forced       bool   `json:"forced"`
 }
 
-// EvacManager 管理远端工作区的安全撤离与归档
+// EvacManager coordinates safe evacuation of remote workspaces.
 type EvacManager struct {
 	Runner *runner.Runner
 	WS     *workspace.Info
 	Cfg    *config.Manager
 }
 
-// New 创建 EvacManager 实例
+// New creates an EvacManager.
 func New(r *runner.Runner, ws *workspace.Info, cfg *config.Manager) *EvacManager {
 	return &EvacManager{
 		Runner: r,
@@ -51,7 +51,7 @@ func New(r *runner.Runner, ws *workspace.Info, cfg *config.Manager) *EvacManager
 	}
 }
 
-// CheckPreflightBlockers 检查远端工作区是否存在未合并提交或未提交改动
+// CheckPreflightBlockers finds remote commits or uncommitted changes that block evacuation.
 func CheckPreflightBlockers(res *compare.NodeCompareResult) []string {
 	var blockers []string
 
@@ -86,7 +86,7 @@ func CheckPreflightBlockers(res *compare.NodeCompareResult) []string {
 	return blockers
 }
 
-// Evacuate 将远端机器上的工作区目录安全清理并移动至 .trash 归档
+// Evacuate safely moves a remote workspace into .trash.
 func (m *EvacManager) Evacuate(opts EvacOptions) error {
 	node := opts.Node
 	if node == "" {
@@ -102,7 +102,7 @@ func (m *EvacManager) Evacuate(opts EvacOptions) error {
 		return fmt.Errorf("failed to reach node %s: %w", node, err)
 	}
 
-	// 1. 使用 compare 模块进行安全门禁预检 (Pre-flight inspection)
+	// 1. Use the comparison module for preflight inspection.
 	cmp := compare.New(m.Runner, m.WS, m.Cfg)
 	res := cmp.CompareNode(node)
 
@@ -117,7 +117,7 @@ func (m *EvacManager) Evacuate(opts EvacOptions) error {
 		return fmt.Errorf("failed to inspect remote workspace on %s: %s", node, res.ErrorMessage)
 	}
 
-	// 2. 检查是否有更多 commit 以及 working tree dirty
+	// 2. Check for extra remote commits and a dirty working tree.
 	blockers := CheckPreflightBlockers(res)
 
 	if len(blockers) > 0 && !opts.Force {
@@ -131,7 +131,7 @@ func (m *EvacManager) Evacuate(opts EvacOptions) error {
 		return fmt.Errorf("pre-flight check failed: remote workspace has unmerged commits or uncommitted changes")
 	}
 
-	// 3. 计算路径与避免重名冲突
+	// 3. Resolve paths and avoid name collisions.
 	now := time.Now()
 	timestamp := now.Unix()
 	isoDate := now.Format(time.RFC3339)
@@ -150,7 +150,7 @@ func (m *EvacManager) Evacuate(opts EvacOptions) error {
 		metaPath = "~/Works/.trash/metadata.json"
 	}
 
-	// 检查远端 .trash/cleanRel 是否已存在 (处理多次清理冲突)
+	// Check whether the remote trash destination exists from an earlier evacuation.
 	if env.IsWindows {
 		checkCmd := fmt.Sprintf("Test-Path '%s/%s'", trashBase, cleanRel)
 		resCheck, err := m.Runner.RunPowerShell(node, checkCmd)
@@ -171,7 +171,7 @@ func (m *EvacManager) Evacuate(opts EvacOptions) error {
 		destPath = fmt.Sprintf("%s/%s", trashBase, trashRel)
 	}
 
-	// 4. Dry-run 预览
+	// 4. Preview the evacuation.
 	if opts.DryRun {
 		fmt.Printf("🔍 [DRY-RUN] Remote workspace on %s is eligible for evacuation:\n", node)
 		fmt.Printf("   • Remote Node:     %s\n", node)
@@ -188,7 +188,7 @@ func (m *EvacManager) Evacuate(opts EvacOptions) error {
 		return nil
 	}
 
-	// 5. 读取远端现存 metadata.json 并追加新记录
+	// 5. Read existing remote metadata.json and append the new record.
 	var existingMetadata []TrashEntry
 	if env.IsWindows {
 		readMetaCmd := fmt.Sprintf("if (Test-Path '%s') { Get-Content -Raw '%s' }", metaPath, metaPath)
@@ -230,7 +230,7 @@ func (m *EvacManager) Evacuate(opts EvacOptions) error {
 	}
 	metaJSON := string(metaBytes)
 
-	// 6. 远端执行原子移动与 metadata.json 写入
+	// 6. Atomically move the remote directory and write metadata.json.
 	if len(blockers) > 0 {
 		fmt.Printf("⚠️  [FORCE] Proceeding with evacuation despite unmerged commits / uncommitted changes on %s...\n", node)
 	}

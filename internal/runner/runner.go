@@ -14,32 +14,32 @@ import (
 	"agents_management/internal/config"
 )
 
-// Runner 提供本地与远程命令调用的统一执行器
+// Runner provides a common interface for local and remote commands.
 type Runner struct {
-	Verbose        bool   // 是否在执行时打印底层调用的命令行
-	Quiet          bool   // 是否静默非错误输出
-	ConnectTimeout int    // SSH 连接超时秒数 (0 表示使用系统默认)
-	ControlPath    string // SSH ControlMaster 套接字路径 (用于多轮 SSH 命令高效率复用长连接)
+	Verbose        bool   // Print underlying command lines during execution.
+	Quiet          bool   // Suppress non-error output.
+	ConnectTimeout int    // SSH connection timeout in seconds; zero uses the system default.
+	ControlPath    string // SSH ControlMaster socket path for reusing connections across commands.
 
 	nodeEnvMu    sync.RWMutex
 	nodeEnvCache map[string]*NodeEnv
 }
 
-// Result 保存命令执行结果
+// Result contains command execution output.
 type Result struct {
 	Stdout   string
 	Stderr   string
 	ExitCode int
 }
 
-// NodeEnv 记录目标节点的操作系统与运行时特征
+// NodeEnv describes the target node's OS and runtime environment.
 type NodeEnv struct {
-	OS        string `json:"os"`                    // 操作系统标识 (如 "darwin", "linux", "windows")
-	IsWindows bool   `json:"is_windows"`            // 是否为 Windows 节点
-	GitShPath string `json:"git_sh_path,omitempty"` // Windows 环境下 Git 的 sh.exe 路径 (用于绕过 OpenSSH 单引号缺陷)
+	OS        string `json:"os"`                    // Operating-system identifier, such as "darwin", "linux", or "windows".
+	IsWindows bool   `json:"is_windows"`            // Whether the node runs Windows.
+	GitShPath string `json:"git_sh_path,omitempty"` // Git's sh.exe path on Windows, used to work around OpenSSH single-quote handling.
 }
 
-// New 创建命令执行器实例
+// New creates a command runner.
 func New(verbose, quiet bool) *Runner {
 	return &Runner{
 		Verbose: verbose,
@@ -47,7 +47,7 @@ func New(verbose, quiet bool) *Runner {
 	}
 }
 
-// RunLocal 执行本地命令并捕获输出
+// RunLocal executes a local command and captures its output.
 func (r *Runner) RunLocal(dir string, name string, args ...string) (*Result, error) {
 	if r.Verbose {
 		fmt.Fprintf(os.Stderr, "➜ [local] (dir: %s) %s %s\n", dir, name, strings.Join(args, " "))
@@ -86,7 +86,7 @@ func (r *Runner) RunLocal(dir string, name string, args ...string) (*Result, err
 
 const maxSSHArgCmdLen = 64 * 1024
 
-// RunSSH 在远端节点上执行 shell 命令
+// RunSSH executes a shell command on a remote node.
 func (r *Runner) RunSSH(node, remoteCmd string) (*Result, error) {
 	if r.Verbose {
 		fmt.Fprintf(os.Stderr, "➜ [ssh -> %s] %s\n", node, remoteCmd)
@@ -133,8 +133,8 @@ func (r *Runner) RunSSH(node, remoteCmd string) (*Result, error) {
 	return res, nil
 }
 
-// EnsureControlMaster 若尚未开启 ControlPath，则启用临时 SSH ControlMaster 复用连接并返回清理函数；
-// 若外层已配置 ControlPath，则返回空操作，避免提前销毁外层复用通道。
+// EnsureControlMaster starts connection multiplexing if needed and returns a cleanup function.
+// If an outer caller already owns ControlPath, return a no-op cleanup to preserve it.
 func (r *Runner) EnsureControlMaster(node string) func() {
 	if r.ControlPath != "" {
 		return func() {}
@@ -147,7 +147,7 @@ func (r *Runner) EnsureControlMaster(node string) func() {
 	}
 }
 
-// CloseControlMaster 主动退出并关闭用于连接复用的 SSH ControlMaster socket
+// CloseControlMaster explicitly closes the multiplexed SSH connection.
 func (r *Runner) CloseControlMaster(node string) {
 	if r.ControlPath != "" {
 		_ = exec.Command("ssh", "-O", "exit", "-o", fmt.Sprintf("ControlPath=%s", r.ControlPath), node).Run()
@@ -155,7 +155,7 @@ func (r *Runner) CloseControlMaster(node string) {
 	}
 }
 
-// RunLocalStreamInPipe 支持将 Reader 数据通过 stdin 管道灌入本地命令（用于 tar 流式传输）
+// RunLocalStreamInPipe streams a Reader into a local command's stdin, such as tar input.
 func (r *Runner) RunLocalStreamInPipe(dir string, stdin io.Reader, name string, args ...string) (*Result, error) {
 	if r.Verbose {
 		fmt.Fprintf(os.Stderr, "➜ [local-pipe-in] (dir: %s) %s %s\n", dir, name, strings.Join(args, " "))
@@ -193,8 +193,8 @@ func (r *Runner) RunLocalStreamInPipe(dir string, stdin io.Reader, name string, 
 	return res, nil
 }
 
-// EncodePowerShell 将脚本转换为 PowerShell -EncodedCommand 所需的 UTF-16LE Base64 编码
-// 能够彻底避免 Windows cmd.exe 在 SSH 传输中对换行符、引号、特殊符号的截断和转义问题
+// EncodePowerShell encodes a script as UTF-16LE Base64 for PowerShell -EncodedCommand.
+// This avoids cmd.exe truncation and escaping of newlines, quotes, and special characters over SSH.
 func EncodePowerShell(script string) string {
 	runes := utf16.Encode([]rune(script))
 	buf := make([]byte, len(runes)*2)
@@ -205,8 +205,8 @@ func EncodePowerShell(script string) string {
 	return base64.StdEncoding.EncodeToString(buf)
 }
 
-// RunPowerShell 在 Windows 远端节点上通过 EncodedCommand 可靠执行 PowerShell 脚本
-// 默认注入 $ProgressPreference = 'SilentlyContinue' 以消除 CLIXML 进度流污染
+// RunPowerShell executes an encoded PowerShell script on a Windows remote node.
+// Suppress progress messages by default to avoid CLIXML output contamination.
 func (r *Runner) RunPowerShell(node, script string) (*Result, error) {
 	fullScript := "$ProgressPreference = 'SilentlyContinue';\n" + script
 	encoded := EncodePowerShell(fullScript)
@@ -214,10 +214,10 @@ func (r *Runner) RunPowerShell(node, script string) (*Result, error) {
 	return r.RunSSH(node, cmd)
 }
 
-// DetectNodeEnv 优先从进程内缓存与全局 nodes.json 读取节点操作系统类型；
-// 仅在首次未记录时通过 SSH 探测并持久化。若后续操作因系统变化报错，可调用 RefreshNodeEnv 重新探测并更新缓存。
+// DetectNodeEnv checks in-process and nodes.json caches for the node's OS.
+// Probe and persist on the first lookup; use RefreshNodeEnv after an OS-related failure.
 func (r *Runner) DetectNodeEnv(node string) (*NodeEnv, error) {
-	// 1. 进程内缓存命中
+	// 1. Check the in-process cache.
 	r.nodeEnvMu.RLock()
 	if r.nodeEnvCache != nil {
 		if cached, ok := r.nodeEnvCache[node]; ok && cached != nil {
@@ -228,20 +228,20 @@ func (r *Runner) DetectNodeEnv(node string) (*NodeEnv, error) {
 	}
 	r.nodeEnvMu.RUnlock()
 
-	// 2. 全局磁盘缓存命中
+	// 2. Check the global disk cache.
 	if diskEnv, ok := loadNodeEnvFromDisk(node); ok && diskEnv != nil {
 		r.cacheNodeEnvMemory(node, diskEnv)
 		copyEnv := *diskEnv
 		return &copyEnv, nil
 	}
 
-	// 3. 首次探测并持久化
+	// 3. Probe for the first time and persist the result.
 	return r.RefreshNodeEnv(node)
 }
 
-// RefreshNodeEnv 强制绕过缓存重新通过 SSH 探测目标节点操作系统，探测成功后更新内存与全局磁盘缓存
+// RefreshNodeEnv probes over SSH without using caches and updates both caches on success.
 func (r *Runner) RefreshNodeEnv(node string) (*NodeEnv, error) {
-	// 尝试运行 uname -s 探测 POSIX 系统 (Linux / macOS / FreeBSD / OpenBSD / SunOS 等)
+	// Try uname -s to identify POSIX systems.
 	res, err := r.RunSSH(node, "uname -s")
 	if err == nil {
 		out := strings.ToLower(strings.TrimSpace(res.Stdout))
@@ -255,7 +255,7 @@ func (r *Runner) RefreshNodeEnv(node string) (*NodeEnv, error) {
 		}
 	}
 
-	// 若 uname 失败或输出 Windows 子系统，测试 Windows PowerShell 环境并探测 Git sh.exe 路径
+	// If uname fails or identifies Windows, probe PowerShell and locate Git's sh.exe.
 	psProbeCmd := `$g = (Get-Command git -ErrorAction SilentlyContinue).Source; if ($g) { $s = Join-Path (Split-Path (Split-Path $g)) 'bin\sh.exe'; if (Test-Path $s) { Write-Output $s } }`
 	psRes, psErr := r.RunPowerShell(node, psProbeCmd)
 	if psErr == nil {
@@ -275,7 +275,7 @@ func (r *Runner) RefreshNodeEnv(node string) (*NodeEnv, error) {
 	return nil, fmt.Errorf("failed to detect OS environment on node %s (uname error: %v, powershell error: %v)", node, err, psErr)
 }
 
-// InvalidateNodeEnv 清除指定节点的内存与 nodes.json 操作系统缓存
+// InvalidateNodeEnv clears a node's in-memory and nodes.json OS caches.
 func (r *Runner) InvalidateNodeEnv(node string) {
 	r.nodeEnvMu.Lock()
 	if r.nodeEnvCache != nil {

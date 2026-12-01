@@ -166,7 +166,7 @@ func TestFuzzyScanFile_MultiTermSinglePass(t *testing.T) {
 func TestMergeAndLimitTerms_FiltersGenericStopwords(t *testing.T) {
 	expanded := []string{"command", "file", "CLI flag", "命令", "subcommand"}
 	got := mergeAndLimitTerms("命令", expanded, 8)
-	// Original query "命令" must be preserved, while generic expanded "command", "file", "命令" are filtered
+	// Preserve the original query while filtering generic expansion terms in either language.
 	expected := []string{"命令", "CLI flag", "subcommand"}
 	if len(got) != len(expected) {
 		t.Fatalf("expected %v, got %v", expected, got)

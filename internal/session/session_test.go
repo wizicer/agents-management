@@ -53,7 +53,7 @@ func TestAddSessionDeduplication(t *testing.T) {
 }
 
 func TestSortDisplaySessions(t *testing.T) {
-	// 验证不同 Agent 混合排序，严格按照 UpdatedAt 逆序排列
+	// Verify mixed-agent sessions sort strictly by descending UpdatedAt.
 	sessions := []*DisplaySession{
 		{Product: "Antigravity", Title: "Old Antigravity Task", UpdatedAt: 1000},
 		{Product: "Devin", Title: "Latest Devin Work", UpdatedAt: 5000},
@@ -64,7 +64,7 @@ func TestSortDisplaySessions(t *testing.T) {
 
 	sortDisplaySessions(sessions)
 
-	// 预期顺序：Devin (5000) -> Codex (3000) -> Antigravity (1000) -> Undated Task A -> Undated Task B
+	// Expected order: Devin, Codex, Antigravity, then the two undated tasks by title.
 	expectedProducts := []string{"Devin", "Codex", "Antigravity", "Antigravity", "Codex"}
 	for i, s := range sessions {
 		if s.Product != expectedProducts[i] {

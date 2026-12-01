@@ -8,8 +8,8 @@ import (
 	"agents_management/internal/ui"
 )
 
-// CheckAndReconcileRemote 检查远端节点是否仍停留在 move_history.json 中的历史路径上；
-// 若当前路径在远端不存在而历史路径存在，则引导并补迁远端至 currentRel。
+// CheckAndReconcileRemote checks whether a remote workspace remains at a recorded historical path.
+// If the current path is absent but a historical path exists, guide and perform reconciliation.
 func CheckAndReconcileRemote(r *runner.Runner, cfg *config.Manager, node, currentRel string, autoYes bool) (bool, error) {
 	if cfg == nil || node == "" || currentRel == "" {
 		return false, nil

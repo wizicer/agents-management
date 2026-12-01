@@ -92,7 +92,7 @@ func TestArchiveAndUnarchiveRoundTrip(t *testing.T) {
 	}
 	mgr := New(runner.New(false, true), ws, cfg)
 
-	// 1. 脏工作区应被拦截
+	// 1. Reject a dirty workspace.
 	if err := os.WriteFile(filepath.Join(repoDir, "dirty.txt"), []byte("uncommitted"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -101,12 +101,12 @@ func TestArchiveAndUnarchiveRoundTrip(t *testing.T) {
 	}
 	_ = os.Remove(filepath.Join(repoDir, "dirty.txt"))
 
-	// 2. 正常归档 (-f + --purge + --with-ignored)
+	// 2. Archive with forced confirmation, permanent cleanup, and ignored-file backup.
 	if err := mgr.Archive(ArchiveOptions{Force: true, Purge: true, WithIgnored: true}); err != nil {
 		t.Fatalf("Archive failed: %v", err)
 	}
 
-	// 验证最后一级目录保留且完全干净为空
+	// Verify that the project directory remains present and empty.
 	entries, err := os.ReadDir(repoDir)
 	if err != nil {
 		t.Fatalf("expected preserved empty directory %q, got err: %v", repoDir, err)
@@ -115,7 +115,7 @@ func TestArchiveAndUnarchiveRoundTrip(t *testing.T) {
 		t.Fatalf("expected 0 entries inside %q, got %d", repoDir, len(entries))
 	}
 
-	// 验证归档文件生成
+	// Verify that archive files were created.
 	versions, err := scanArchivedVersions(filepath.Join(archiveRoot, "2-scripts", "demo"))
 	if err != nil || len(versions) != 1 {
 		t.Fatalf("expected 1 archived version, got %v (err: %v)", versions, err)
@@ -124,7 +124,7 @@ func TestArchiveAndUnarchiveRoundTrip(t *testing.T) {
 		t.Fatalf("expected .ignored.tar.gz to be created")
 	}
 
-	// 3. 在保留的空目录中执行 Unarchive 恢复
+	// 3. Restore into the preserved empty directory.
 	wsAfter := &workspace.Info{
 		RepoRoot:  repoDir,
 		RelPath:   "2-scripts/demo",
@@ -135,7 +135,7 @@ func TestArchiveAndUnarchiveRoundTrip(t *testing.T) {
 		t.Fatalf("Unarchive failed: %v", err)
 	}
 
-	// 验证 README.md 与 ignored .env 已恢复，且 origin URL 还原为原地址
+	// Verify that README.md, the ignored .env, and the original origin URL are restored.
 	if _, err := os.Stat(filepath.Join(repoDir, "README.md")); err != nil {
 		t.Fatalf("expected README.md restored: %v", err)
 	}
@@ -176,12 +176,12 @@ func TestBundleBackupOnlyModeAndNonTTYConfirmGuard(t *testing.T) {
 	}
 	mgr := New(runner.New(false, true), ws, cfg)
 
-	// 1. archive 无 -f 在非交互模式下应被拒绝
+	// 1. Reject archive without explicit confirmation in non-interactive mode.
 	if err := mgr.Archive(ArchiveOptions{}); err == nil {
 		t.Fatalf("expected archive without -f to fail in non-interactive mode")
 	}
 
-	// 2. bundle (BackupOnly) 无需 -f 即可直接备份，且不删除本地目录（即使有脏文件也可备份历史）
+	// 2. Bundle needs no cleanup confirmation and can back up history from a dirty workspace.
 	if err := os.WriteFile(filepath.Join(repoDir, "notes.txt"), []byte("wip"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestBundleBackupOnlyModeAndNonTTYConfirmGuard(t *testing.T) {
 		t.Fatalf("BackupOnly bundle failed: %v", err)
 	}
 
-	// 本地目录与文件应完好无损
+	// Local files and directories must remain untouched.
 	if _, err := os.Stat(filepath.Join(repoDir, "README.md")); err != nil {
 		t.Fatalf("expected README.md untouched after bundle: %v", err)
 	}
@@ -197,7 +197,7 @@ func TestBundleBackupOnlyModeAndNonTTYConfirmGuard(t *testing.T) {
 		t.Fatalf("expected notes.txt untouched after bundle: %v", err)
 	}
 
-	// OneDrive 备份目录应已生成 bundle
+	// The OneDrive backup directory must contain a bundle.
 	versions, err := scanArchivedVersions(filepath.Join(archiveRoot, "2-scripts", "backup_demo"))
 	if err != nil || len(versions) != 1 {
 		t.Fatalf("expected 1 bundle version, got %v (err: %v)", versions, err)

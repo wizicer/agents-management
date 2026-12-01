@@ -106,7 +106,7 @@ func TestGrepFile(t *testing.T) {
 		t.Fatalf("expected match on line 2, got %d", matches[1].LineNum)
 	}
 
-	// 大小写敏感测试
+	// Test case-sensitive matching.
 	matchesCase, totalCase := grepFile(testFile, "Git", "git", true, 5, 20)
 	if totalCase != 1 {
 		t.Fatalf("expected 1 match for 'Git' case-sensitive, got %d", totalCase)

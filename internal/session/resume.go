@@ -11,7 +11,7 @@ import (
 	"agents_management/internal/workspace"
 )
 
-// ExpandHistoricalDirs 根据 move_history.json 将当前工作区目录扩展为包含所有历史迁移前路径的列表。
+// ExpandHistoricalDirs adds previous workspace locations from move_history.json.
 func ExpandHistoricalDirs(targetDir string) []string {
 	cleaned := normalizeDir(targetDir)
 	if cleaned == "" {
@@ -53,7 +53,7 @@ func ExpandHistoricalDirs(targetDir string) []string {
 				if oldAbs == "" || seen[oldAbs] {
 					continue
 				}
-				// 仅当旧目录在本地已不存在时，才作为隐形 move 关联其历史 session
+				// Link historical sessions only when the old directory no longer exists locally.
 				if _, statErr := os.Stat(oldAbs); os.IsNotExist(statErr) {
 					seen[oldAbs] = true
 					dirs = append(dirs, oldAbs)
@@ -64,7 +64,7 @@ func ExpandHistoricalDirs(targetDir string) []string {
 	return dirs
 }
 
-// FindSessionByID 在本地所有 Agent 会话中按 ID 查找对应的会话记录。
+// FindSessionByID finds a session by ID across local agent products.
 func FindSessionByID(id string) (*RawSession, error) {
 	report, err := collectNativeSessions()
 	if err != nil {
@@ -78,7 +78,7 @@ func FindSessionByID(id string) (*RawSession, error) {
 	return nil, nil
 }
 
-// BuildResumeArgs 根据 Agent 产品类型构造恢复指定 session 的可执行文件路径与参数。
+// BuildResumeArgs resolves the executable and arguments to resume an agent session.
 func BuildResumeArgs(product, sessionID, workDir string) (string, []string, error) {
 	id := strings.TrimSpace(sessionID)
 	if id == "" {

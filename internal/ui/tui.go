@@ -9,12 +9,12 @@ import (
 	"unicode/utf8"
 )
 
-// TermController 保存并管理交互式 TUI 的原始终端状态
+// TermController manages the terminal state used by interactive TUIs.
 type TermController struct {
 	savedState string
 }
 
-// SetupRawTerminal 将标准输入切换为 cbreak -echo 模式并启用备用屏幕缓冲
+// SetupRawTerminal enables cbreak input without echo and enters the alternate screen.
 func SetupRawTerminal() (*TermController, error) {
 	cmdGet := exec.Command("stty", "-g")
 	cmdGet.Stdin = os.Stdin
@@ -34,7 +34,7 @@ func SetupRawTerminal() (*TermController, error) {
 	return &TermController{savedState: saved}, nil
 }
 
-// Restore 恢复原始终端设置并退出备用屏幕缓冲
+// Restore restores terminal settings and leaves the alternate screen.
 func (tc *TermController) Restore() {
 	if tc == nil {
 		return
@@ -51,7 +51,7 @@ func (tc *TermController) Restore() {
 	}
 }
 
-// KeyType 表示 TUI 通用按键事件类型
+// KeyType identifies a common TUI key event.
 type KeyType int
 
 const (
@@ -68,13 +68,13 @@ const (
 	KeyChar
 )
 
-// KeyEvent 表示一次读取到的终端按键事件
+// KeyEvent represents one terminal key event.
 type KeyEvent struct {
 	Type KeyType
 	Ch   rune
 }
 
-// ReadKeyEvent 从标准输入读取单个终端按键事件（支持方向键、功能键与 UTF-8 字符）
+// ReadKeyEvent reads arrows, function keys, or UTF-8 characters from stdin.
 func ReadKeyEvent() KeyEvent {
 	buf := make([]byte, 16)
 	n, err := os.Stdin.Read(buf)
@@ -115,7 +115,7 @@ func ReadKeyEvent() KeyEvent {
 	}
 }
 
-// GetTerminalSize 返回当前终端的 (rows, cols)，失败时回退为 (24, 80)
+// GetTerminalSize returns rows and columns, falling back to 24 by 80.
 func GetTerminalSize() (int, int) {
 	cmd := exec.Command("stty", "size")
 	cmd.Stdin = os.Stdin

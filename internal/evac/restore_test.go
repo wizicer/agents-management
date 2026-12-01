@@ -35,7 +35,7 @@ func TestRestoreSelection(t *testing.T) {
 		},
 	}
 
-	// 1. 测试选取最新的一条
+	// 1. Test selecting the latest entry.
 	var matching []int
 	targetRel := "project-a"
 	for i, e := range entries {
@@ -56,7 +56,7 @@ func TestRestoreSelection(t *testing.T) {
 		t.Errorf("expected newest entry 'project-a_20261119_120000', got %q", entries[latestIdx].TrashRel)
 	}
 
-	// 2. 测试指定具体 From 条目
+	// 2. Test selecting an explicit From entry.
 	from := "project-a_20261118_100000"
 	var chosen *TrashEntry
 	for i, e := range entries {
@@ -69,7 +69,7 @@ func TestRestoreSelection(t *testing.T) {
 		t.Errorf("expected specific from entry with timestamp %d, got %+v", now-1000, chosen)
 	}
 
-	// 3. 测试更新 metadata (剔除被恢复项)
+	// 3. Test removing restored entries from metadata.
 	var remaining []TrashEntry
 	for i, e := range entries {
 		if i != latestIdx {
@@ -85,7 +85,7 @@ func TestRestoreSelection(t *testing.T) {
 		}
 	}
 
-	// 序列化与反序列化验证
+	// Verify serialization and deserialization.
 	bytes, err := json.Marshal(remaining)
 	if err != nil {
 		t.Fatalf("failed to marshal remaining: %v", err)
@@ -100,7 +100,7 @@ func TestRestoreSelection(t *testing.T) {
 }
 
 func TestFetchRemoteTrash_MetadataAuthoritative(t *testing.T) {
-	// 验证当 metadata.json 存在条目时，嵌套路径如 category/nested-project 不会导致父目录 category 泄露
+	// Authoritative metadata must not expose the parent of a nested project as a separate entry.
 	metadataJSON := `[
   {
     "rel_path": "category/nested-project",

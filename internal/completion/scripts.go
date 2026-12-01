@@ -1,6 +1,6 @@
 package completion
 
-// GenZshCompletion 返回完整的 Zsh 自动补全脚本内容
+// GenZshCompletion returns the complete Zsh completion script.
 func GenZshCompletion() string {
 	return `#compdef am
 
@@ -667,7 +667,7 @@ fi
 `
 }
 
-// GenBashCompletion 返回完整的 Bash 自动补全脚本内容
+// GenBashCompletion returns the complete Bash completion script.
 func GenBashCompletion() string {
 	return `# ------------------------------------------------------------------------------
 # Bash completion script for agents-management (am)

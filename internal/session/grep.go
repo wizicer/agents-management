@@ -15,28 +15,28 @@ import (
 	"agents_management/internal/ui"
 )
 
-// GrepOptions 保存 session grep 命令的参数与过滤配置
+// GrepOptions configures session grep queries and filtering.
 type GrepOptions struct {
-	Keyword       string // 搜索关键字 (必填)
-	TargetDir     string // 目标工程路径 (为空则默认为当前工程，若是 --all 则忽略)
-	AllDirs       bool   // 是否搜索全系统所有会话
-	Product       string // 过滤特定 Agent ("Codex", "Antigravity", "Devin")
-	CaseSensitive bool   // 是否区分大小写 (默认 false，不区分)
-	MaxCount      int    // 每个会话最多显示的匹配条数 (默认 5)
-	ContextLen    int    // 匹配词前后的上下文长度 (默认 60 字符)
-	ListOnly      bool   // 仅列出匹配的会话概要 (-l)
-	JSON          bool   // JSON 格式化输出
-	Interactive   bool   // 是否进入交互式 TUI 浏览模式 (--interactive / --tui)
+	Keyword       string // Required search keyword.
+	TargetDir     string // Target project path; default to the current project and ignore it with --all.
+	AllDirs       bool   // Search all sessions across the system.
+	Product       string // Filter by agent product: Codex, Antigravity, or Devin.
+	CaseSensitive bool   // Case-sensitive matching; disabled by default.
+	MaxCount      int    // Maximum displayed matches per session, defaulting to five.
+	ContextLen    int    // Context length around each match, defaulting to 60 characters.
+	ListOnly      bool   // List matching session summaries only.
+	JSON          bool   // Output formatted JSON.
+	Interactive   bool   // Enable the interactive session browser.
 }
 
-// SnippetMatch 记录单条命中的行号与提取出的代码/对话片段
+// SnippetMatch records a matching line and its code or conversation excerpt.
 type SnippetMatch struct {
 	LineNum int    `json:"line_num,omitempty"`
 	Snippet string `json:"snippet"`
 	Raw     string `json:"raw,omitempty"`
 }
 
-// SessionMatch 记录命中关键字的会话详情与命中文本片段清单
+// SessionMatch contains session details and matching text snippets.
 type SessionMatch struct {
 	Product     string         `json:"product"`
 	ID          string         `json:"id"`
@@ -50,7 +50,7 @@ type SessionMatch struct {
 	TotalCount  int            `json:"total_count"`
 }
 
-// GrepReport 对应全局 grep 的完整统计结果与会话列表
+// GrepReport contains grep statistics and matching sessions.
 type GrepReport struct {
 	Keyword         string         `json:"keyword"`
 	TargetDir       string         `json:"target_dir,omitempty"`
@@ -61,7 +61,7 @@ type GrepReport struct {
 	Matches         []SessionMatch `json:"matches"`
 }
 
-// Grep 在本地各 Agent 会话转录与历史记录中搜索指定关键字
+// Grep searches local agent transcripts and history for a keyword.
 func (m *SessionManager) Grep(opts GrepOptions) error {
 	keyword := strings.TrimSpace(opts.Keyword)
 	if keyword == "" {
@@ -92,7 +92,7 @@ func (m *SessionManager) Grep(opts GrepOptions) error {
 		targetDir = normalizeDir(targetDir)
 	}
 
-	// 1. 扫描系统内已发现的各产品原始会话
+	// 1. Discover raw sessions for each installed agent product.
 	rawReport, err := m.collectSessions()
 	if err != nil {
 		return fmt.Errorf("failed to collect local agent sessions: %w", err)
@@ -107,7 +107,7 @@ func (m *SessionManager) Grep(opts GrepOptions) error {
 		}
 	}
 
-	// 2. 筛选符合工程目录与产品范围的目标会话
+	// 2. Filter by project directory and product.
 	var candidates []RawSession
 	for _, s := range rawReport.Sessions {
 		if prodFilter != "" && strings.ToLower(s.Product) != prodFilter {
@@ -132,7 +132,7 @@ func (m *SessionManager) Grep(opts GrepOptions) error {
 
 	home, _ := os.UserHomeDir()
 
-	// 3. 预先构建 Codex 滚动转录文件索引映射 (提高多会话检索效率)
+	// 3. Build a Codex rollout index to speed up searching multiple sessions.
 	if !opts.JSON {
 		printSessionProgress("Indexing Codex transcripts...")
 	}
@@ -147,7 +147,7 @@ func (m *SessionManager) Grep(opts GrepOptions) error {
 
 	kwLower := strings.ToLower(keyword)
 
-	// 4. 对每个匹配会话搜索其转录文件与标题
+	// 4. Search each matching session's transcript files and title.
 	for idx, s := range candidates {
 		if !opts.JSON && (idx%5 == 0 || idx+1 == len(candidates)) {
 			printSessionProgress(fmt.Sprintf("Scanning sessions (%d/%d)...", idx+1, len(candidates)))
@@ -163,7 +163,7 @@ func (m *SessionManager) Grep(opts GrepOptions) error {
 			sessMatch.TimeStr = formatSessionTime(s.UpdatedAt)
 		}
 
-		// 检查标题是否直接命中
+		// Check whether the title matches directly.
 		titleMatched := false
 		if opts.CaseSensitive {
 			titleMatched = strings.Contains(sessMatch.Title, keyword)
@@ -175,7 +175,7 @@ func (m *SessionManager) Grep(opts GrepOptions) error {
 			sessMatch.TotalCount++
 		}
 
-		// 定位会话对应的转录与日志文件
+		// Locate the session's transcript and log files.
 		files := findSessionFiles(home, s, codexFileIndex)
 		for _, fpath := range files {
 			if sessMatch.File == "" {
@@ -199,7 +199,7 @@ func (m *SessionManager) Grep(opts GrepOptions) error {
 
 	report.SessionsMatched = len(report.Matches)
 
-	// 按最后活跃时间逆序排序
+	// Sort by last activity, newest first.
 	sort.Slice(report.Matches, func(i, j int) bool {
 		if report.Matches[i].UpdatedAt != report.Matches[j].UpdatedAt {
 			return report.Matches[i].UpdatedAt > report.Matches[j].UpdatedAt
@@ -207,12 +207,12 @@ func (m *SessionManager) Grep(opts GrepOptions) error {
 		return report.Matches[i].Title < report.Matches[j].Title
 	})
 
-	// 5. 若指定交互式 TUI 模式，启动交互浏览
+	// 5. Start the interactive browser when requested.
 	if opts.Interactive {
 		return RunTUI(report, opts)
 	}
 
-	// 6. 格式化输出
+	// 6. Format the output.
 	if opts.JSON {
 		encoder := json.NewEncoder(os.Stdout)
 		encoder.SetIndent("", "  ")
@@ -222,7 +222,7 @@ func (m *SessionManager) Grep(opts GrepOptions) error {
 	return printGrepOutput(report, opts)
 }
 
-// grepFile 检索单个文件并返回命中的文本片段
+// grepFile searches one file and returns matching snippets.
 func grepFile(path, keyword, kwLower string, caseSensitive bool, limit, contextLen int) ([]SnippetMatch, int) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -239,7 +239,7 @@ func grepFile(path, keyword, kwLower string, caseSensitive bool, limit, contextL
 		lineBytes, isPrefix, err := reader.ReadLine()
 		if err != nil {
 			if err != io.EOF {
-				// 文件读取错误时优雅忽略剩余内容
+				// Stop gracefully if reading the rest of the file fails.
 			}
 			break
 		}
@@ -249,7 +249,7 @@ func grepFile(path, keyword, kwLower string, caseSensitive bool, limit, contextL
 		for isPrefix && err == nil {
 			var more []byte
 			more, isPrefix, err = reader.ReadLine()
-			// 仅截取前 2MB 内容参与匹配，避免巨型单行耗尽内存
+			// Search only the first 2 MB of a line to bound memory use for very long lines.
 			if len(line) < 2*1024*1024 {
 				line += string(more)
 			}
@@ -263,7 +263,7 @@ func grepFile(path, keyword, kwLower string, caseSensitive bool, limit, contextL
 		}
 
 		if matchedIdx != -1 {
-			// 统计本行中关键词出现总次数
+			// Count all keyword occurrences on this line.
 			countInLine := 0
 			searchIdx := 0
 			searchLine := line
@@ -284,7 +284,7 @@ func grepFile(path, keyword, kwLower string, caseSensitive bool, limit, contextL
 			}
 			total += countInLine
 
-			// 若未超过展示条数限制，提取上下文摘要
+			// Extract context while below the display limit.
 			if limit > 0 && len(matches) < limit {
 				snippet := extractSnippet(line, matchedIdx, len(keyword), contextLen)
 				matches = append(matches, SnippetMatch{
@@ -298,7 +298,7 @@ func grepFile(path, keyword, kwLower string, caseSensitive bool, limit, contextL
 	return matches, total
 }
 
-// extractSnippet 提取关键词前后的上下文文本片段
+// extractSnippet extracts text around a keyword.
 func extractSnippet(line string, idx, kwLen, contextLen int) string {
 	start := idx - contextLen
 	if start < 0 {
@@ -311,13 +311,13 @@ func extractSnippet(line string, idx, kwLen, contextLen int) string {
 
 	snippet := line[start:end]
 
-	// 清理常见 JSON 转义字符与换行
+	// Clean common JSON escapes and line breaks.
 	snippet = strings.ReplaceAll(snippet, `\n`, " ")
 	snippet = strings.ReplaceAll(snippet, `\r`, " ")
 	snippet = strings.ReplaceAll(snippet, `\t`, " ")
 	snippet = strings.ReplaceAll(snippet, `\"`, `"`)
 
-	// 压缩连续多余空白
+	// Collapse repeated whitespace.
 	fields := strings.Fields(snippet)
 	snippet = strings.Join(fields, " ")
 
@@ -331,14 +331,14 @@ func extractSnippet(line string, idx, kwLen, contextLen int) string {
 	return snippet
 }
 
-// findSessionFiles 定位各 Agent 产品会话在磁盘上的实际转录日志路径
+// findSessionFiles locates each agent product's on-disk transcript and log files.
 func findSessionFiles(home string, s RawSession, codexFileIndex map[string]string) []string {
 	var files []string
 	prodLower := strings.ToLower(s.Product)
 
 	switch {
 	case strings.Contains(prodLower, "antigravity"):
-		// 1. Antigravity CLI 存储路径
+		// 1. Antigravity CLI storage.
 		baseBrain := filepath.Join(home, ".gemini/antigravity-cli/brain", s.ID)
 		tLog := filepath.Join(baseBrain, ".system_generated/logs/transcript.jsonl")
 		if fi, err := os.Stat(tLog); err == nil && !fi.IsDir() {
@@ -350,7 +350,7 @@ func findSessionFiles(home string, s RawSession, codexFileIndex map[string]strin
 			}
 		}
 
-		// 检查是否有 brain 目录下的计划或说明 markdown
+		// Check for plan or explanation Markdown files in the brain directory.
 		if entries, err := os.ReadDir(baseBrain); err == nil {
 			for _, entry := range entries {
 				if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".md") {
@@ -360,20 +360,20 @@ func findSessionFiles(home string, s RawSession, codexFileIndex map[string]strin
 		}
 
 	case strings.Contains(prodLower, "codex"):
-		// 2. Codex 会话转录路径
+		// 2. Codex transcript storage.
 		if fpath, ok := codexFileIndex[s.ID]; ok {
 			files = append(files, fpath)
 		}
 
 	case strings.Contains(prodLower, "devin"):
-		// 3. Devin CLI 会话转录路径
+		// 3. Devin CLI transcript storage.
 		baseID := filepath.Base(s.ID)
 		devinHome := filepath.Join(home, ".local/share/devin/cli")
 		tFile := filepath.Join(devinHome, "transcripts", baseID+".json")
 		if fi, err := os.Stat(tFile); err == nil && !fi.IsDir() {
 			files = append(files, tFile)
 		} else {
-			// 备选查找日志文件
+			// Try alternate log locations.
 			lFile := filepath.Join(devinHome, "logs", baseID+".log")
 			if fi, err := os.Stat(lFile); err == nil && !fi.IsDir() {
 				files = append(files, lFile)
@@ -384,7 +384,7 @@ func findSessionFiles(home string, s RawSession, codexFileIndex map[string]strin
 	return files
 }
 
-// buildCodexRolloutIndex 构建 Codex session ID 到实际 rollout jsonl 文件的快速映射表
+// buildCodexRolloutIndex maps Codex session IDs to rollout JSONL files.
 func buildCodexRolloutIndex(home string) map[string]string {
 	res := make(map[string]string)
 	codexHome := os.Getenv("CODEX_HOME")
@@ -406,7 +406,7 @@ func buildCodexRolloutIndex(home string) map[string]string {
 				return nil
 			}
 			if strings.HasSuffix(info.Name(), ".jsonl") {
-				// 文件名规则：rollout-2026-11-03T10-35-19-<sessionID>.jsonl
+				// Filename format: rollout-<timestamp>-<sessionID>.jsonl.
 				base := strings.TrimSuffix(info.Name(), ".jsonl")
 				if lastDash := strings.LastIndex(base, "-"); lastDash != -1 {
 					sid := base[lastDash+1:]
@@ -414,10 +414,10 @@ func buildCodexRolloutIndex(home string) map[string]string {
 						res[sid] = path
 					}
 				}
-				// 完整文件名提取备选
+				// Fall back to extracting the complete filename.
 				parts := strings.Split(base, "-")
 				if len(parts) >= 5 {
-					// UUID 标准格式 (8-4-4-4-12)
+					// Standard UUID format: 8-4-4-4-12.
 					uuidStr := strings.Join(parts[len(parts)-5:], "-")
 					res[uuidStr] = path
 				}
@@ -429,7 +429,7 @@ func buildCodexRolloutIndex(home string) map[string]string {
 	return res
 }
 
-// printGrepOutput 输出终端人类可读的会话 grep 结果
+// printGrepOutput renders session grep results for the terminal.
 func printGrepOutput(report GrepReport, opts GrepOptions) error {
 	divider := strings.Repeat("-", 80)
 	doubleDivider := strings.Repeat("=", 80)
@@ -525,7 +525,7 @@ func printGrepOutput(report GrepReport, opts GrepOptions) error {
 	return nil
 }
 
-// compactPath 将用户主目录替换为 ~ 增强终端输出紧凑性
+// compactPath replaces the user's home directory with ~ for compact output.
 func compactPath(path, home string) string {
 	if home != "" && strings.HasPrefix(path, home) {
 		return "~" + strings.TrimPrefix(path, home)
@@ -533,7 +533,7 @@ func compactPath(path, home string) string {
 	return path
 }
 
-// highlightKeyword 将文本中命中的关键词高亮着色展示，同时完整保留文本原始大小写
+// highlightKeyword highlights matches while preserving the original character case.
 func highlightKeyword(text, kw string) string {
 	if !ui.IsColorEnabled() || kw == "" {
 		return text
@@ -557,7 +557,7 @@ func highlightKeyword(text, kw string) string {
 	return sb.String()
 }
 
-// formatSessionTime 将毫秒级时间戳转换为日期与相对时间 (如 "2026-11-22 15:47 (5 mins ago)")
+// formatSessionTime formats a millisecond timestamp as a date and relative time.
 func formatSessionTime(updatedAtMs int64) string {
 	if updatedAtMs <= 0 {
 		return ""

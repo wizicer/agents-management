@@ -18,7 +18,7 @@ import (
 
 var validNodeNameRegexp = regexp.MustCompile(`^[a-zA-Z0-9_\-\.]+$`)
 
-// ValidateNodeName 校验节点名称格式
+// ValidateNodeName validates the node-name format.
 func ValidateNodeName(name string) error {
 	if name == "" {
 		return fmt.Errorf("node name cannot be empty")
@@ -29,19 +29,19 @@ func ValidateNodeName(name string) error {
 	return nil
 }
 
-// RepoAssociation 记录与目标节点关联的工作区信息
+// RepoAssociation describes a workspace associated with a node.
 type RepoAssociation struct {
 	RelPath   string `json:"rel_path"`
 	IsDefault bool   `json:"is_default"`
 }
 
-// NodePermissions 记录目标节点在本地权限账本中的出向与入向授权
+// NodePermissions contains inbound and outbound grants from the local ledger.
 type NodePermissions struct {
-	OutboundGrants []config.GrantRecord `json:"outbound_grants"` // 该节点可以访问哪些对端
-	InboundGrants  []config.GrantRecord `json:"inbound_grants"`  // 哪些对端可以访问该节点
+	OutboundGrants []config.GrantRecord `json:"outbound_grants"` // Peers this node can access.
+	InboundGrants  []config.GrantRecord `json:"inbound_grants"`  // Peers that can access this node.
 }
 
-// RemoteKeyInfo 记录从远端 authorized_keys 中解析出的公钥信息
+// RemoteKeyInfo describes a key parsed from remote authorized_keys.
 type RemoteKeyInfo struct {
 	KeyType     string `json:"key_type"`
 	Fingerprint string `json:"fingerprint"`
@@ -51,7 +51,7 @@ type RemoteKeyInfo struct {
 	GrantedAt   string `json:"granted_at,omitempty"`
 }
 
-// HostKeyInfo 记录目标节点自身的公钥信息
+// HostKeyInfo describes the target node's own public key.
 type HostKeyInfo struct {
 	KeyType     string `json:"key_type"`
 	Fingerprint string `json:"fingerprint"`
@@ -59,7 +59,7 @@ type HostKeyInfo struct {
 	Path        string `json:"path,omitempty"`
 }
 
-// RemoteNodeInfo 记录远程实时嗅探结果
+// RemoteNodeInfo contains live remote inspection results.
 type RemoteNodeInfo struct {
 	OS             string          `json:"os"`
 	HostKey        *HostKeyInfo    `json:"host_key,omitempty"`
@@ -68,7 +68,7 @@ type RemoteNodeInfo struct {
 	Error          string          `json:"error,omitempty"`
 }
 
-// SSHConfigInfo 记录通过本地 ssh -G <node> 解析出的连接配置信息
+// SSHConfigInfo contains connection settings resolved locally through ssh -G.
 type SSHConfigInfo struct {
 	HostName      string   `json:"hostname,omitempty"`
 	User          string   `json:"user,omitempty"`
@@ -81,7 +81,7 @@ type SSHConfigInfo struct {
 	Error         string   `json:"error,omitempty"`
 }
 
-// NodeStatusReport 汇聚目标节点完整的本地与远程状态报告
+// NodeStatusReport combines local and remote state for a target node.
 type NodeStatusReport struct {
 	Node            string            `json:"node"`
 	IsRegistered    bool              `json:"is_registered"`
@@ -95,13 +95,13 @@ type NodeStatusReport struct {
 	Trash           []evac.TrashEntry `json:"trash,omitempty"`
 }
 
-// Inspector 提供节点状态综合探测服务
+// Inspector collects comprehensive node status.
 type Inspector struct {
 	Runner *runner.Runner
 	Cfg    *config.Manager
 }
 
-// New 创建 Inspector 实例
+// New creates an Inspector.
 func New(r *runner.Runner, cfg *config.Manager) *Inspector {
 	return &Inspector{
 		Runner: r,
@@ -109,7 +109,7 @@ func New(r *runner.Runner, cfg *config.Manager) *Inspector {
 	}
 }
 
-// Options 探测参数
+// Options configures node inspection.
 type Options struct {
 	Node       string
 	SSH        bool
@@ -119,7 +119,7 @@ type Options struct {
 	TimeoutSec int
 }
 
-// Inspect 采集并输出指定节点的状态
+// Inspect collects and prints the specified node's status.
 func (i *Inspector) Inspect(opts Options) error {
 	if err := ValidateNodeName(opts.Node); err != nil {
 		return err
@@ -143,7 +143,7 @@ func (i *Inspector) Inspect(opts Options) error {
 	return nil
 }
 
-// BuildReport 汇聚报告数据 (支持本地与远程模式)
+// BuildReport gathers report data in local or remote mode.
 func (i *Inspector) BuildReport(opts Options) (*NodeStatusReport, error) {
 	node := opts.Node
 
@@ -159,7 +159,7 @@ func (i *Inspector) BuildReport(opts Options) (*NodeStatusReport, error) {
 		},
 	}
 
-	// 1. 检查 nodes.json 登记状态
+	// 1. Check registration in nodes.json.
 	managedNodes, err := i.Cfg.LoadNodes()
 	if err == nil {
 		for _, n := range managedNodes {
@@ -171,7 +171,7 @@ func (i *Inspector) BuildReport(opts Options) (*NodeStatusReport, error) {
 		}
 	}
 
-	// 2. 检查关联的本地工作区仓库
+	// 2. Find associated local workspace repositories.
 	settings, err := i.Cfg.LoadSettings()
 	if err == nil && settings.Workspaces != nil {
 		for relPath, ws := range settings.Workspaces {
@@ -195,13 +195,13 @@ func (i *Inspector) BuildReport(opts Options) (*NodeStatusReport, error) {
 			}
 		}
 
-		// 按路径字母序排序
+		// Sort paths alphabetically.
 		sort.Slice(report.AssociatedRepos, func(a, b int) bool {
 			return report.AssociatedRepos[a].RelPath < report.AssociatedRepos[b].RelPath
 		})
 	}
 
-	// 3. 检查权限账本 (auth_ledger.json)
+	// 3. Check the authorization ledger.
 	ledger, err := i.Cfg.LoadLedger()
 	if err == nil && ledger.Grants != nil {
 		for _, g := range ledger.Grants {
@@ -214,7 +214,7 @@ func (i *Inspector) BuildReport(opts Options) (*NodeStatusReport, error) {
 		}
 	}
 
-	// 4. 远端嗅探与 trash 探测超时配置
+	// 4. Configure timeouts for remote inspection and trash discovery.
 	if opts.Remote || opts.Trash {
 		if opts.TimeoutSec > 0 {
 			i.Runner.ConnectTimeout = opts.TimeoutSec
@@ -232,7 +232,7 @@ func (i *Inspector) BuildReport(opts Options) (*NodeStatusReport, error) {
 		report.Remote = remoteInfo
 	}
 
-	// 5. 远端 .trash 归档探测 (当指定 --trash / -t 时)
+	// 5. Inspect remote trash archives when --trash is requested.
 	if opts.Trash {
 		trashEntries, err := evac.FetchRemoteTrash(i.Runner, node)
 		if err != nil {
@@ -251,7 +251,7 @@ func (i *Inspector) BuildReport(opts Options) (*NodeStatusReport, error) {
 	return report, nil
 }
 
-// fetchRemoteNodeInfo 连接远端执行环境探测、公钥读取、工程目录与授权键嗅探
+// fetchRemoteNodeInfo inspects the remote environment, keys, projects, and authorizations.
 func (i *Inspector) fetchRemoteNodeInfo(node string) *RemoteNodeInfo {
 	remoteInfo := &RemoteNodeInfo{
 		WorksRepos:     []string{},
@@ -265,19 +265,19 @@ func (i *Inspector) fetchRemoteNodeInfo(node string) *RemoteNodeInfo {
 	}
 	remoteInfo.OS = env.OS
 
-	// 1. 读取远端节点自身的 Host 公钥
+	// 1. Read the remote node's own public key.
 	remoteInfo.HostKey = i.fetchRemoteHostKey(node, env)
 
-	// 2. 扫描远端 Works 目录下的工程仓库
+	// 2. Find project repositories under the remote Works directory.
 	remoteInfo.WorksRepos = i.fetchRemoteWorksRepos(node, env)
 
-	// 3. 扫描远端 authorized_keys 列表
+	// 3. Read remote authorized_keys entries.
 	remoteInfo.AuthorizedKeys = i.fetchRemoteAuthorizedKeys(node, env)
 
 	return remoteInfo
 }
 
-// fetchRemoteHostKey 读取远端节点自身的公钥 (只读探测，不生成)
+// fetchRemoteHostKey reads the remote node's public key without generating one.
 func (i *Inspector) fetchRemoteHostKey(node string, env *runner.NodeEnv) *HostKeyInfo {
 	var rawOutput string
 	if env.IsWindows {
@@ -355,7 +355,7 @@ if ($userDir) {
 	}
 }
 
-// fetchRemoteWorksRepos 扫描远端 Works 目录下的所有 Git 项目仓库 (支持符号链接/外接硬盘挂载)
+// fetchRemoteWorksRepos finds Git projects under remote Works, including symlinked external drives.
 func (i *Inspector) fetchRemoteWorksRepos(node string, env *runner.NodeEnv) []string {
 	var rawOutput string
 	if env.IsWindows {
@@ -378,8 +378,8 @@ if ($w) {
 			rawOutput = res.Stdout
 		}
 	} else {
-		// POSIX 平台：使用 cd 进入 $HOME/Works 以透明处理指向外接硬盘 (如 /Volumes/ExtSSD/Works) 的符号链接
-		// 配合 -name .git -prune -print 避免深层递归 .git 内部对象，大幅提升扫描效率
+		// On POSIX, cd into $HOME/Works to follow symlinks to external drives transparently.
+		// Prune .git directories after printing them to avoid traversing their object databases.
 		shCmd := `sh -c '
 w="$HOME/Works"
 if [ -d "$w" ]; then
@@ -408,7 +408,7 @@ fi
 	return repos
 }
 
-// fetchRemoteAuthorizedKeys 读取并解析远端所有的 authorized_keys
+// fetchRemoteAuthorizedKeys reads and parses remote authorization files.
 func (i *Inspector) fetchRemoteAuthorizedKeys(node string, env *runner.NodeEnv) []RemoteKeyInfo {
 	var rawOutput string
 	if env.IsWindows {
@@ -442,7 +442,7 @@ foreach ($file in $targets) {
 	return ParseAuthorizedKeys(rawOutput)
 }
 
-// ParseAuthorizedKeys 解析 authorized_keys 原始文本
+// ParseAuthorizedKeys parses raw authorized_keys text.
 func ParseAuthorizedKeys(raw string) []RemoteKeyInfo {
 	var entries []RemoteKeyInfo
 	seenFingerprint := make(map[string]bool)
@@ -495,7 +495,7 @@ func ParseAuthorizedKeys(raw string) []RemoteKeyInfo {
 	return entries
 }
 
-// isSSHKeyLine 识别行内是否包含标准 SSH 公钥定义
+// isSSHKeyLine checks for a standard SSH public key on a line.
 func isSSHKeyLine(line string) bool {
 	fields := strings.Fields(line)
 	for i, f := range fields {
@@ -516,7 +516,7 @@ func validKeyPrefix(prefix string) bool {
 	}
 }
 
-// ParseKeyMeta 解析单行公钥元信息，提取 (KeyType, Fingerprint, Comment)
+// ParseKeyMeta extracts a key's type, fingerprint, and comment.
 func ParseKeyMeta(pubKey string) (string, string, string) {
 	fields := strings.Fields(strings.TrimSpace(pubKey))
 	keyIdx := -1
@@ -564,11 +564,11 @@ func extractTagParam(tag, key string) string {
 	return sub[:end]
 }
 
-// PrintReport 格式化打印节点状态报告
+// PrintReport formats a node status report.
 func PrintReport(report *NodeStatusReport) {
 	fmt.Printf("📦 Node Status: %s\n", ui.BoldCyan(report.Node))
 
-	// 1. 注册登记状态
+	// 1. Registration state.
 	if report.IsRegistered {
 		if report.AddedAt != "" {
 			fmt.Printf("  • Inventory:   %s (added: %s)\n", ui.Green("Registered"), report.AddedAt)
@@ -582,7 +582,7 @@ func PrintReport(report *NodeStatusReport) {
 	}
 	fmt.Println()
 
-	// 2. 本地关联的工作区列表
+	// 2. Associated local workspaces.
 	fmt.Printf("📁 Associated Workspace Repositories (%d):\n", len(report.AssociatedRepos))
 	if len(report.AssociatedRepos) == 0 {
 		fmt.Println("  ℹ️  No workspace repositories associated with this node.")
@@ -597,7 +597,7 @@ func PrintReport(report *NodeStatusReport) {
 	}
 	fmt.Println()
 
-	// 3. 权限账本 (auth_ledger.json)
+	// 3. Authorization ledger.
 	fmt.Println("🔐 Inter-Node Permissions (auth_ledger.json):")
 	if len(report.Permissions.OutboundGrants) == 0 {
 		fmt.Println("  • Outbound: None (no outgoing access granted to other nodes)")
@@ -625,7 +625,7 @@ func PrintReport(report *NodeStatusReport) {
 		}
 	}
 
-	// 3b. 本地 SSH Config 解析 (当指定 --ssh 时)
+	// 3b. Locally resolved SSH configuration when --ssh is requested.
 	if report.SSHConfig != nil {
 		fmt.Println()
 		fmt.Printf("🔌 SSH Config (ssh -G %s):\n", report.Node)
@@ -659,7 +659,7 @@ func PrintReport(report *NodeStatusReport) {
 		}
 	}
 
-	// 4. 远端 .trash 归档内容 (当指定 -t / --trash 时)
+	// 4. Remote trash entries when --trash is requested.
 	if report.Trash != nil {
 		fmt.Printf("\n🗑️  Remote Trash Contents on %s (.trash):\n", ui.BoldCyan(report.Node))
 		if len(report.Trash) == 0 {
@@ -684,7 +684,7 @@ func PrintReport(report *NodeStatusReport) {
 		}
 	}
 
-	// 5. 远端嗅探结果 (若未开启则给出 Tip)
+	// 5. Remote inspection results, or a hint when inspection is disabled.
 	if report.Remote == nil {
 		if report.Trash == nil {
 			fmt.Printf("\n💡 Tip: Run 'am node status %s -r' to inspect remote Works projects, or '-t' to inspect .trash contents.\n", report.Node)
@@ -763,7 +763,7 @@ func (i *Inspector) resolveLocalSSHConfig(node string) *SSHConfigInfo {
 	return ParseSSHConfigOutput(res.Stdout)
 }
 
-// ParseSSHConfigOutput 解析 `ssh -G <node>` 标准输出中的核心连接参数
+// ParseSSHConfigOutput extracts connection properties from ssh -G output.
 func ParseSSHConfigOutput(raw string) *SSHConfigInfo {
 	info := &SSHConfigInfo{}
 	seenID := make(map[string]bool)

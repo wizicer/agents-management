@@ -15,7 +15,7 @@ import (
 	"agents_management/internal/workspace"
 )
 
-// RawSession 对应底层扫描器返回的单个会话记录
+// RawSession represents one session returned by a collector.
 type RawSession struct {
 	Product     string   `json:"product"`
 	ID          string   `json:"id"`
@@ -24,13 +24,13 @@ type RawSession struct {
 	UpdatedAt   int64    `json:"updated_at,omitempty"`
 }
 
-// RawReport 对应底层扫描器返回的完整报告
+// RawReport is a collector's complete report.
 type RawReport struct {
 	Sessions []RawSession `json:"sessions"`
 	Errors   []string     `json:"errors"`
 }
 
-// DisplaySession 用于前端/终端合并同产品、同标题后的展示条目
+// DisplaySession groups sessions sharing an agent product and title for display.
 type DisplaySession struct {
 	Product     string   `json:"product"`
 	Title       string   `json:"title"`
@@ -40,23 +40,23 @@ type DisplaySession struct {
 	TimeStr     string   `json:"time,omitempty"`
 }
 
-// SessionOptions 保存 session 命令的过滤与展示配置
+// SessionOptions configures session filtering and presentation.
 type SessionOptions struct {
-	TargetDir string // 目标工程路径 (为空则默认为当前工程，若是 --all 则忽略)
-	AllDirs   bool   // 是否扫描并输出全部工程目录
-	Product   string // 过滤特定 Agent ("Codex", "Antigravity", "Devin")
-	Query       string // 关键词搜索 (标题、ID、目录、Agent)
-	JSON        bool   // JSON 格式化输出
-	Interactive bool   // 是否进入交互式 TUI 浏览模式 (--interactive / --tui)
+	TargetDir string // Target project path; default to the current project and ignore it with --all.
+	AllDirs   bool   // Scan and display all project directories.
+	Product   string // Filter by agent product: Codex, Antigravity, or Devin.
+	Query       string // Search titles, IDs, directories, and agent names.
+	JSON        bool   // Output formatted JSON.
+	Interactive bool   // Enable the interactive session browser.
 }
 
-// SessionManager 提供本地只读会话检索与聚合
+// SessionManager provides read-only local session discovery and aggregation.
 type SessionManager struct {
 	Runner *runner.Runner
 	WS     *workspace.Info
 }
 
-// New 创建 SessionManager
+// New creates a SessionManager.
 func New(r *runner.Runner, ws *workspace.Info) *SessionManager {
 	return &SessionManager{
 		Runner: r,
@@ -64,7 +64,7 @@ func New(r *runner.Runner, ws *workspace.Info) *SessionManager {
 	}
 }
 
-// List 执行会话检索与报告输出
+// List discovers sessions and prints the requested report.
 func (m *SessionManager) List(opts SessionOptions) error {
 	rawReport, err := m.collectSessions()
 	if err != nil {
@@ -81,7 +81,7 @@ func (m *SessionManager) List(opts SessionOptions) error {
 		}
 	}
 
-	// 规范化 targetDir 并展开 move_history.json 中的历史路径
+	// Normalize targetDir and expand historical paths from move_history.json.
 	targetDirs := make(map[string]bool)
 	if targetDir != "" {
 		targetDir = normalizeDir(targetDir)
@@ -90,11 +90,11 @@ func (m *SessionManager) List(opts SessionOptions) error {
 		}
 	}
 
-	// 过滤与聚合
+	// Filter and aggregate sessions.
 	queryLower := strings.ToLower(strings.TrimSpace(opts.Query))
 	prodFilter := strings.ToLower(strings.TrimSpace(opts.Product))
 
-	// 目录映射 -> Map[key]DisplaySession
+	// Map directories to grouped DisplaySession entries.
 	dirGroups := make(map[string]map[string]*DisplaySession)
 
 	for _, s := range rawReport.Sessions {
@@ -115,7 +115,7 @@ func (m *SessionManager) List(opts SessionOptions) error {
 		for _, d := range dirs {
 			normD := normalizeDir(d)
 
-			// 若指定了目标工程目录且非 --all，仅展示与目标目录相关的会话
+			// For a specific project without --all, include only sessions associated with its paths.
 			if !opts.AllDirs && targetDir != "" {
 				if !targetDirs[normD] {
 					continue
@@ -123,7 +123,7 @@ func (m *SessionManager) List(opts SessionOptions) error {
 				normD = targetDir
 			}
 
-			// 关键词搜索
+			// Keyword search.
 			if queryLower != "" {
 				matched := strings.Contains(strings.ToLower(normD), queryLower) ||
 					strings.Contains(strings.ToLower(s.Product), queryLower) ||
@@ -257,7 +257,7 @@ func printSessionsOutput(dirGroups map[string]map[string]*DisplaySession, target
 		return nil
 	}
 
-	// 终端人类可读输出
+	// Human-readable terminal output.
 	if !opts.AllDirs && targetDir != "" {
 		group, exists := dirGroups[targetDir]
 		if !exists || len(group) == 0 {
@@ -295,7 +295,7 @@ func printSessionsOutput(dirGroups map[string]map[string]*DisplaySession, target
 		return nil
 	}
 
-	// --all 模式：按目录展示
+	// In --all mode, group output by directory.
 	if len(dirGroups) == 0 {
 		fmt.Println("ℹ️  No local Agent sessions discovered.")
 		return nil
@@ -354,15 +354,15 @@ func printSessionsOutput(dirGroups map[string]map[string]*DisplaySession, target
 
 func sortDisplaySessions(sessList []*DisplaySession) {
 	sort.Slice(sessList, func(i, j int) bool {
-		// 1. 时间逆序：有时间且更新的排在更前面
+		// 1. Newer timestamps first; dated sessions precede undated sessions.
 		if sessList[i].UpdatedAt != sessList[j].UpdatedAt {
 			return sessList[i].UpdatedAt > sessList[j].UpdatedAt
 		}
-		// 2. 时间相同或均无时间：按标题字典序升序
+		// 2. Break equal or missing timestamps by title in ascending lexical order.
 		if sessList[i].Title != sessList[j].Title {
 			return sessList[i].Title < sessList[j].Title
 		}
-		// 3. 辅助降级：Agent 产品名
+		// 3. Use the agent product as a final tie-breaker.
 		return sessList[i].Product < sessList[j].Product
 	})
 }
@@ -379,7 +379,7 @@ func sortJSONSessions(sessList []DisplaySession) {
 	})
 }
 
-// collectSessions 统一探测并调用底层扫描工具或内置收集器
+// collectSessions discovers sessions through collectors or built-in readers.
 func printSessionProgress(msg string) {
 	if fi, err := os.Stderr.Stat(); err == nil && (fi.Mode()&os.ModeCharDevice) != 0 {
 		fmt.Fprintf(os.Stderr, "\r\033[K⏳ %s", msg)
@@ -404,7 +404,7 @@ func (m *SessionManager) collectSessions() (*RawReport, error) {
 		printSessionProgress("Resolving session timestamps...")
 	}
 
-	// 关联并注入会话的最新活跃时间戳 (支持跨 Agent 按时间逆序排序)
+	// Populate last-activity timestamps for chronological ordering across agent products.
 	timeMap := loadSessionTimeMap()
 	for i := range report.Sessions {
 		s := &report.Sessions[i]
@@ -422,7 +422,7 @@ func (m *SessionManager) collectSessions() (*RawReport, error) {
 	return report, nil
 }
 
-// collectNativeSessions 纯 Go 内置轻量级扫描本地各 Agent 会话索引
+// collectNativeSessions scans local agent indexes using lightweight built-in readers.
 func collectNativeSessions() (*RawReport, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -432,7 +432,7 @@ func collectNativeSessions() (*RawReport, error) {
 	report := &RawReport{}
 	recordMap := make(map[string]*RawSession)
 
-	// 1. Codex sessions (通过 ~/.codex/state_*.sqlite 及 session_index.jsonl)
+	// 1. Codex sessions from state databases and session_index.jsonl.
 	printSessionProgress("Loading Codex sessions...")
 	codexHome := os.Getenv("CODEX_HOME")
 	if codexHome == "" {
@@ -463,7 +463,7 @@ func collectNativeSessions() (*RawReport, error) {
 		}
 	}
 
-	// 检查 session_index.jsonl
+	// Check session_index.jsonl.
 	idxFile := filepath.Join(codexHome, "session_index.jsonl")
 	if fi, err := os.Stat(idxFile); err == nil && !fi.IsDir() {
 		f, err := os.Open(idxFile)
@@ -488,11 +488,11 @@ func collectNativeSessions() (*RawReport, error) {
 		}
 	}
 
-	// 2. Antigravity CLI (通过 ~/.gemini/antigravity-cli/conversation_summaries.db)
+	// 2. Antigravity CLI sessions from conversation_summaries.db.
 	printSessionProgress("Loading Antigravity sessions...")
 	agyCLIPath := filepath.Join(home, ".gemini/antigravity-cli/conversation_summaries.db")
 	if fi, err := os.Stat(agyCLIPath); err == nil && !fi.IsDir() {
-		// 使用只读 sqlite3 临时快照查询
+		// Query a temporary SQLite snapshot in read-only mode.
 		out, err := querySQLiteReadOnly(agyCLIPath, "SELECT conversation_id, title, workspace_uris, last_modified_time FROM conversation_summaries")
 		if err == nil {
 			type row struct {
@@ -515,7 +515,7 @@ func collectNativeSessions() (*RawReport, error) {
 		}
 	}
 
-	// 3. Devin CLI (通过 ~/.local/share/devin/cli/sessions.db)
+	// 3. Devin CLI sessions from sessions.db.
 	printSessionProgress("Loading Devin sessions...")
 	devinCLIPath := filepath.Join(home, ".local/share/devin/cli/sessions.db")
 	if fi, err := os.Stat(devinCLIPath); err == nil && !fi.IsDir() {
@@ -609,7 +609,7 @@ func normalizeDir(raw string) string {
 	return dir
 }
 
-// querySQLiteReadOnly 创建临时快照执行 sqlite3 -readonly -json 查询
+// querySQLiteReadOnly creates a temporary snapshot and queries it with sqlite3 -readonly -json.
 func querySQLiteReadOnly(dbPath, sql string) ([]byte, error) {
 	tmpDir, err := os.MkdirTemp("", "am-session-sqlite-*")
 	if err != nil {
@@ -626,7 +626,7 @@ func querySQLiteReadOnly(dbPath, sql string) ([]byte, error) {
 		return nil, err
 	}
 
-	// 复制 wal 文件 (若存在)
+	// Copy the WAL file when present.
 	walPath := dbPath + "-wal"
 	if walData, err := os.ReadFile(walPath); err == nil {
 		_ = os.WriteFile(tmpDB+"-wal", walData, 0600)

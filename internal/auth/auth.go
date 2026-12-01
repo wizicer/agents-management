@@ -27,13 +27,13 @@ func validateNodeName(name string) error {
 	return nil
 }
 
-// AuthManager 提供跨机权限授权、吊销与对照盘点业务
+// AuthManager manages cross-machine SSH grants, revocations, and authorization audits.
 type AuthManager struct {
 	Runner *runner.Runner
 	Cfg    *config.Manager
 }
 
-// RemoteKeyEntry 记录从远端 authorized_keys 中解析出的单条公钥信息
+// RemoteKeyEntry describes a public key parsed from remote authorized_keys.
 type RemoteKeyEntry struct {
 	FromNode    string
 	GrantedAt   string
@@ -42,7 +42,7 @@ type RemoteKeyEntry struct {
 	Fingerprint string
 }
 
-// DiffResult 保存单一节点授权与本地账本的对比结果
+// DiffResult compares a node's authorization state with the local ledger.
 type DiffResult struct {
 	Node        string
 	FromNode    string
@@ -51,7 +51,7 @@ type DiffResult struct {
 	Fingerprint string
 }
 
-// New 创建 AuthManager
+// New creates an AuthManager.
 func New(r *runner.Runner, cfg *config.Manager) *AuthManager {
 	return &AuthManager{
 		Runner: r,
@@ -59,7 +59,7 @@ func New(r *runner.Runner, cfg *config.Manager) *AuthManager {
 	}
 }
 
-// HostConfig 保存解析出的 SSH 目标主机连接属性
+// HostConfig contains resolved SSH connection properties.
 type HostConfig struct {
 	Host     string
 	HostName string
@@ -67,7 +67,7 @@ type HostConfig struct {
 	Port     string
 }
 
-// ParseSSHConfigGOutput 解析 ssh -G 输出中的核心连接属性
+// ParseSSHConfigGOutput extracts connection properties from ssh -G output.
 func ParseSSHConfigGOutput(raw string, defaultHost string) *HostConfig {
 	cfg := &HostConfig{
 		Host:     defaultHost,
@@ -93,7 +93,7 @@ func ParseSSHConfigGOutput(raw string, defaultHost string) *HostConfig {
 	return cfg
 }
 
-// Grant 授予 fromNode 到 toNode 的 SSH 免密访问权限
+// Grant enables key-based SSH access from fromNode to toNode.
 func (a *AuthManager) Grant(fromNode, toNode string, noVerify bool) error {
 	if err := validateNodeName(fromNode); err != nil {
 		return err
@@ -105,11 +105,11 @@ func (a *AuthManager) Grant(fromNode, toNode string, noVerify bool) error {
 		return fmt.Errorf("source node and destination node cannot be identical (%s)", fromNode)
 	}
 
-	// 自动将两台机器登记至受控节点清单
+	// Automatically register both machines in the managed inventory.
 	_ = a.Cfg.AddNode(fromNode)
 	_ = a.Cfg.AddNode(toNode)
 
-	// [1/4] 检查或生成源节点公钥
+	// [1/4] Read or generate the source node's public key.
 	if !a.Runner.Quiet {
 		fmt.Printf("🔑 [1/4] Checking SSH public key on %s...\n", fromNode)
 	}
@@ -129,7 +129,7 @@ func (a *AuthManager) Grant(fromNode, toNode string, noVerify bool) error {
 		}
 	}
 
-	// [2/4] 在源节点上为目标节点建立/校验 SSH Client 别名配置
+	// [2/4] Configure or verify the target's SSH client alias on the source node.
 	if !a.Runner.Quiet {
 		fmt.Printf("⚙️  [2/4] Ensuring SSH client host configuration on %s for %s...\n", fromNode, toNode)
 	}
@@ -137,7 +137,7 @@ func (a *AuthManager) Grant(fromNode, toNode string, noVerify bool) error {
 		return fmt.Errorf("failed to configure SSH client on %s for %s: %w", fromNode, toNode, err)
 	}
 
-	// [3/4] 注入目标节点 authorized_keys
+	// [3/4] Add the public key to the target's authorized_keys.
 	if !a.Runner.Quiet {
 		fmt.Printf("📝 [3/4] Injecting authorized key into %s with tracking tag...\n", toNode)
 	}
@@ -149,12 +149,12 @@ func (a *AuthManager) Grant(fromNode, toNode string, noVerify bool) error {
 		fmt.Printf("   ✅ Injected public key into %s authorized_keys (# am-managed: from=%s)\n", toNode, fromNode)
 	}
 
-	// 登记至本地权威权限账本
+	// Record the grant in the authoritative local authorization ledger.
 	if err := a.Cfg.RecordGrant(fromNode, toNode, keyType, fingerprint); err != nil {
 		fmt.Printf("⚠️  Warning: failed to record grant into local ledger: %v\n", err)
 	}
 
-	// [4/4] 执行闭环探活
+	// [4/4] Verify a direct connection between the nodes.
 	if !noVerify {
 		if !a.Runner.Quiet {
 			fmt.Printf("🔍 [4/4] Verifying direct connectivity from %s to %s...\n", fromNode, toNode)
@@ -186,7 +186,7 @@ func (a *AuthManager) Grant(fromNode, toNode string, noVerify bool) error {
 	return nil
 }
 
-// Revoke 吊销 fromNode 到 toNode 的 SSH 访问权限
+// Revoke removes SSH access from fromNode to toNode.
 func (a *AuthManager) Revoke(fromNode, toNode string) error {
 	if err := validateNodeName(fromNode); err != nil {
 		return err
@@ -211,7 +211,7 @@ func (a *AuthManager) Revoke(fromNode, toNode string) error {
 		fmt.Printf("⚠️  Warning: failed to remove client config on %s: %v\n", fromNode, err)
 	}
 
-	// 同步从本地账本注销
+	// Also remove the grant from the local ledger.
 	if err := a.Cfg.RemoveGrant(fromNode, toNode); err != nil {
 		fmt.Printf("⚠️  Warning: failed to remove grant from local ledger: %v\n", err)
 	}
@@ -222,9 +222,9 @@ func (a *AuthManager) Revoke(fromNode, toNode string) error {
 	return nil
 }
 
-// ListAuth 查询授权状态 (本地模式 / 单机靶向 / 远程轮询对照)
+// ListAuth inspects local, targeted remote, or reconciled authorization state.
 func (a *AuthManager) ListAuth(targetNode string, checkRemote, jsonOutput bool) error {
-	// 模式 1: 单机靶向直接查实际授权
+	// Mode 1: inspect actual authorization on a single node.
 	if targetNode != "" {
 		if err := validateNodeName(targetNode); err != nil {
 			return err
@@ -248,7 +248,7 @@ func (a *AuthManager) ListAuth(targetNode string, checkRemote, jsonOutput bool) 
 		return nil
 	}
 
-	// 模式 2: 默认本地快速版 (读取 auth_ledger.json)
+	// Mode 2: read auth_ledger.json for a fast local report.
 	if !checkRemote {
 		ledger, err := a.Cfg.LoadLedger()
 		if err != nil {
@@ -266,11 +266,11 @@ func (a *AuthManager) ListAuth(targetNode string, checkRemote, jsonOutput bool) 
 		return nil
 	}
 
-	// 模式 3: 远程受控轮询并对照 (Check/Diff)
+	// Mode 3: poll managed nodes and compare remote state with the ledger.
 	return a.checkRemoteDrift(jsonOutput)
 }
 
-// checkRemoteDrift 仅轮询 nodes.json 中的受控机器并与本地账本对照
+// checkRemoteDrift polls only nodes.json entries and compares them with the local ledger.
 func (a *AuthManager) checkRemoteDrift(jsonOutput bool) error {
 	nodes, err := a.Cfg.LoadNodes()
 	if err != nil {
@@ -326,10 +326,10 @@ func (a *AuthManager) checkRemoteDrift(jsonOutput bool) error {
 		}
 	}
 
-	// 对照比对
+	// Compare expected and actual authorization.
 	var diffs []DiffResult
 
-	// 检查期望账本中的条目是否在远端存在
+	// Check whether each expected ledger entry exists remotely.
 	for _, g := range ledger.Grants {
 		actualEntries, ok := remoteMap[g.To]
 		if !ok {
@@ -378,7 +378,7 @@ func (a *AuthManager) checkRemoteDrift(jsonOutput bool) error {
 		}
 	}
 
-	// 检查远端存在但不在本地账本中的非预期条目
+	// Find unexpected remote entries that are absent from the local ledger.
 	for toNode, entries := range remoteMap {
 		for _, act := range entries {
 			expected := false
@@ -416,7 +416,7 @@ func (a *AuthManager) checkRemoteDrift(jsonOutput bool) error {
 	return nil
 }
 
-// ValidKeyTypes 支持的常见标准 SSH 公钥类型前缀
+// ValidKeyTypes lists supported standard SSH public-key prefixes.
 var ValidKeyTypes = map[string]bool{
 	"ssh-ed25519":                        true,
 	"ssh-rsa":                            true,
@@ -428,7 +428,7 @@ var ValidKeyTypes = map[string]bool{
 	"ssh-dss":                            true,
 }
 
-// ExtractAndValidatePublicKey 从命令输出中提取并严格校验有效的单行 SSH 公钥
+// ExtractAndValidatePublicKey extracts and validates a single-line SSH public key.
 func ExtractAndValidatePublicKey(raw string) (string, error) {
 	scanner := bufio.NewScanner(strings.NewReader(raw))
 	for scanner.Scan() {
@@ -438,7 +438,7 @@ func ExtractAndValidatePublicKey(raw string) (string, error) {
 		}
 		fields := strings.Fields(line)
 		if len(fields) >= 2 && ValidKeyTypes[fields[0]] {
-			// 校验第二段是否为合法 Base64 编码
+			// Require valid Base64 in the second field.
 			decoded, err := base64.StdEncoding.DecodeString(fields[1])
 			if err == nil && len(decoded) > 0 {
 				return line, nil
@@ -457,7 +457,7 @@ func ExtractAndValidatePublicKey(raw string) (string, error) {
 	return "", fmt.Errorf("no valid SSH public key found in output (preview: %q)", preview)
 }
 
-// getOrGeneratePublicKey 连入源节点嗅探或静默生成公钥，并返回 (pubKey, isGenerated, err)
+// getOrGeneratePublicKey reads or generates a remote public key and reports whether it is new.
 func (a *AuthManager) getOrGeneratePublicKey(node string) (string, bool, error) {
 	env, err := a.Runner.DetectNodeEnv(node)
 	if err != nil {
@@ -467,8 +467,8 @@ func (a *AuthManager) getOrGeneratePublicKey(node string) (string, bool, error) 
 	var rawOutput string
 
 	if env.IsWindows {
-		// Windows 平台：使用 EncodedCommand 执行 PowerShell 脚本
-		// 优先使用 $env:USERPROFILE，回退使用 $HOME，定位 .ssh\id_*.pub
+		// On Windows, run the PowerShell script through EncodedCommand.
+		// Locate .ssh public keys using USERPROFILE, falling back to HOME.
 		psScript := `
 $userDir = if ($env:USERPROFILE) { $env:USERPROFILE } elseif ($HOME) { $HOME } else { '' }
 if (-not $userDir) { Write-Error "cannot locate user profile path on Windows"; exit 1 }
@@ -505,7 +505,7 @@ if (Test-Path $ed) {
 		}
 		rawOutput = res.Stdout
 	} else {
-		// POSIX 平台
+		// POSIX platform.
 		shCmd := `sh -c '
 			if [ -f ~/.ssh/id_ed25519.pub ]; then
 				echo "STATUS:EXISTING"
@@ -538,7 +538,7 @@ if (Test-Path $ed) {
 	return pubKey, isGenerated, nil
 }
 
-// ResolveLocalSSHConfig 从本地控制端解析目标主机的核心连接属性 (HostName, User, Port)
+// ResolveLocalSSHConfig resolves HostName, User, and Port on the local control machine.
 func (a *AuthManager) ResolveLocalSSHConfig(node string) (*HostConfig, error) {
 	res, err := a.Runner.RunLocal("", "ssh", "-G", node)
 	if err != nil {
@@ -547,7 +547,7 @@ func (a *AuthManager) ResolveLocalSSHConfig(node string) (*HostConfig, error) {
 	return ParseSSHConfigGOutput(res.Stdout, node), nil
 }
 
-// checkHostConfigExists 检查节点上的 ~/.ssh/config 是否已包含对 targetHost 的 Host 规则
+// checkHostConfigExists checks whether a node's SSH configuration defines targetHost.
 func (a *AuthManager) checkHostConfigExists(node, targetHost string, isWindows bool) (bool, error) {
 	if isWindows {
 		psScript := fmt.Sprintf(`
@@ -567,7 +567,7 @@ if (Test-Path $cfgFile) {
 		return strings.Contains(res.Stdout, "EXISTS"), nil
 	}
 
-	// POSIX 平台
+	// POSIX platform.
 	shScript := fmt.Sprintf(`sh -c '
 		if [ -f ~/.ssh/config ]; then
 			if grep -E -i "^[[:space:]]*Host[[:space:]]+.*\<"%s"\>" ~/.ssh/config >/dev/null 2>&1; then
@@ -582,14 +582,14 @@ if (Test-Path $cfgFile) {
 	return strings.Contains(res.Stdout, "EXISTS"), nil
 }
 
-// ensureSSHClientConfig 确保源节点能够解析并直连目标节点名称 (按规范按需创建 ~/.ssh/config 条目)
+// ensureSSHClientConfig provisions an SSH alias so the source can resolve and reach the target.
 func (a *AuthManager) ensureSSHClientConfig(fromNode, toNode string) error {
 	env, err := a.Runner.DetectNodeEnv(fromNode)
 	if err != nil {
 		return err
 	}
 
-	// 1. 检查源端是否已存在该别名
+	// 1. Check whether the alias already exists on the source.
 	exists, err := a.checkHostConfigExists(fromNode, toNode, env.IsWindows)
 	if err != nil {
 		return fmt.Errorf("failed to check existing SSH config on %s: %w", fromNode, err)
@@ -601,13 +601,13 @@ func (a *AuthManager) ensureSSHClientConfig(fromNode, toNode string) error {
 		return nil
 	}
 
-	// 2. 从本地解析目标节点连接属性
+	// 2. Resolve target connection properties locally.
 	targetCfg, err := a.ResolveLocalSSHConfig(toNode)
 	if err != nil {
 		return fmt.Errorf("failed to resolve connection configuration for %s: %w", toNode, err)
 	}
 
-	// 3. 构建规范的 SSH Client 规则块
+	// 3. Build the SSH client configuration block.
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("# am-managed: target=%s\n", toNode))
 	sb.WriteString(fmt.Sprintf("Host %s\n", toNode))
@@ -627,7 +627,7 @@ func (a *AuthManager) ensureSSHClientConfig(fromNode, toNode string) error {
 		}
 	}
 
-	// 4. 追加写入源节点 ~/.ssh/config
+	// 4. Append the block to the source node's SSH configuration.
 	if env.IsWindows {
 		psScript := fmt.Sprintf(`
 $userDir = if ($env:USERPROFILE) { $env:USERPROFILE } elseif ($HOME) { $HOME } else { '' }
@@ -660,7 +660,7 @@ if (-not $content -or $content -notmatch $targetPattern) {
 	return err
 }
 
-// removeSSHClientConfig 从源节点的 ~/.ssh/config 中清理指定目标的受控规则块
+// removeSSHClientConfig removes the managed target block from the source's SSH configuration.
 func (a *AuthManager) removeSSHClientConfig(fromNode, toNode string) error {
 	if err := validateNodeName(toNode); err != nil {
 		return err
@@ -707,7 +707,7 @@ if (Test-Path $cfgFile) {
 		return err
 	}
 
-	// POSIX 平台：完整过滤 am-managed: target=toNode 块及紧跟的 Host 规则和缩进属性
+	// On POSIX, remove the entire managed target block, including its Host and indented settings.
 	shScript := fmt.Sprintf(`if [ -f ~/.ssh/config ]; then awk -v target='%s' '
 		BEGIN { in_target = 0 }
 		$0 ~ "^[[:space:]]*# am-managed:[[:space:]]*target=" target "([[:space:]]|$)" {
@@ -733,9 +733,9 @@ if (Test-Path $cfgFile) {
 	return err
 }
 
-// injectAuthorizedKey 向目标节点追加授权公钥 (附带 am-managed 标签)
+// injectAuthorizedKey appends a public key with an am-managed tag on the target.
 func (a *AuthManager) injectAuthorizedKey(toNode, fromNode, pubKey string) error {
-	// 校验公钥合法性
+	// Validate the public key.
 	cleanPubKey, err := ExtractAndValidatePublicKey(pubKey)
 	if err != nil {
 		return fmt.Errorf("cannot inject invalid public key: %w", err)
@@ -752,7 +752,7 @@ func (a *AuthManager) injectAuthorizedKey(toNode, fromNode, pubKey string) error
 	keyBase64 := parts[1]
 
 	if env.IsWindows {
-		// Windows: 考虑当前用户 .ssh\authorized_keys 与管理员组 administrators_authorized_keys
+		// On Windows, support both the user's authorized_keys and the administrators group file.
 		psScript := fmt.Sprintf(`
 $userDir = if ($env:USERPROFILE) { $env:USERPROFILE } elseif ($HOME) { $HOME } else { '' }
 $targets = @()
@@ -788,7 +788,7 @@ foreach ($file in $targets) {
 		return nil
 	}
 
-	// POSIX: 追加并校准 chmod 600
+	// On POSIX, append the entry and enforce mode 600.
 	shScript := fmt.Sprintf(`sh -c '
 		mkdir -p ~/.ssh && chmod 700 ~/.ssh;
 		touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys;
@@ -803,7 +803,7 @@ foreach ($file in $targets) {
 	return nil
 }
 
-// removeAuthorizedKey 精准从目标机 authorized_keys 中剔除属于 fromNode 的条目
+// removeAuthorizedKey removes only target entries associated with fromNode.
 func (a *AuthManager) removeAuthorizedKey(toNode, fromNode string) error {
 	if err := validateNodeName(fromNode); err != nil {
 		return err
@@ -857,7 +857,7 @@ foreach ($file in $targets) {
 		return nil
 	}
 
-	// POSIX: 精准过滤 am-managed: from=fromNode 标签与随后的公钥行
+	// On POSIX, remove the exact managed source tag and its following public-key line.
 	shScript := fmt.Sprintf(`if [ -f ~/.ssh/authorized_keys ]; then awk -v from='%s' '
 		BEGIN { in_target = 0 }
 		$0 ~ "^[[:space:]]*# am-managed:[[:space:]]*from=" from "([[:space:]]|$)" {
@@ -883,7 +883,7 @@ foreach ($file in $targets) {
 	return nil
 }
 
-// verifyDirectConnection 从 fromNode 直连 toNode 测试免密有效性
+// verifyDirectConnection tests key-based access directly from fromNode to toNode.
 func (a *AuthManager) verifyDirectConnection(fromNode, toNode string) error {
 	probeCmd := fmt.Sprintf("ssh -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new %s \"echo ok\"", toNode)
 	res, err := a.Runner.RunSSH(fromNode, probeCmd)
@@ -896,7 +896,7 @@ func (a *AuthManager) verifyDirectConnection(fromNode, toNode string) error {
 	return nil
 }
 
-// fetchRemoteManagedKeys 读取单个远程节点上属于 am-managed 的授权公钥列表
+// fetchRemoteManagedKeys reads a remote node's am-managed authorization entries.
 func (a *AuthManager) fetchRemoteManagedKeys(node string) ([]RemoteKeyEntry, error) {
 	env, err := a.Runner.DetectNodeEnv(node)
 	if err != nil {
@@ -954,13 +954,13 @@ func parseManagedAuthorizedKeys(raw string) []RemoteKeyEntry {
 			continue
 		}
 
-		// 公钥行
+		// Public-key line.
 		if lastTag != "" && (strings.HasPrefix(line, "ssh-") || strings.HasPrefix(line, "ecdsa-") || strings.HasPrefix(line, "sk-")) {
 			fromNode := extractTagParam(lastTag, "from")
 			grantedAt := extractTagParam(lastTag, "granted_at")
 			keyType, fingerprint := parseKeyMeta(line)
 
-			// 避免 Windows user auth 和 admin auth 重复包含相同公钥
+			// Deduplicate keys that appear in both Windows user and administrator authorization files.
 			keyID := fromNode + ":" + fingerprint
 			if !seenKey[keyID] {
 				seenKey[keyID] = true

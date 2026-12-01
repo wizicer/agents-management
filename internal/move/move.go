@@ -17,13 +17,13 @@ import (
 	"agents_management/internal/workspace"
 )
 
-// Options 定义 am move 命令的执行参数
+// Options configures am move.
 type Options struct {
-	Target string   // 目标路径 (相对于 Works/、相对于当前目录或绝对路径)
-	Nodes  []string // 可选指定节点子集 (为空则覆盖所有关联节点)
-	Force  bool     // -f/--force: 允许在有关联节点离线时继续移动本地与在线节点
-	DryRun bool     // --dry-run: 仅预览计划，不执行实际移动
-	Yes    bool     // -y/--yes: 跳过交互式确认
+	Target string   // Destination relative to Works, relative to the current directory, or absolute.
+	Nodes  []string // Optional node subset; include all associated nodes when empty.
+	Force  bool     // --force allows moving local and online copies when associated nodes are offline.
+	DryRun bool     // --dry-run previews the plan without moving files.
+	Yes    bool     // --yes skips interactive confirmation.
 }
 
 type remoteNodePlan struct {
@@ -46,7 +46,7 @@ type rollbackAction struct {
 	CaseOnly  bool
 }
 
-// ResolveTargetRelPath 将用户输入的目标路径规范化为相对于 Works 根目录的 POSIX 相对路径
+// ResolveTargetRelPath normalizes a destination into a POSIX path relative to the Works root.
 func ResolveTargetRelPath(worksRoot, currentRepoRoot, rawTarget string) (string, error) {
 	trimmed := strings.TrimSpace(rawTarget)
 	if trimmed == "" {
@@ -78,7 +78,7 @@ func ResolveTargetRelPath(worksRoot, currentRepoRoot, rawTarget string) (string,
 	return filepath.ToSlash(rel), nil
 }
 
-// Execute 执行工作区跨机重定位 (am move)
+// Execute relocates a workspace across machines.
 func Execute(r *runner.Runner, cfg *config.Manager, ws *workspace.Info, opts Options) error {
 	worksRoot, err := workspace.GetWorksRoot()
 	if err != nil {
@@ -107,14 +107,14 @@ func Execute(r *runner.Runner, cfg *config.Manager, ws *workspace.Info, opts Opt
 	newLocalPath := filepath.Join(worksRoot, filepath.FromSlash(newRel))
 	caseOnly := strings.EqualFold(oldRel, newRel)
 
-	// 1. 本地目标碰撞检查
+	// 1. Check for a local destination collision.
 	if !caseOnly {
 		if _, err := os.Stat(newLocalPath); err == nil {
 			return fmt.Errorf("target local directory already exists: %s", newLocalPath)
 		}
 	}
 
-	// 2. 解析关联对端节点列表
+	// 2. Resolve the associated counterpart nodes.
 	targetNodes := opts.Nodes
 	if len(targetNodes) == 0 {
 		nodes, err := cfg.GetWorkspaceNodes(oldRel)
@@ -124,7 +124,7 @@ func Execute(r *runner.Runner, cfg *config.Manager, ws *workspace.Info, opts Opt
 		targetNodes = nodes
 	}
 
-	// 3. 远端预检 (连通性、目标冲突、.bare 状态、Git 分叉)
+	// 3. Check remote connectivity, destination collisions, bare repositories, and divergence.
 	comp := compare.New(r, ws, cfg)
 	plans := make([]remoteNodePlan, 0, len(targetNodes))
 	var offlineNodes []string
@@ -165,12 +165,12 @@ func Execute(r *runner.Runner, cfg *config.Manager, ws *workspace.Info, opts Opt
 		plan.HasOldBare = probe.hasOldBare
 		plan.HasNewBare = probe.hasNewBare
 
-		// 目标工作区目录若已存在，硬拦截
+		// Reject an existing destination workspace directory.
 		if !caseOnly && plan.HasNewWT {
 			return fmt.Errorf("target directory already exists on node %q: %s", node, newWT)
 		}
 
-		// .bare 已存在不盲目拦截 (evac 后本就会保留 .bare)
+		// An existing bare repository is allowed because evacuation deliberately preserves it.
 		if !caseOnly && plan.HasNewBare {
 			if plan.HasOldBare {
 				bareWarnings = append(bareWarnings, fmt.Sprintf("node %s already has both old (%s) and target (%s) .bare repositories; target .bare will be kept as-is", node, oldBare, newBare))
@@ -179,7 +179,7 @@ func Execute(r *runner.Runner, cfg *config.Manager, ws *workspace.Info, opts Opt
 			}
 		}
 
-		// 若本机和远端均存在工作区且为 Git 仓库，拦截 Diverged 状态
+		// Reject diverged histories when both local and remote workspaces are Git repositories.
 		if ws.IsGitRepo && plan.HasOldWT {
 			res := comp.CompareNode(node)
 			if res != nil && res.Git != nil && res.Git.CommitStatus == "diverged" {
@@ -195,7 +195,7 @@ func Execute(r *runner.Runner, cfg *config.Manager, ws *workspace.Info, opts Opt
 			strings.Join(offlineNodes, ", "))
 	}
 
-	// 4. 打印迁移计划
+	// 4. Print the relocation plan.
 	fmt.Printf("🚚 Workspace Relocation Plan (am move)\n")
 	fmt.Printf("   From: %s\n", ui.Cyan(oldRel))
 	fmt.Printf("   To:   %s\n", ui.Green(newRel))
@@ -222,7 +222,7 @@ func Execute(r *runner.Runner, cfg *config.Manager, ws *workspace.Info, opts Opt
 		}
 	}
 
-	// 5. 执行在线远端迁移 (带逆向回滚栈)
+	// 5. Move online remote copies, recording reverse operations for rollback.
 	var rollbackStack []rollbackAction
 	rollbackAll := func() {
 		for i := len(rollbackStack) - 1; i >= 0; i-- {
@@ -262,13 +262,13 @@ func Execute(r *runner.Runner, cfg *config.Manager, ws *workspace.Info, opts Opt
 		}
 	}
 
-	// 6. 执行本地目录移动
+	// 6. Move the local directory.
 	if err := localRenamePath(oldLocalPath, newLocalPath, caseOnly); err != nil {
 		rollbackAll()
 		return fmt.Errorf("failed to move local directory: %w", err)
 	}
 
-	// 7. 落盘配置与 move_history.json (无条件记录)
+	// 7. Save settings and always record the move in move_history.json.
 	if err := cfg.RenameWorkspaceSettings(oldRel, newRel); err != nil {
 		fmt.Fprintf(os.Stderr, "⚠️  Warning: moved directories, but failed to update settings.json: %v\n", err)
 	}
@@ -287,7 +287,7 @@ func Execute(r *runner.Runner, cfg *config.Manager, ws *workspace.Info, opts Opt
 	return nil
 }
 
-// ReconcileRemoteNode 将仍停留在历史路径 oldRel 的远端工作区与 .bare 补迁至 currentRel
+// ReconcileRemoteNode moves a remote workspace and bare repository from a historical path to currentRel.
 func ReconcileRemoteNode(r *runner.Runner, env *runner.NodeEnv, node, oldRel, currentRel string) error {
 	oldWT := remoteWorkDir(env, oldRel)
 	newWT := remoteWorkDir(env, currentRel)
@@ -355,7 +355,7 @@ type remoteProbeResult struct {
 	hasNewBare bool
 }
 
-// probeRemotePaths 在单次 SSH 调用中同时探测远端连通性与 4 个路径存在性，避免缓存导致离线节点被误判为在线
+// probeRemotePaths checks connectivity and four paths in one SSH call, bypassing stale online-state caches.
 func probeRemotePaths(r *runner.Runner, node string, isWindows bool, oldWT, newWT, oldBare, newBare string) (remoteProbeResult, error) {
 	var out remoteProbeResult
 	if isWindows {
@@ -400,7 +400,7 @@ func probeRemotePaths(r *runner.Runner, node string, isWindows bool, oldWT, newW
 	return out, nil
 }
 
-// RemotePathExists 对外暴露远端路径探测（供 syncer 识别旧路径远端复用）
+// RemotePathExists exposes remote path probing for historical-path reconciliation in syncer.
 func RemotePathExists(r *runner.Runner, node string, isWindows bool, remotePath string) bool {
 	ok, err := remotePathExistsStrict(r, node, isWindows, remotePath)
 	return err == nil && ok

@@ -81,25 +81,25 @@ func TestParseRemoteFileList(t *testing.T) {
 func TestFilterFilesByPaths(t *testing.T) {
 	files := []string{"ref/a.pdf", "ref/b.pdf", "doc/readme.md", "main.go"}
 
-	// 1. 全量 (.)
+	// 1. Select the entire workspace with ".".
 	f1 := FilterFilesByPaths(files, []string{"."})
 	if len(f1) != 4 {
 		t.Errorf("expected 4 files for '.', got %d", len(f1))
 	}
 
-	// 2. 指定单个目录
+	// 2. Select one directory.
 	f2 := FilterFilesByPaths(files, []string{"ref"})
 	if len(f2) != 2 || f2[0] != "ref/a.pdf" {
 		t.Errorf("expected 2 ref files, got %v", f2)
 	}
 
-	// 3. 指定多个路径
+	// 3. Select multiple paths.
 	f3 := FilterFilesByPaths(files, []string{"doc/readme.md", "main.go"})
 	if len(f3) != 2 {
 		t.Errorf("expected 2 files, got %v", f3)
 	}
 
-	// 4. 空路径列表返回全量
+	// 4. An empty path list selects everything.
 	f4 := FilterFilesByPaths(files, nil)
 	if len(f4) != 4 {
 		t.Errorf("expected 4 files for nil paths, got %d", len(f4))
@@ -116,19 +116,19 @@ func TestFilterFilesByPaths_Wildcards(t *testing.T) {
 		"src/main.go",
 	}
 
-	// 1. 递归通配符 *.zip (匹配所有 zip)
+	// 1. Match all ZIP files recursively with *.zip.
 	f1 := FilterFilesByPaths(files, []string{"*.zip"})
 	if len(f1) != 3 {
 		t.Fatalf("expected 3 zip files, got %d: %v", len(f1), f1)
 	}
 
-	// 2. 指定子目录通配符 data/*.zip
+	// 2. Restrict a wildcard to data/*.zip.
 	f2 := FilterFilesByPaths(files, []string{"data/*.zip"})
 	if len(f2) != 1 || f2[0] != "data/dump.zip" {
 		t.Fatalf("expected 1 data zip file, got %v", f2)
 	}
 
-	// 3. 多模式通配符 (*.png, *.json)
+	// 3. Combine multiple wildcard patterns.
 	f3 := FilterFilesByPaths(files, []string{"*.png", "*.json"})
 	if len(f3) != 2 {
 		t.Fatalf("expected 2 files for png and json, got %d: %v", len(f3), f3)

@@ -41,7 +41,7 @@ type shelfTUI struct {
 	StatusErr     bool
 }
 
-// RunTUI 启动 am shelf 交互式终端界面
+// RunTUI starts the interactive shelf manager.
 func (m *Manager) RunTUI(allRepos bool, treeThreshold int) error {
 	restore, err := enableRawMode()
 	if err != nil {
@@ -79,7 +79,7 @@ func (m *Manager) RunTUI(allRepos bool, treeThreshold int) error {
 		return err
 	}
 
-	// 若当前在工作区内且架子上暂无本仓库条目，默认切到 Scan 视图方便直接上架
+	// Default to Scan when inside a workspace with no shelved items.
 	if len(t.Items) == 0 && len(t.Candidates) > 0 {
 		t.Tab = tuiTabScan
 		t.rebuildRows()
@@ -455,7 +455,7 @@ func (t *shelfTUI) handleQuickLook() {
 		}
 		pid := cmd.Process.Pid
 		go func() {
-			// qlmanage 为无 Bundle CLI，启动后需通过 System Events 主动置前并获取焦点
+			// qlmanage is not an app bundle; use System Events to bring its preview forward and focus it.
 			osaScript := fmt.Sprintf(`repeat 15 times
 	try
 		tell application "System Events"

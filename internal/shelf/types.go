@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// ItemType 表示架上交付物的固定类型（对应 shelf 根目录下的 3 个固定子目录）
+// ItemType identifies the three deliverable types and their shelf subdirectories.
 type ItemType string
 
 const (
@@ -18,7 +18,7 @@ const (
 	TypeSite ItemType = "site"
 )
 
-// ShelfItem 记录一条已上架交付物与本地仓库源的映射及哈希
+// ShelfItem records a deliverable's source mapping and content hash.
 type ShelfItem struct {
 	Name          string   `json:"name"`
 	Type          ItemType `json:"type"`
@@ -31,12 +31,12 @@ type ShelfItem struct {
 	UpdatedAt     string   `json:"updated_at"`
 }
 
-// ShelfIndex 对应 ~/.config/agents-management/shelf.json
+// ShelfIndex represents shelf.json.
 type ShelfIndex struct {
 	Items []ShelfItem `json:"items"`
 }
 
-// ValidateShelfName 校验上架名称：禁止路径分隔符、控制字符与非法文件名字符
+// ValidateShelfName rejects separators, control characters, and invalid filename characters.
 func ValidateShelfName(name string) (string, error) {
 	trimmed := strings.TrimSpace(name)
 	if trimmed == "" {
@@ -53,7 +53,7 @@ func ValidateShelfName(name string) (string, error) {
 	return trimmed, nil
 }
 
-// BuildShelfRelPath 根据类型和名称生成规范化的架上相对路径
+// BuildShelfRelPath builds a normalized shelf-relative path from an item type and name.
 func BuildShelfRelPath(t ItemType, name string) (string, error) {
 	cleanName, err := ValidateShelfName(name)
 	if err != nil {
@@ -74,7 +74,7 @@ func BuildShelfRelPath(t ItemType, name string) (string, error) {
 	}
 }
 
-// NormalizeBaseName 去掉可能自带的扩展名，得到规范的 ShelfItem.Name
+// NormalizeBaseName removes an existing extension to obtain a canonical ShelfItem.Name.
 func NormalizeBaseName(t ItemType, rawName string) (string, error) {
 	clean, err := ValidateShelfName(rawName)
 	if err != nil {
@@ -92,7 +92,7 @@ func NormalizeBaseName(t ItemType, rawName string) (string, error) {
 	}
 }
 
-// DefaultShelfName 根据源文件/目录与仓库名推导默认上架名称
+// DefaultShelfName derives a name from the source and repository.
 func DefaultShelfName(repoRelPath, sourceRelPath string, t ItemType) string {
 	base := cleanBaseWithoutExt(sourceRelPath, t)
 	low := strings.ToLower(base)
@@ -106,7 +106,7 @@ func DefaultShelfName(repoRelPath, sourceRelPath string, t ItemType) string {
 	return base
 }
 
-// SuggestShelfNames 为 TUI 上架生成去重后的候选名称列表：默认名、仓库内相对路径、带仓库名、带完整路径名
+// SuggestShelfNames returns distinct default, relative-path, repository-prefixed, and full-path names.
 func SuggestShelfNames(repoRelPath, sourceRelPath string, t ItemType) []string {
 	base := cleanBaseWithoutExt(sourceRelPath, t)
 	repoBase := filepath.Base(filepath.FromSlash(repoRelPath))
@@ -124,7 +124,7 @@ func SuggestShelfNames(repoRelPath, sourceRelPath string, t ItemType) []string {
 		rawCandidates = append(rawCandidates, inRepoRel)
 	}
 
-	// 若末尾是 dist 或 index（如 slides/week1/dist、slides/week1/index.html），额外提供去掉末尾 dist/index 的推荐名
+	// Also suggest names without a trailing dist directory or index filename.
 	if strings.EqualFold(base, "dist") || strings.EqualFold(base, "index") {
 		parentInRepo := strings.Trim(filepath.ToSlash(filepath.Dir(filepath.FromSlash(sourceRelPath))), "./")
 		parentInRepoUnderscore := strings.ReplaceAll(parentInRepo, "/", "_")
@@ -150,7 +150,7 @@ func SuggestShelfNames(repoRelPath, sourceRelPath string, t ItemType) []string {
 		}
 	}
 
-	// 完整路径形式：将 repo_rel_path 与 source_rel_path 中的 '/' 转为 '_'
+	// For full-path names, replace slashes in repository and source paths with underscores.
 	fullJoined := strings.Trim(filepath.ToSlash(repoRelPath)+"/"+srcNoExt, "/")
 	fullJoined = strings.ReplaceAll(fullJoined, "/", "_")
 	if fullJoined != "" {
@@ -192,7 +192,7 @@ func shelfIndexPath() (string, error) {
 	return filepath.Join(home, ".config", "agents-management", "shelf.json"), nil
 }
 
-// LoadIndex 读取 ~/.config/agents-management/shelf.json
+// LoadIndex reads shelf.json.
 func LoadIndex() (*ShelfIndex, error) {
 	path, err := shelfIndexPath()
 	if err != nil {
@@ -215,7 +215,7 @@ func LoadIndex() (*ShelfIndex, error) {
 	return &idx, nil
 }
 
-// SaveIndex 将 shelf.json 写回磁盘
+// SaveIndex writes shelf.json.
 func SaveIndex(idx *ShelfIndex) error {
 	path, err := shelfIndexPath()
 	if err != nil {
@@ -231,7 +231,7 @@ func SaveIndex(idx *ShelfIndex) error {
 	return os.WriteFile(path, data, 0644)
 }
 
-// RenameRepoRelPath 在 am move 迁移仓库路径后，同步更新 shelf.json 中的 repo_rel_path
+// RenameRepoRelPath updates shelf.json repository paths after am move.
 func RenameRepoRelPath(oldRel, newRel string) (int, error) {
 	oldKey := filepath.ToSlash(strings.TrimSpace(oldRel))
 	newKey := filepath.ToSlash(strings.TrimSpace(newRel))

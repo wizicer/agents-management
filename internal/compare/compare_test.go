@@ -267,7 +267,7 @@ func TestJSONOutputSerialization(t *testing.T) {
 }
 
 func TestCompareCollectDifferences(t *testing.T) {
-	// 1. 完全一致时: 无任何差异标记
+	// 1. Matching states produce no difference markers.
 	resSync := &NodeCompareResult{
 		WorkspaceExists: true,
 		Git: &GitComparison{
@@ -283,7 +283,7 @@ func TestCompareCollectDifferences(t *testing.T) {
 		t.Errorf("expected 0 differences for synchronized result, got %d: %v", len(diffs), diffs)
 	}
 
-	// 2. 分支不一致、Ahead、Dirty
+	// 2. Branch mismatch, ahead commits, and a dirty working tree.
 	resDiff := &NodeCompareResult{
 		WorkspaceExists: true,
 		RemoteOS:        "windows",

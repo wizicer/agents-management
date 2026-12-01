@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// tuiRow 表示 Shelf / Scan 视图中的一行（可能是可展开分组节点，也可能是具体文件条目）
+// tuiRow describes an expandable group or deliverable row in Shelf and Scan views.
 type tuiRow struct {
 	IsGroup   bool
 	GroupID   string
@@ -18,7 +18,7 @@ type tuiRow struct {
 	Candidate *ScanCandidate
 }
 
-// isHiddenPath 判断路径中是否包含以 '.' 开头的隐藏文件或隐藏目录
+// isHiddenPath checks for hidden path components beginning with a dot.
 func isHiddenPath(p string) bool {
 	norm := filepath.ToSlash(strings.TrimSpace(p))
 	if norm == "" {
@@ -151,7 +151,7 @@ func buildShelfRepoGroups(items []ShelfItem, prefix string, depth int, expanded 
 	}
 	sort.Strings(repos)
 
-	// 若该分类下仅有一个仓库，直接展示文件条目避免多余嵌套
+	// Show items directly when a category has only one repository to avoid redundant nesting.
 	if len(repos) <= 1 {
 		rows := make([]tuiRow, 0, len(items))
 		for i := range items {

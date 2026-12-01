@@ -154,7 +154,7 @@ func TestForcePullBlockedWhenLocalDirty(t *testing.T) {
 	_, _ = r.RunLocal(repoDir, "git", "add", "file.txt")
 	_, _ = r.RunLocal(repoDir, "git", "commit", "-m", "init")
 
-	// 制造本地已跟踪文件的未提交改动
+	// Create an uncommitted change in a local tracked file.
 	_ = os.WriteFile(filepath.Join(repoDir, "file.txt"), []byte("v2-dirty\n"), 0644)
 
 	s := New(r, &workspace.Info{

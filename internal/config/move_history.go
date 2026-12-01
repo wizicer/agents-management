@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// MoveRecord 记录一次工作区路径迁移事件 (存于 ~/.config/agents-management/move_history.json)
+// MoveRecord records a workspace relocation in move_history.json.
 type MoveRecord struct {
 	From    string `json:"from"`
 	To      string `json:"to"`
@@ -50,7 +50,7 @@ func (m *Manager) saveMoveHistoryUnlocked(records []MoveRecord) error {
 	return writeFileAtomic(m.moveHistoryFilePath(), data, 0644)
 }
 
-// RecordMove 无条件追加一条工作区迁移记录到 move_history.json
+// RecordMove unconditionally appends a workspace relocation record.
 func (m *Manager) RecordMove(fromRel, toRel string) error {
 	from := filepath.ToSlash(strings.TrimSpace(fromRel))
 	to := filepath.ToSlash(strings.TrimSpace(toRel))
@@ -74,14 +74,14 @@ func (m *Manager) RecordMove(fromRel, toRel string) error {
 	return m.saveMoveHistoryUnlocked(records)
 }
 
-// ListMoveHistory 返回所有历史移动记录
+// ListMoveHistory returns all recorded moves.
 func (m *Manager) ListMoveHistory() ([]MoveRecord, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.loadMoveHistoryUnlocked()
 }
 
-// ResolveMovedTarget 给定历史路径 fromRel，顺着迁移链 (A -> B -> C) 解析出最终目标路径
+// ResolveMovedTarget follows a relocation chain from a historical path to its final target.
 func (m *Manager) ResolveMovedTarget(fromRel string) (string, []MoveRecord, bool, error) {
 	records, err := m.ListMoveHistory()
 	if err != nil {
@@ -101,7 +101,7 @@ func (m *Manager) ResolveMovedTarget(fromRel string) (string, []MoveRecord, bool
 		if r.From == curr {
 			chain = append(chain, r)
 			if visited[r.To] {
-				// 出现环路（例如用户曾移回原路径），允许按时间顺序继续或停止防死循环
+				// Handle moves back to earlier paths chronologically without looping indefinitely.
 				curr = r.To
 				idx++
 				continue
@@ -118,8 +118,8 @@ func (m *Manager) ResolveMovedTarget(fromRel string) (string, []MoveRecord, bool
 	return curr, chain, true, nil
 }
 
-// FindHistoricalPathsFor 给定当前路径 currentRel，反向查找所有最终迁移到此路径的历史记录（按最近优先）
-// 用于在远端找不到 currentRel 时，识别远端是否仍停留在过去的旧路径上
+// FindHistoricalPathsFor finds paths that eventually moved to currentRel, newest first.
+// Use these paths to locate a remote workspace still at a historical location.
 func (m *Manager) FindHistoricalPathsFor(currentRel string) ([]MoveRecord, error) {
 	records, err := m.ListMoveHistory()
 	if err != nil {
@@ -131,7 +131,7 @@ func (m *Manager) FindHistoricalPathsFor(currentRel string) ([]MoveRecord, error
 		return nil, nil
 	}
 
-	// 逆序回溯：如果 rec.To == 当前关注的集合，则 rec.From 也是有效历史前驱
+	// Walk backward: a record whose destination is known adds its source as a predecessor.
 	targets := map[string]bool{target: true}
 	seenFrom := make(map[string]bool)
 	var ancestors []MoveRecord
@@ -150,7 +150,7 @@ func (m *Manager) FindHistoricalPathsFor(currentRel string) ([]MoveRecord, error
 	return ancestors, nil
 }
 
-// RenameWorkspaceSettings 将 settings.json 中旧工作区 Key 下的配置迁移到新工作区 Key
+// RenameWorkspaceSettings migrates settings from an old workspace key to a new one.
 func (m *Manager) RenameWorkspaceSettings(oldRel, newRel string) error {
 	oldKey := filepath.ToSlash(strings.TrimSpace(oldRel))
 	newKey := filepath.ToSlash(strings.TrimSpace(newRel))

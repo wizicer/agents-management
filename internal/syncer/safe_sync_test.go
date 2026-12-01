@@ -12,7 +12,7 @@ import (
 )
 
 func TestEvaluateSyncDecision_ColdStart(t *testing.T) {
-	// 1. 冷启动且本地 Clean
+	// 1. Cold start with a clean local workspace.
 	resClean := &compare.NodeCompareResult{
 		Node:            "node-a",
 		WorkspaceExists: false,
@@ -31,7 +31,7 @@ func TestEvaluateSyncDecision_ColdStart(t *testing.T) {
 		t.Fatalf("expected SyncActionColdPush and branch main, got %s, %s", action, branch)
 	}
 
-	// 2. 冷启动且本地 Dirty
+	// 2. Cold start with a dirty local workspace.
 	resDirty := &compare.NodeCompareResult{
 		Node:            "node-a",
 		WorkspaceExists: false,
@@ -50,7 +50,7 @@ func TestEvaluateSyncDecision_ColdStart(t *testing.T) {
 }
 
 func TestEvaluateSyncDecision_BranchMismatch(t *testing.T) {
-	// 远端分支与本地不一致
+	// Remote and local branches differ.
 	res := &compare.NodeCompareResult{
 		Node:            "node-a",
 		WorkspaceExists: true,
@@ -71,7 +71,7 @@ func TestEvaluateSyncDecision_BranchMismatch(t *testing.T) {
 		t.Fatalf("expected branch mismatch error, got %v", err)
 	}
 
-	// 用户指定分支与本地活动分支不一致
+	// The requested branch differs from the local checkout.
 	resMatch := &compare.NodeCompareResult{
 		Node:            "node-a",
 		WorkspaceExists: true,
@@ -94,7 +94,7 @@ func TestEvaluateSyncDecision_BranchMismatch(t *testing.T) {
 }
 
 func TestEvaluateSyncDecision_DirtyTree(t *testing.T) {
-	// 1. 本地 Dirty
+	// 1. Dirty local workspace.
 	resLocalDirty := &compare.NodeCompareResult{
 		Node:            "node-a",
 		WorkspaceExists: true,
@@ -116,7 +116,7 @@ func TestEvaluateSyncDecision_DirtyTree(t *testing.T) {
 		t.Fatalf("expected local dirty error, got %v", err)
 	}
 
-	// 2. 远端 Dirty
+	// 2. Dirty remote workspace.
 	resRemoteDirty := &compare.NodeCompareResult{
 		Node:            "node-a",
 		WorkspaceExists: true,
@@ -191,7 +191,7 @@ func TestEvaluateSyncDecision_DivergenceProtection(t *testing.T) {
 }
 
 func TestEvaluateSyncDecision_SafeActions(t *testing.T) {
-	// 1. 已同步 (in_sync)
+	// 1. Already synchronized.
 	resInSync := &compare.NodeCompareResult{
 		Node:            "node-a",
 		WorkspaceExists: true,
@@ -222,7 +222,7 @@ func TestEvaluateSyncDecision_SafeActions(t *testing.T) {
 		t.Fatalf("expected SyncActionNone, got %s", action)
 	}
 
-	// 2. 本地落后远端 (behind): 应该安全 pull
+	// 2. Local is behind the remote and should pull safely.
 	resBehind := &compare.NodeCompareResult{
 		Node:            "node-a",
 		WorkspaceExists: true,
@@ -249,7 +249,7 @@ func TestEvaluateSyncDecision_SafeActions(t *testing.T) {
 		t.Fatalf("expected SyncActionPull, got %s", action)
 	}
 
-	// 3. 本地领先远端 (ahead): 应该安全 push
+	// 3. Local is ahead of the remote and should push safely.
 	resAhead := &compare.NodeCompareResult{
 		Node:            "node-a",
 		WorkspaceExists: true,

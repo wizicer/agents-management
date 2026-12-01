@@ -36,7 +36,7 @@ func TestArchiveTUIModelFilterAndRestoreGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 归档 repoA 和 repoB
+	// Archive repoA and repoB.
 	mgrA := New(runner.New(false, true), &workspace.Info{RepoRoot: repoA, RelPath: "1-app/alpha", Branch: "main", IsGitRepo: true}, cfg)
 	if err := mgrA.Archive(ArchiveOptions{Force: true, Purge: true, WithIgnored: true}); err != nil {
 		t.Fatalf("archive A failed: %v", err)
@@ -58,14 +58,14 @@ func TestArchiveTUIModelFilterAndRestoreGuard(t *testing.T) {
 		t.Fatalf("expected 2 archived repos, got %d", len(model.Repos))
 	}
 
-	// 测试过滤
+	// Test filtering.
 	model.FilterQuery = "beta"
 	model.applyFilter()
 	if len(model.FilteredIdx) != 1 || model.currentRepo().RelPath != "2-scripts/beta" {
 		t.Fatalf("expected filter 'beta' to match 2-scripts/beta")
 	}
 
-	// 测试本地非空时严格禁止恢复
+	// Reject restoration into a non-empty local directory.
 	if err := os.WriteFile(filepath.Join(repoB, "blocker.txt"), []byte("x"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestArchiveTUIModelFilterAndRestoreGuard(t *testing.T) {
 		t.Fatalf("expected non-empty error status, got: %q", model.StatusMessage)
 	}
 
-	// 清空 blocker 后允许恢复
+	// Allow restoration after removing the blocker.
 	_ = os.Remove(filepath.Join(repoB, "blocker.txt"))
 	model.StatusMessage = ""
 	model.StatusIsError = false

@@ -15,14 +15,14 @@ import (
 	"agents_management/internal/untracked"
 )
 
-// SafeSyncOptions 定义双向安全同步选项
+// SafeSyncOptions configures safe bidirectional synchronization.
 type SafeSyncOptions struct {
 	Branch string
 	DryRun bool
-	Quiet  bool // 静默 pre-flight 检查提示 (用于 watch 循环心跳，避免终端刷屏)
+	Quiet  bool // Suppress preflight messages during watch heartbeats to avoid flooding the terminal.
 }
 
-// SyncAction 定义经过安全评估后允许执行的动作
+// SyncAction identifies an operation allowed by the safety checks.
 type SyncAction string
 
 const (
@@ -32,13 +32,13 @@ const (
 	SyncActionColdPush SyncAction = "cold_push"
 )
 
-// EvaluateSyncDecision 针对对比报告做出决策：
-// 存在任何安全隐患（分叉、脏树、分支不匹配等）时严格拦截并返回错误；
-// 在安全且无冲突的前提下，返回应执行的动作 (pull / push / none / cold_push) 以及同步分支。
+// EvaluateSyncDecision chooses an action from a comparison report.
+// Reject divergence, dirty trees, branch mismatches, and other unsafe states.
+// Otherwise return the allowed action and branch: pull, push, none, or cold_push.
 func EvaluateSyncDecision(res *compare.NodeCompareResult, requestedBranch string) (SyncAction, string, error) {
 	node := res.Node
 
-	// 1. 冷启动场景 (远端工作区尚未建立)
+	// 1. Cold start: the remote workspace does not yet exist.
 	if !res.WorkspaceExists {
 		if res.Git != nil && !res.Git.Local.IsClean {
 			return "", "", fmt.Errorf("local uncommitted changes (%d file(s)), cannot cold-start sync", len(res.Git.Local.ModifiedFiles))
@@ -55,43 +55,43 @@ func EvaluateSyncDecision(res *compare.NodeCompareResult, requestedBranch string
 		return "", "", fmt.Errorf("unable to compare Git repository state with %s: %s", node, res.ErrorMessage)
 	}
 
-	// 2. 校验指定分支与本地当前检出分支
+	// 2. Check an explicitly requested branch against the local checkout.
 	if requestedBranch != "" && requestedBranch != res.Git.Local.Branch {
 		return "", "", fmt.Errorf("specified branch %q does not match current local branch %q", requestedBranch, res.Git.Local.Branch)
 	}
 	branch := res.Git.Local.Branch
 
-	// 3. 分支一致性检查 (Branch Mismatch Protection)
+	// 3. Protect against mismatched branch names.
 	if !res.Git.BranchMatch {
 		return "", "", fmt.Errorf("branch mismatch (local %q vs %s %q)", res.Git.Local.Branch, node, res.Git.Remote.Branch)
 	}
 
-	// 4. 本地未提交变更检查 (Local Dirty Tree Protection)
+	// 4. Protect local uncommitted changes.
 	if !res.Git.Local.IsClean {
 		return "", "", fmt.Errorf("local uncommitted changes (%d file(s)), sync paused", len(res.Git.Local.ModifiedFiles))
 	}
 
-	// 5. 远端未提交变更检查 (Remote Dirty Tree Protection)
+	// 5. Protect remote uncommitted changes.
 	if !res.Git.Remote.IsClean {
 		return "", "", fmt.Errorf("remote uncommitted changes on %s (%d file(s)), sync paused", node, len(res.Git.Remote.ModifiedFiles))
 	}
 
-	// 6. 分叉检测 (Divergence Protection - 绝对安全防线)
+	// 6. Reject diverged history.
 	if res.Git.CommitStatus == "diverged" || (res.Git.AheadCount > 0 && res.Git.BehindCount > 0) {
 		return "", "", fmt.Errorf("branches have diverged with %s (local ahead %d, behind %d), automatic sync disabled", node, res.Git.AheadCount, res.Git.BehindCount)
 	}
 
-	// 7. 双方已处于完全同步状态
+	// 7. Both sides are already synchronized.
 	if res.Git.CommitStatus == "in_sync" || (res.Git.AheadCount == 0 && res.Git.BehindCount == 0) {
 		return SyncActionNone, branch, nil
 	}
 
-	// 8. 本地落后远端 (Ahead == 0, Behind > 0): 允许安全执行 fast-forward pull
+	// 8. Local is behind: allow a fast-forward pull.
 	if res.Git.BehindCount > 0 && res.Git.AheadCount == 0 {
 		return SyncActionPull, branch, nil
 	}
 
-	// 9. 本地领先远端 (Ahead > 0, Behind == 0): 允许安全执行 push
+	// 9. Local is ahead: allow a push.
 	if res.Git.AheadCount > 0 && res.Git.BehindCount == 0 {
 		return SyncActionPush, branch, nil
 	}
@@ -99,13 +99,13 @@ func EvaluateSyncDecision(res *compare.NodeCompareResult, requestedBranch string
 	return "", "", fmt.Errorf("unable to determine safe synchronization path with %s (commit_status: %s)", node, res.Git.CommitStatus)
 }
 
-// SafeSync 在确保无分叉、无冲突、两端干净的前提下执行安全同步 (先 pull 再 push)
+// SafeSync synchronizes clean, compatible workspaces without divergence or conflicts.
 func (s *Syncer) SafeSync(node string, comp *compare.Comparator, opts SafeSyncOptions) error {
 	_, err := s.SafeSyncDetailed(node, comp, opts)
 	return err
 }
 
-// SafeSyncDetailed 在确保无分叉、无冲突、两端干净的前提下执行安全同步并返回实际执行的动作
+// SafeSyncDetailed performs safe synchronization and returns the action taken.
 func (s *Syncer) SafeSyncDetailed(node string, comp *compare.Comparator, opts SafeSyncOptions) (SyncAction, error) {
 	if !s.WS.IsGitRepo {
 		return "", fmt.Errorf("workspace %q is not a Git repository", s.WS.RepoRoot)
@@ -118,7 +118,7 @@ func (s *Syncer) SafeSyncDetailed(node string, comp *compare.Comparator, opts Sa
 		fmt.Printf("🔍 Checking sync status with counterpart node %s...\n", ui.BoldCyan(node))
 	}
 
-	// 1. 探测本地与远端完整比对状态
+	// 1. Collect the full local and remote comparison.
 	res := comp.CompareNode(node)
 	if res.ErrorMessage != "" && res.WorkspaceExists {
 		return "", fmt.Errorf("pre-flight check failed on node %s: %s", node, res.ErrorMessage)
@@ -201,22 +201,22 @@ func (s *Syncer) SafeSyncDetailed(node string, comp *compare.Comparator, opts Sa
 	return SyncActionNone, nil
 }
 
-// WatchSyncOptions 保存定时轮询自动同步的选项
+// WatchSyncOptions configures periodic synchronization.
 type WatchSyncOptions struct {
-	Interval       time.Duration // 轮询周期 (默认 30s)
-	Timeout        time.Duration // 监控总超时 (默认 2h，NoTimeout=true 时无限)
-	NoTimeout      bool          // 是否禁用超时 (--timeout 0)
-	Branch         string        // 同步分支 (空则为当前活动分支)
-	DryRun         bool          // 仅预览变更
-	UntrackedPaths []string      // 若非空，同时双向同步指定路径的 untracked 文件
-	IgnoredPaths   []string      // 若非空，同时双向同步指定路径的 ignored 文件
+	Interval       time.Duration // Polling interval, defaulting to 30 seconds.
+	Timeout        time.Duration // Overall watch timeout, defaulting to two hours; unlimited when NoTimeout is true.
+	NoTimeout      bool          // Disable the timeout (--timeout 0).
+	Branch         string        // Branch to synchronize; use the current branch when empty.
+	DryRun         bool          // Preview changes only.
+	UntrackedPaths []string      // Also synchronize these untracked-file paths bidirectionally when non-empty.
+	IgnoredPaths   []string      // Also synchronize these ignored-file paths bidirectionally when non-empty.
 	Proto          string        // rsync / tar
 	MaxSize        string
 	SkipLarge      bool
 	Force          bool
 }
 
-// WatchSync 启动定时轮询同步监控循环，按指定间隔检测更新并高效自动同步 (支持优雅退出与连接复用)
+// WatchSync polls for updates with connection reuse and graceful shutdown.
 func (s *Syncer) WatchSync(node string, comp *compare.Comparator, opts WatchSyncOptions) error {
 	if !s.WS.IsGitRepo {
 		return fmt.Errorf("workspace %q is not a Git repository", s.WS.RepoRoot)
@@ -227,7 +227,7 @@ func (s *Syncer) WatchSync(node string, comp *compare.Comparator, opts WatchSync
 		interval = 30 * time.Second
 	}
 
-	// 启用 SSH ControlMaster 连接复用，避免每次心跳反复建立 SSH 握手开销
+	// Reuse an SSH ControlMaster connection to avoid a new handshake on every heartbeat.
 	socketPath := fmt.Sprintf("/tmp/am-ssh-watch-%d.sock", os.Getpid())
 	s.Runner.ControlPath = socketPath
 	defer s.Runner.CloseControlMaster(node)
@@ -236,7 +236,7 @@ func (s *Syncer) WatchSync(node string, comp *compare.Comparator, opts WatchSync
 	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(sigChan)
 
-	// 开启终端单键读取模式，支持 'r'/'R' 快捷键立即刷新，退出时自动恢复终端
+	// Enable single-key input for immediate refresh and restore the terminal on exit.
 	cleanupTerm := enableRawKeyInput()
 	defer cleanupTerm()
 
@@ -347,7 +347,7 @@ func (s *Syncer) WatchSync(node string, comp *compare.Comparator, opts WatchSync
 		return action, nil
 	}
 
-	// 启动时立即执行一次同步检查
+	// Run a synchronization check immediately at startup.
 	nowStr := time.Now().Format("15:04:05")
 	action, err := runCycle(false)
 	if err != nil {
@@ -454,7 +454,7 @@ func (s *Syncer) WatchSync(node string, comp *compare.Comparator, opts WatchSync
 	}
 }
 
-// formatRelativeTime 将 Unix 秒级时间戳转换为类似 Git 的简短相对时间 (如 "5 minutes ago", "2 hours ago")
+// formatRelativeTime formats Unix seconds as a compact Git-style relative time.
 func formatRelativeTime(epochSec int64) string {
 	if epochSec <= 0 {
 		return ""
@@ -496,8 +496,8 @@ func formatRelativeTime(epochSec int64) string {
 	}
 }
 
-// enableRawKeyInput 尝试将终端设置为 cbreak 非规范输入模式，以便单键捕获 'r'/'R'。
-// 返回恢复终端状态的 cleanup 函数。如果 stdin 不是终端或设置失败，则安全降级为普通输入。
+// enableRawKeyInput enables noncanonical cbreak input for single-key refresh shortcuts.
+// Return terminal cleanup, falling back to ordinary input if stdin is not a terminal or setup fails.
 func enableRawKeyInput() func() {
 	fi, err := os.Stdin.Stat()
 	if err != nil || (fi.Mode()&os.ModeCharDevice) == 0 {
@@ -515,7 +515,7 @@ func enableRawKeyInput() func() {
 		return func() {}
 	}
 
-	// cbreak 模式让单个按键无需回车即刻传入，-echo 禁止回显按键字符，但保留 Ctrl+C (SIGINT) 终端控制信号
+	// cbreak reads keys without Enter; disable echo while retaining Ctrl+C signal handling.
 	cmdSet := exec.Command("stty", "cbreak", "-echo")
 	cmdSet.Stdin = os.Stdin
 	if err := cmdSet.Run(); err != nil {

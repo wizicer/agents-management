@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-// SiteMeta 为 site zip 包根目录写入的 _meta.json 元数据，方便读者或脚本快速批量读取标题与摘要
+// SiteMeta describes _meta.json at the site ZIP root for readers and batch-processing scripts.
 type SiteMeta struct {
 	Name          string `json:"name"`
 	Type          string `json:"type"`
@@ -28,7 +28,7 @@ type SiteMeta struct {
 	UpdatedAt     string `json:"updated_at"`
 }
 
-// BuildSiteMeta 从站点入口 HTML 提取 title 与 summary，构造 _meta.json 内容
+// BuildSiteMeta extracts the entry HTML's title and summary for _meta.json.
 func BuildSiteMeta(baseDir string, files []string, item ShelfItem) SiteMeta {
 	preferred := filepath.Base(filepath.FromSlash(item.SourceRelPath))
 	var firstHTML, indexHTML, matchedHTML string
@@ -99,7 +99,7 @@ var ignoredWalkDirs = map[string]bool{
 	"__pycache__":  true,
 }
 
-// DetectSourceType 根据本地源路径判断交付物类型（md / pdf / site）
+// DetectSourceType identifies Markdown, PDF, or site deliverables from a local path.
 func DetectSourceType(sourceAbs string) (ItemType, error) {
 	info, err := os.Stat(sourceAbs)
 	if err != nil {
@@ -120,7 +120,7 @@ func DetectSourceType(sourceAbs string) (ItemType, error) {
 	}
 }
 
-// ExtractHTMLAssets 解析 HTML 文件引用的本地相对静态资源路径（含递归解析引用 CSS 内的 url(...)）
+// ExtractHTMLAssets finds local HTML assets and follows relative CSS url references.
 func ExtractHTMLAssets(htmlAbs, scopeRoot string) ([]string, error) {
 	htmlDir := filepath.Dir(htmlAbs)
 	if scopeRoot == "" {
@@ -148,7 +148,7 @@ func ExtractHTMLAssets(htmlAbs, scopeRoot string) ([]string, error) {
 	}
 	collectFromRefs(htmlDir, extractRefsFromHTML(string(data)))
 
-	// 若引用的文件中有 CSS，顺带解析一层 CSS 内的相对 url(...)
+	// Also parse relative url references in referenced CSS files.
 	for i := 0; i < len(assets); i++ {
 		if strings.EqualFold(filepath.Ext(assets[i]), ".css") {
 			if cssBytes, rErr := os.ReadFile(assets[i]); rErr == nil {
@@ -227,7 +227,7 @@ func resolveRelativeAsset(baseDir, scopeRoot, raw string) (string, bool) {
 	return candidate, true
 }
 
-// CollectSourceFiles 收集需要参与哈希计算及打包的文件清单，并返回统一的打包基准目录
+// CollectSourceFiles gathers files for hashing and packaging and returns their common base directory.
 func CollectSourceFiles(sourceAbs, repoRoot string, t ItemType, wholeDir bool) (string, []string, error) {
 	info, err := os.Stat(sourceAbs)
 	if err != nil {
@@ -241,7 +241,7 @@ func CollectSourceFiles(sourceAbs, repoRoot string, t ItemType, wholeDir bool) (
 		return filepath.Dir(sourceAbs), []string{filepath.Clean(sourceAbs)}, nil
 	}
 
-	// TypeSite: 目录自动整包；HTML 文件在 wholeDir=true 时整目录打包，否则解析相对资源
+	// Package site directories whole; HTML files use their assets unless wholeDir is enabled.
 	if info.IsDir() {
 		files, err := walkDirFiles(sourceAbs)
 		return filepath.Clean(sourceAbs), files, err
@@ -312,7 +312,7 @@ func commonAncestorDir(paths []string) string {
 	return dir
 }
 
-// ComputeSourceHash 对基准目录下的全部文件计算确定性 SHA-256（含相对路径与文件内容）
+// ComputeSourceHash hashes relative paths and file contents deterministically with SHA-256.
 func ComputeSourceHash(baseDir string, files []string) (string, error) {
 	sorted := append([]string(nil), files...)
 	sort.Strings(sorted)
@@ -340,7 +340,7 @@ func ComputeSourceHash(baseDir string, files []string) (string, error) {
 	return "sha256:" + hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// CopyDeliverable 原子复制单文件到架子目标路径
+// CopyDeliverable atomically copies one file to its shelf destination.
 func CopyDeliverable(srcPath, dstPath string) (int64, error) {
 	if err := os.MkdirAll(filepath.Dir(dstPath), 0755); err != nil {
 		return 0, err
@@ -378,7 +378,7 @@ func CopyDeliverable(srcPath, dstPath string) (int64, error) {
 	return n, nil
 }
 
-// PackSiteZip 将文件列表按相对于 baseDir 的路径打成单个 zip 文件，并在根目录写入 _meta.json
+// PackSiteZip packages files relative to baseDir and adds _meta.json at the ZIP root.
 func PackSiteZip(baseDir string, files []string, dstZip string, meta *SiteMeta) (int64, error) {
 	if err := os.MkdirAll(filepath.Dir(dstZip), 0755); err != nil {
 		return 0, err

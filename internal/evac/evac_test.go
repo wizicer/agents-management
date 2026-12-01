@@ -10,7 +10,7 @@ import (
 )
 
 func TestCheckPreflightBlockers(t *testing.T) {
-	// 1. 完全一致且干净的工作区 -> 无阻碍
+	// 1. Matching clean workspaces have no blockers.
 	cleanRes := &compare.NodeCompareResult{
 		Git: &compare.GitComparison{
 			CommitStatus: "in_sync",
@@ -29,7 +29,7 @@ func TestCheckPreflightBlockers(t *testing.T) {
 		t.Errorf("expected 0 blockers for clean workspace, got %d: %v", len(blockers), blockers)
 	}
 
-	// 2. 远端有更多 commit (behind / diverged)
+	// 2. The remote has additional commits: local is behind or histories diverge.
 	aheadRes := &compare.NodeCompareResult{
 		Git: &compare.GitComparison{
 			CommitStatus: "behind",
@@ -47,7 +47,7 @@ func TestCheckPreflightBlockers(t *testing.T) {
 		t.Errorf("expected commit blocker, got %v", blockers)
 	}
 
-	// 3. 远端工作区 Dirty (有未提交修改和未追踪文件)
+	// 3. The remote has uncommitted changes or untracked files.
 	dirtyRes := &compare.NodeCompareResult{
 		Git: &compare.GitComparison{
 			CommitStatus: "in_sync",

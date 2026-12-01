@@ -12,16 +12,16 @@ import (
 	"agents_management/internal/ui"
 )
 
-// RestoreOptions 保存 restore 命令的执行参数
+// RestoreOptions configures remote workspace restoration.
 type RestoreOptions struct {
-	Node     string // 目标远端节点 (若为空则采用默认对手节点)
-	From     string // 可选，指定从 .trash 中恢复的具体子目录/路径名称 (默认自动选取当前工作区的最新备份)
-	Force    bool   // 若远端目标工作区已存在，强制覆盖/替换
-	DryRun   bool   // 仅预览恢复动作，不实际移动
-	ListOnly bool   // 仅列出远端可恢复的备份项
+	Node     string // Remote node; use the workspace default when empty.
+	From     string // Optional trash entry path; default to the latest backup of the current workspace.
+	Force    bool   // Allow replacing an existing remote destination workspace.
+	DryRun   bool   // Preview restoration without moving files.
+	ListOnly bool   // List restorable remote entries only.
 }
 
-// FetchRemoteTrash 从指定远端节点读取 .trash/metadata.json 中的归档条目，并补充扫描未入库的 trash 目录
+// FetchRemoteTrash reads trash metadata and discovers additional unindexed directories.
 func FetchRemoteTrash(r *runner.Runner, node string) ([]TrashEntry, error) {
 	env, err := r.DetectNodeEnv(node)
 	if err != nil {
@@ -56,7 +56,7 @@ func FetchRemoteTrash(r *runner.Runner, node string) ([]TrashEntry, error) {
 		return metadata, nil
 	}
 
-	// 仅当 metadata.json 不存在或为空时，fallback 探测 .trash 下的 Git 仓库 (基于 .git 判定，避免将父目录误判为仓库)
+	// Only fall back to .git-based discovery when metadata is absent or empty, avoiding parent directories.
 	if env.IsWindows {
 		psCmd := fmt.Sprintf(`if (Test-Path '%s') {
     Get-ChildItem -LiteralPath '%s' -Recurse -Depth 5 -Directory -Filter '.git' -Force -ErrorAction SilentlyContinue | ForEach-Object {
@@ -117,7 +117,7 @@ fi
 	return metadata, nil
 }
 
-// Restore 从远端 .trash 捞回指定或最新的工作区归档 (反向操作 evac)
+// Restore reverses evacuation by restoring a specified or latest remote trash entry.
 func (m *EvacManager) Restore(opts RestoreOptions) error {
 	node := opts.Node
 	if node == "" {
@@ -133,7 +133,7 @@ func (m *EvacManager) Restore(opts RestoreOptions) error {
 		return fmt.Errorf("failed to reach node %s: %w", node, err)
 	}
 
-	// 1. 获取远端 trash 列表
+	// 1. Fetch the remote trash entries.
 	entries, err := FetchRemoteTrash(m.Runner, node)
 	if err != nil {
 		return fmt.Errorf("failed to inspect .trash on %s: %w", node, err)
@@ -141,7 +141,7 @@ func (m *EvacManager) Restore(opts RestoreOptions) error {
 
 	cleanRel := filepath.ToSlash(filepath.Clean(m.WS.RelPath))
 
-	// 2. 如果是仅查看列表模式 (-l / --list)
+	// 2. Handle list-only mode.
 	if opts.ListOnly {
 		fmt.Printf("🗑️  Available Trash Backups on %s (.trash):\n", ui.BoldCyan(node))
 		if len(entries) == 0 {
@@ -177,7 +177,7 @@ func (m *EvacManager) Restore(opts RestoreOptions) error {
 		return fmt.Errorf("no backups found in .trash on %s", node)
 	}
 
-	// 3. 定位需要恢复的 entry
+	// 3. Locate the entry to restore.
 	var chosen *TrashEntry
 	var chosenIdx = -1
 
@@ -193,7 +193,7 @@ func (m *EvacManager) Restore(opts RestoreOptions) error {
 			return fmt.Errorf("specified backup %q not found in .trash on %s (run 'am git restore %s -l' to list all)", opts.From, node, node)
 		}
 	} else {
-		// 默认筛选当前工作区 (cleanRel) 的备份，若无则回溯 move_history.json 中的历史路径
+		// Try the current workspace path first, then historical paths from move_history.json.
 		cfgMgr, _ := config.New()
 		matching, matchedFrom := findMatchingTrashIndices(entries, cleanRel, cfgMgr)
 
@@ -204,7 +204,7 @@ func (m *EvacManager) Restore(opts RestoreOptions) error {
 			fmt.Printf("🕰️  Found .trash backup from historical path %s (moved to %s)\n", ui.Yellow(matchedFrom), ui.Green(cleanRel))
 		}
 
-		// 按 Timestamp 倒序，取最新的一条
+		// Select the newest entry by descending timestamp.
 		sort.Slice(matching, func(i, j int) bool {
 			return entries[matching[i]].Timestamp > entries[matching[j]].Timestamp
 		})
@@ -212,7 +212,7 @@ func (m *EvacManager) Restore(opts RestoreOptions) error {
 		chosen = &entries[chosenIdx]
 	}
 
-	// 4. 计算源路径和目标路径
+	// 4. Resolve source and destination paths.
 	var srcPath, destPath, metaPath string
 	if env.IsWindows {
 		metaPath = "C:/Works/.trash/metadata.json"
@@ -240,7 +240,7 @@ func (m *EvacManager) Restore(opts RestoreOptions) error {
 		}
 	}
 
-	// 5. 检查远端目标工作区 destPath 是否已存在
+	// 5. Check whether the remote destination already exists.
 	destExists := false
 	if env.IsWindows {
 		checkCmd := fmt.Sprintf("Test-Path '%s'", destPath)
@@ -260,7 +260,7 @@ func (m *EvacManager) Restore(opts RestoreOptions) error {
 		return fmt.Errorf("remote destination workspace already exists on %s:\n   ⛔ %s\n💡 Options to proceed:\n   • Overwrite/replace with backup: re-run with '-f' (or '--force')\n   • Evacuate current workspace first: run 'am git evac %s'", node, destPath, node)
 	}
 
-	// 6. Dry-run 预览
+	// 6. Preview restoration.
 	if opts.DryRun {
 		fmt.Printf("🔍 [DRY-RUN] Remote workspace on %s is eligible for restoration:\n", node)
 		fmt.Printf("   • Remote Node:     %s\n", node)
@@ -279,7 +279,7 @@ func (m *EvacManager) Restore(opts RestoreOptions) error {
 		return nil
 	}
 
-	// 7. 更新 metadata.json (剔除已被恢复的条目)
+	// 7. Remove the restored entry from metadata.json.
 	var remainingMetadata []TrashEntry
 	for i, e := range entries {
 		if i != chosenIdx {
@@ -292,7 +292,7 @@ func (m *EvacManager) Restore(opts RestoreOptions) error {
 	}
 	metaJSON := string(metaBytes)
 
-	// 8. 远端执行移动与更新 metadata
+	// 8. Move the directory and update remote metadata.
 	if destExists {
 		fmt.Printf("⚠️  [FORCE] Replacing existing workspace on %s with restored backup...\n", node)
 	}

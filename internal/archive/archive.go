@@ -23,18 +23,18 @@ import (
 	"agents_management/internal/workspace"
 )
 
-// ArchiveOptions 保存 am git archive / am git bundle 命令的参数
+// ArchiveOptions contains options for am git archive and am git bundle.
 type ArchiveOptions struct {
-	BackupOnly   bool // 仅生成 bundle 备份，不删除本地目录 (am git bundle 模式)
-	Force        bool // 跳过删除二次确认 (-f / --force / -y)
-	IgnoreChecks bool // 跳过远端未撤离/脏工作区前置安全检查 (--ignore-checks)
-	Purge        bool // 彻底删除本地仓库内容，不进入系统 Trash (--purge)
-	WithIgnored  bool // 额外打包 gitignored 文件 (--with-ignored)
-	DryRun       bool // 仅预览检查与将执行的操作 (--dry-run)
-	RemoveDir    bool // 归档清理内容后连同空目录本身一起删除 (-d / --remove-dir / --rmdir)
+	BackupOnly   bool // Create a bundle backup without removing local files (am git bundle).
+	Force        bool // Skip cleanup confirmation (--force).
+	IgnoreChecks bool // Bypass checks for uncleared remote workspaces and dirty local state (--ignore-checks).
+	Purge        bool // Permanently delete repository contents instead of using system Trash (--purge).
+	WithIgnored  bool // Also package ignored files (--with-ignored).
+	DryRun       bool // Preview checks and planned operations only (--dry-run).
+	RemoveDir    bool // Remove the empty workspace directory after archiving (--remove-dir).
 }
 
-// ArchiveMetadata 记录与 .bundle 配套保存的元数据
+// ArchiveMetadata describes the snapshot stored alongside a bundle.
 type ArchiveMetadata struct {
 	RelPath           string            `json:"rel_path"`
 	Timestamp         string            `json:"timestamp"`
@@ -48,14 +48,14 @@ type ArchiveMetadata struct {
 	IgnoredFilesCount int               `json:"ignored_files_count,omitempty"`
 }
 
-// Manager 协调 Git 仓库的归档与解档
+// Manager coordinates Git repository archiving and restoration.
 type Manager struct {
 	Runner *runner.Runner
 	WS     *workspace.Info
 	Cfg    *config.Manager
 }
 
-// New 创建 archive.Manager
+// New creates an archive.Manager.
 func New(r *runner.Runner, ws *workspace.Info, cfg *config.Manager) *Manager {
 	return &Manager{
 		Runner: r,
@@ -64,7 +64,7 @@ func New(r *runner.Runner, ws *workspace.Info, cfg *config.Manager) *Manager {
 	}
 }
 
-// ResolveArchiveRoot 解析归档根目录，默认使用 ~/OneDrive/Backup/git
+// ResolveArchiveRoot resolves the archive root, defaulting to ~/OneDrive/Backup/git.
 func ResolveArchiveRoot() (string, error) {
 	if envDir := strings.TrimSpace(os.Getenv("AM_ARCHIVE_DIR")); envDir != "" {
 		return filepath.Clean(envDir), nil
@@ -84,7 +84,7 @@ func ResolveArchiveRoot() (string, error) {
 	return filepath.Join(oneDrivePath, "Backup", "git"), nil
 }
 
-// Archive 执行前置检查、打包 Git bundle 并清理本地仓库内容（始终保留最后一级空目录）
+// Archive checks preconditions, creates a Git bundle, and clears the workspace contents.
 func (m *Manager) Archive(opts ArchiveOptions) error {
 	if m.WS == nil || !m.WS.IsGitRepo {
 		return fmt.Errorf("current directory is not a valid Git repository under ~/Works/")
@@ -95,7 +95,7 @@ func (m *Manager) Archive(opts ArchiveOptions) error {
 		return err
 	}
 
-	// 1. 校验本地仓库非空（0 commit 无法生成 git bundle）
+	// 1. Require at least one commit; an empty repository cannot produce a bundle.
 	headCommit, err := gitOutput(m.WS.RepoRoot, "rev-parse", "--short", "HEAD")
 	if err != nil {
 		return fmt.Errorf("cannot archive an empty Git repository (0 commits); commit at least once or remove manually")
@@ -104,7 +104,7 @@ func (m *Manager) Archive(opts ArchiveOptions) error {
 		_ = m.Cfg.SetWorkspaceFirstCommitHash(m.WS.RelPath, firstHash)
 	}
 
-	// 2. 前置检查：仅在非 BackupOnly (archive) 模式下检查关联远端节点与本地工作区干净度
+	// 2. Check associated remote nodes and local cleanliness only in archive mode.
 	wsNodes, _ := m.Cfg.GetWorkspaceNodes(m.WS.RelPath)
 	defaultNode, _ := m.Cfg.GetWorkspaceDefaultNode(m.WS.RelPath)
 	associatedNodes := dedupeNodes(wsNodes, defaultNode)
@@ -138,7 +138,7 @@ func (m *Manager) Archive(opts ArchiveOptions) error {
 		}
 	}
 
-	// 3. 本地工作区状态检查（未提交更改 / 未跟踪文件）
+	// 3. Check local uncommitted changes and untracked files.
 	statusOut, err := gitOutput(m.WS.RepoRoot, "status", "--porcelain")
 	if err == nil && statusOut != "" {
 		if opts.BackupOnly {
@@ -152,7 +152,7 @@ func (m *Manager) Archive(opts ArchiveOptions) error {
 		}
 	}
 
-	// 4. 扫描 gitignored 文件
+	// 4. Discover ignored files.
 	ignoredFiles := listIgnoredFiles(m.WS.RepoRoot)
 	if !opts.BackupOnly && len(ignoredFiles) > 0 && opts.Purge && !opts.WithIgnored && !opts.DryRun && !opts.IgnoreChecks {
 		return fmt.Errorf("❌ Local workspace contains %d gitignored file(s) and '--purge' would permanently delete them without backup.\n💡 Pass '--with-ignored' to pack them alongside the bundle, or '--ignore-checks' to confirm permanent deletion.", len(ignoredFiles))
@@ -190,7 +190,7 @@ func (m *Manager) Archive(opts ArchiveOptions) error {
 		return nil
 	}
 
-	// 4.5 删除确认门禁：archive 会清理本地目录，无 -f 时需交互确认，默认为否 [y/N]
+	// 4.5. Archive clears local files; require confirmation unless forced, defaulting to No.
 	if !opts.BackupOnly && !opts.Force {
 		fi, statErr := os.Stdin.Stat()
 		if statErr != nil || (fi.Mode()&os.ModeCharDevice) == 0 {
@@ -222,7 +222,7 @@ func (m *Manager) Archive(opts ArchiveOptions) error {
 		return fmt.Errorf("failed to create archive directory %q: %w", destDir, err)
 	}
 
-	// 5. 生成临时 bundle 并验证完整性后再原子重命名
+	// 5. Create and verify a temporary bundle, then rename it atomically.
 	tmpBundle := filepath.Join(destDir, fmt.Sprintf(".tmp-%s.bundle", ts))
 	defer os.Remove(tmpBundle)
 
@@ -239,7 +239,7 @@ func (m *Manager) Archive(opts ArchiveOptions) error {
 		return fmt.Errorf("failed to finalize bundle file: %w", err)
 	}
 
-	// 6. 可选打包 gitignored 文件
+	// 6. Optionally package ignored files.
 	hasIgnored := false
 	if opts.WithIgnored && len(ignoredFiles) > 0 {
 		if !m.Runner.Quiet {
@@ -251,7 +251,7 @@ func (m *Manager) Archive(opts ArchiveOptions) error {
 		hasIgnored = true
 	}
 
-	// 7. 写入元数据 JSON
+	// 7. Write JSON metadata.
 	meta := ArchiveMetadata{
 		RelPath:           m.WS.RelPath,
 		Timestamp:         ts,
@@ -283,7 +283,7 @@ func (m *Manager) Archive(opts ArchiveOptions) error {
 		return nil
 	}
 
-	// 8. 清理本地目录内容，无论何种情况始终保留最后一级干净的空目录
+	// 8. Clear the workspace contents while preserving the empty project directory.
 	if opts.Purge {
 		if !m.Runner.Quiet {
 			fmt.Printf("🔥 Purging contents inside %s (preserving empty directory)...\n", m.WS.RepoRoot)
@@ -313,7 +313,7 @@ func (m *Manager) Archive(opts ArchiveOptions) error {
 		}
 	}
 
-	// 9. 清理 workspaces.json 中的活跃节点关联（已备份在 .archive.json 中）
+	// 9. Clear active node associations, which are backed up in the archive metadata.
 	_ = m.Cfg.ClearWorkspaceDefaultNode(m.WS.RelPath)
 	for _, n := range wsNodes {
 		_ = m.Cfg.RemoveWorkspaceNode(m.WS.RelPath, n)
@@ -353,7 +353,7 @@ func parseGitCountObjectsBytes(raw string) int64 {
 	return totalKiB * 1024
 }
 
-// clearDirContents 清空 dir 内部所有子项，但保留 dir 本身（保持最后一级空目录）
+// clearDirContents removes all children of dir while preserving dir itself.
 func clearDirContents(dir string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -368,7 +368,7 @@ func clearDirContents(dir string) error {
 	return nil
 }
 
-// moveContentsToSystemTrash 将 dir 内所有内容移入系统回收站中的独立时间戳目录，保留 dir 为空目录
+// moveContentsToSystemTrash moves dir's contents into a timestamped Trash directory.
 func moveContentsToSystemTrash(dir, ts string) (string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -423,7 +423,7 @@ func moveContentsToSystemTrash(dir, ts string) (string, error) {
 		return trashFolder, nil
 
 	default:
-		// Windows 或其他系统回退到用户 .Trash
+		// Fall back to the user's .Trash directory on Windows and other platforms.
 		trashFolder := filepath.Join(home, ".Trash", fmt.Sprintf("%s-%s", repoName, ts))
 		if err := os.MkdirAll(trashFolder, 0755); err != nil {
 			return "", err
@@ -443,7 +443,7 @@ func movePath(src, dst string) error {
 	if err := os.Rename(src, dst); err == nil {
 		return nil
 	}
-	// 跨文件系统时使用 mv 回退
+	// Fall back to mv when crossing filesystem boundaries.
 	cmd := exec.Command("mv", src, dst)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("mv %q -> %q failed: %w (%s)", src, dst, err, strings.TrimSpace(string(out)))
@@ -471,7 +471,7 @@ func packIgnoredTarGz(repoRoot string, relFiles []string, outPath string) error 
 			continue
 		}
 
-		// 若 git ls-files 返回了未展开的目录项（尾部带 /），递归遍历其中文件
+		// Recursively walk directory entries that git ls-files returns with a trailing slash.
 		if info.IsDir() {
 			_ = filepath.Walk(absPath, func(p string, fi os.FileInfo, wErr error) error {
 				if wErr != nil || fi == nil || fi.IsDir() {

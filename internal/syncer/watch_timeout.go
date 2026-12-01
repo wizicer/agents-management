@@ -11,7 +11,7 @@ const (
 	WatchTimeoutWarnWindow = 30 * time.Minute
 )
 
-// watchDeadlineState 管理 am sync -w 的倒计时、30 分钟提醒与 e/d 增减状态
+// watchDeadlineState manages the watch countdown, 30-minute warning, and time adjustments.
 type watchDeadlineState struct {
 	unlimited bool
 	deadline  time.Time
@@ -41,7 +41,7 @@ func (w *watchDeadlineState) remaining(now time.Time) time.Duration {
 	return rem
 }
 
-// adjust 按 delta (+30m / -30m) 调整截止时间，返回是否已立即过期
+// adjust shifts the deadline by delta and reports whether it has already expired.
 func (w *watchDeadlineState) adjust(now time.Time, delta time.Duration) (expired bool, rem time.Duration) {
 	if w.unlimited {
 		return false, 0
@@ -57,7 +57,7 @@ func (w *watchDeadlineState) adjust(now time.Time, delta time.Duration) (expired
 	return false, rem
 }
 
-// shouldWarn30m 判断当前是否进入 <= 30 分钟提醒窗口且尚未提醒过
+// shouldWarn30m checks whether an unwarned deadline is within 30 minutes.
 func (w *watchDeadlineState) shouldWarn30m(now time.Time) (bool, time.Duration) {
 	if w.unlimited || w.warned30m {
 		return false, 0

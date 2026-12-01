@@ -14,14 +14,14 @@ import (
 	"agents_management/internal/ui"
 )
 
-// 屏幕视图状态
+// Screen state.
 const (
-	screenSessions = 0 // 会话列表选择视图
-	screenMatches  = 1 // 所选会话内的关键词命中清单
-	screenInspect  = 2 // 详细线索展开视图 (完整内容 + 上下文线索)
+	screenSessions = 0 // Session selection view.
+	screenMatches  = 1 // Keyword matches within the selected session.
+	screenInspect  = 2 // Expanded details with full text and surrounding context.
 )
 
-// TurnInfo 记录会话中单个轮次/步骤的结构化或文本信息
+// TurnInfo describes one structured or textual session turn or step.
 type TurnInfo struct {
 	Index      int      `json:"index"`
 	LineNum    int      `json:"line_num,omitempty"`
@@ -35,7 +35,7 @@ type TurnInfo struct {
 	MatchCount int      `json:"match_count"`
 }
 
-// TUIModel 保存交互模式下的运行时状态
+// TUIModel stores interactive browser state.
 type TUIModel struct {
 	Keyword         string
 	Report          GrepReport
@@ -44,15 +44,15 @@ type TUIModel struct {
 	CurrentScreen   int
 	SelectedSession int
 	SelectedMatch   int
-	ContextRadius   int // 上下文线索半径 (默认 3 轮)
-	ScrollOffset    int // 视口滚动偏移量
+	ContextRadius   int // Context radius, defaulting to three turns.
+	ScrollOffset    int // Viewport scroll offset.
 	CachedTurns     map[string][]TurnInfo
 	CodexFileIndex  map[string]string
 	TermRows        int
 	TermCols        int
 }
 
-// RunTUI 启动交互式 TUI 模式
+// RunTUI starts the interactive session browser.
 func RunTUI(report GrepReport, opts GrepOptions) error {
 	fi, err := os.Stdin.Stat()
 	if err != nil || (fi.Mode()&os.ModeCharDevice) == 0 {
@@ -71,7 +71,7 @@ func RunTUI(report GrepReport, opts GrepOptions) error {
 		SelectedMatch:   0,
 	}
 
-	// 开启终端非规范模式与备用屏幕
+	// Enable noncanonical terminal input and the alternate screen.
 	tc, err := ui.SetupRawTerminal()
 	if err != nil {
 		return err
@@ -82,7 +82,7 @@ func RunTUI(report GrepReport, opts GrepOptions) error {
 	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(sigChan)
 
-	// 监听中断退出
+	// Handle interruption and exit.
 	done := make(chan struct{})
 	go func() {
 		select {
@@ -94,7 +94,7 @@ func RunTUI(report GrepReport, opts GrepOptions) error {
 	}()
 	defer close(done)
 
-	// 若在 grep 模式下且仅有 1 个匹配会话，直接进入 matches 或 inspect 界面方便查看
+	// For a single grep result, open the matches or inspection view directly.
 	if len(model.Report.Matches) == 1 {
 		if len(model.Report.Matches[0].Matches) > 0 {
 			model.CurrentScreen = screenMatches
@@ -122,27 +122,27 @@ func RunTUI(report GrepReport, opts GrepOptions) error {
 				} else {
 					return nil
 				}
-			case 'e', 'E', '+': // 展开更多上下线索
+			case 'e', 'E', '+': // Expand the surrounding context.
 				if model.CurrentScreen == screenInspect {
 					if model.ContextRadius < 25 {
 						model.ContextRadius += 3
 					}
 				}
-			case '-', '_': // 收缩上下线索
+			case '-', '_': // Reduce the surrounding context.
 				if model.CurrentScreen == screenInspect {
 					if model.ContextRadius > 1 {
 						model.ContextRadius -= 2
 					}
 				}
-			case 'n', 'N': // 下一个命中线索
+			case 'n', 'N': // Go to the next matching clue.
 				if model.CurrentScreen == screenInspect {
 					model.jumpMatch(1)
 				}
-			case 'p', 'P': // 上一个命中线索
+			case 'p', 'P': // Go to the previous matching clue.
 				if model.CurrentScreen == screenInspect {
 					model.jumpMatch(-1)
 				}
-			case 'b', 'B', 'h', 'H': // 返回上一级
+			case 'b', 'B', 'h', 'H': // Return to the parent view.
 				if model.CurrentScreen == screenInspect {
 					model.CurrentScreen = screenMatches
 					model.ScrollOffset = 0
@@ -154,7 +154,7 @@ func RunTUI(report GrepReport, opts GrepOptions) error {
 				model.moveSelection(1)
 			case 'k', 'K':
 				model.moveSelection(-1)
-			case 'r', 'R': // 直接恢复当前选中的 session
+			case 'r', 'R': // Resume the currently selected session directly.
 				if len(model.Report.Matches) > 0 && model.SelectedSession < len(model.Report.Matches) {
 					s := model.Report.Matches[model.SelectedSession]
 					bin, binArgs, err := BuildResumeArgs(s.Product, s.ID, opts.TargetDir)
@@ -266,7 +266,7 @@ func (m *TUIModel) jumpMatch(step int) {
 
 func renderFrame(m *TUIModel) {
 	var sb strings.Builder
-	// 清屏并回到左上角
+	// Clear the screen and move to its top-left corner.
 	sb.WriteString("\033[H\033[2J")
 
 	width := m.TermCols
@@ -276,7 +276,7 @@ func renderFrame(m *TUIModel) {
 	div := strings.Repeat("─", width)
 	doubleDiv := strings.Repeat("═", width)
 
-	// 顶部通用 Header
+	// Shared header.
 	sb.WriteString(doubleDiv + "\n")
 	modeStr := "Browse Mode"
 	if m.Keyword != "" {
@@ -361,7 +361,7 @@ func renderSessionsScreen(sb *strings.Builder, m *TUIModel, width int, div strin
 	}
 
 	sb.WriteString(div + "\n")
-	// 底部操作快捷键栏
+	// Footer action shortcuts.
 	if m.Report.Keyword != "" {
 		sb.WriteString(" [↑/↓, j/k] Select Session   [r] Resume   [Enter] View Matches   [q] Quit\n")
 	} else {
@@ -436,7 +436,7 @@ func renderInspectScreen(sb *strings.Builder, m *TUIModel, width int, div string
 	}
 	s := m.Report.Matches[m.SelectedSession]
 
-	// 加载会话结构化 turns 记录
+	// Load structured session turns.
 	turns := m.getOrLoadTurns(s)
 
 	targetLine := -1
@@ -444,7 +444,7 @@ func renderInspectScreen(sb *strings.Builder, m *TUIModel, width int, div string
 		targetLine = s.Matches[m.SelectedMatch].LineNum
 	}
 
-	// 找到匹配行在 turns 中的对应索引
+	// Find the turn containing the matching line.
 	matchTurnIdx := 0
 	if targetLine > 0 {
 		for idx, t := range turns {
@@ -480,7 +480,7 @@ func renderInspectScreen(sb *strings.Builder, m *TUIModel, width int, div string
 		endTurn = len(turns)
 	}
 
-	// 组织多轮内容并计算滚动
+	// Assemble turn content and calculate scrolling.
 	var lines []string
 	for idx := startTurn; idx < endTurn; idx++ {
 		t := turns[idx]
@@ -489,13 +489,13 @@ func renderInspectScreen(sb *strings.Builder, m *TUIModel, width int, div string
 		header := formatTurnHeader(idx, t, isMatchTurn, width)
 		lines = append(lines, header)
 
-		// 格式化展示 turn 内容
+		// Format the turn content.
 		contentLines := formatTurnContent(t, m.Keyword, isMatchTurn)
 		lines = append(lines, contentLines...)
 		lines = append(lines, "")
 	}
 
-	// 视口展示
+	// Render the viewport.
 	visibleHeight := m.TermRows - 11
 	if visibleHeight < 5 {
 		visibleHeight = 5
@@ -567,7 +567,7 @@ func parseTranscriptTurns(fpath, product, keyword string) []TurnInfo {
 	lineNum := 0
 	kwLower := strings.ToLower(keyword)
 
-	// 特殊处理 Devin ATIF JSON 单文件
+	// Handle Devin's single-file ATIF JSON format separately.
 	if strings.HasSuffix(fpath, ".json") && strings.Contains(strings.ToLower(product), "devin") {
 		data, err := os.ReadFile(fpath)
 		if err == nil {
@@ -599,7 +599,7 @@ func parseTranscriptTurns(fpath, product, keyword string) []TurnInfo {
 		}
 	}
 
-	// 针对 JSONL 按行流式解析 (Antigravity & Codex)
+	// Parse Antigravity and Codex JSONL streams line by line.
 	for scanner.Scan() {
 		lineNum++
 		line := strings.TrimSpace(scanner.Text())
@@ -614,7 +614,7 @@ func parseTranscriptTurns(fpath, product, keyword string) []TurnInfo {
 				LineNum: lineNum,
 			}
 
-			// Antigravity 字段
+			// Antigravity fields.
 			if typ, ok := genericMap["type"].(string); ok {
 				t.Type = typ
 			}
@@ -661,7 +661,7 @@ func parseTranscriptTurns(fpath, product, keyword string) []TurnInfo {
 			}
 			turns = append(turns, t)
 		} else {
-			// 普通行 fallback
+			// Fall back to plain-text lines.
 			t := TurnInfo{
 				Index:   len(turns),
 				LineNum: lineNum,
@@ -750,4 +750,4 @@ func formatTurnContent(t TurnInfo, kw string, isMatch bool) []string {
 	return res
 }
 
-// 终端控制与按键事件辅助
+// Terminal control and key-event helpers.

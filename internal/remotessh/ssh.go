@@ -6,11 +6,11 @@ import (
 	"strings"
 )
 
-// BuildSSHArgs 生成用于连接远程节点的 ssh 可执行文件路径及完整命令行参数。
-// node: 远程节点名称 (configured in ~/.ssh/config)
-// relPath: 相对于 Works 根目录的相对路径 (若为空则代表停留在 Works 根目录)
-// isWindows: 远程节点是否为 Windows 系统
-// remoteCmd: 待在远程工程目录下执行的命令 (若为空则启动交互式终端并分配 TTY)
+// BuildSSHArgs resolves the ssh executable and arguments for a remote connection.
+// node is the remote alias configured in ~/.ssh/config.
+// relPath is relative to the Works root; an empty path selects the root itself.
+// isWindows indicates whether the remote node runs Windows.
+// remoteCmd runs inside the remote project; an empty value opens an interactive terminal.
 func BuildSSHArgs(node string, relPath string, isWindows bool, remoteCmd string) (string, []string, error) {
 	if strings.TrimSpace(node) == "" {
 		return "", nil, fmt.Errorf("node cannot be empty")
@@ -29,7 +29,7 @@ func BuildSSHArgs(node string, relPath string, isWindows bool, remoteCmd string)
 	return buildPOSIXArgs(sshPath, node, normRel, remoteCmd)
 }
 
-// BuildETArgs 生成用于连接远程节点的 et (Eternal Terminal) 可执行文件路径及完整命令行参数。
+// BuildETArgs resolves the Eternal Terminal executable and remote connection arguments.
 func BuildETArgs(node string, relPath string, isWindows bool, remoteCmd string) (string, []string, error) {
 	if strings.TrimSpace(node) == "" {
 		return "", nil, fmt.Errorf("node cannot be empty")
@@ -64,8 +64,8 @@ func BuildETArgs(node string, relPath string, isWindows bool, remoteCmd string) 
 }
 
 func buildPOSIXArgs(sshPath, node, normRel, remoteCmd string) (string, []string, error) {
-	// 环境完整载入脚本：按序显式 source 用户的 profile 和 rc 配置文件
-	// 确保所有环境变量（如 API Keys、Tokens、代理配置）与 PATH 补充路径全部就位
+	// Load the user's profile and shell startup files in order.
+	// Load environment variables, credentials, proxy settings, and PATH additions.
 	envLoader := "for f in /etc/profile ~/.profile ~/.bash_profile ~/.bashrc ~/.zshenv ~/.zprofile ~/.zshrc; do [ -f \"$f\" ] && . \"$f\" 2>/dev/null; done"
 
 	var targetScript string
@@ -85,15 +85,15 @@ func buildPOSIXArgs(sshPath, node, normRel, remoteCmd string) (string, []string,
 	}
 
 	if remoteCmd == "" {
-		// 交互式终端模式：分配伪终端 (-t)
+		// Interactive mode: allocate a pseudo-terminal.
 		return sshPath, []string{"ssh", "-t", node, targetScript}, nil
 	}
-	// 命令透传模式
+	// Command forwarding mode.
 	return sshPath, []string{"ssh", node, targetScript}, nil
 }
 
 func buildWindowsArgs(sshPath, node, normRel, remoteCmd string) (string, []string, error) {
-	// Windows PowerShell 用户配置加载
+	// Load the Windows PowerShell user profile.
 	envLoader := "if (Test-Path $PROFILE) { . $PROFILE };"
 
 	var targetScript string
@@ -113,9 +113,9 @@ func buildWindowsArgs(sshPath, node, normRel, remoteCmd string) (string, []strin
 	}
 
 	if remoteCmd == "" {
-		// 交互式终端模式：带 -t
+		// Interactive mode with a pseudo-terminal.
 		return sshPath, []string{"ssh", "-t", node, targetScript}, nil
 	}
-	// 命令透传模式
+	// Command forwarding mode.
 	return sshPath, []string{"ssh", node, targetScript}, nil
 }

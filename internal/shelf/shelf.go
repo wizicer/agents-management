@@ -12,14 +12,14 @@ import (
 	"agents_management/internal/workspace"
 )
 
-// Manager 管理 am shelf 的扫描、上架、更新、下架与重命名
+// Manager scans, adds, updates, removes, and renames shelf deliverables.
 type Manager struct {
 	Cfg       *config.Manager
 	WS        *workspace.Info
 	ShelfRoot string
 }
 
-// New 创建 shelf.Manager，自动从 config.Manager 读取 shelf-root
+// New creates a shelf.Manager using the shelf root from config.Manager.
 func New(cfg *config.Manager, ws *workspace.Info) (*Manager, error) {
 	if cfg == nil {
 		var err error
@@ -39,7 +39,7 @@ func New(cfg *config.Manager, ws *workspace.Info) (*Manager, error) {
 	}, nil
 }
 
-// ScanStatus 表示本地候选产物在架子上的同步状态
+// ScanStatus describes a local candidate's synchronization state on the shelf.
 type ScanStatus string
 
 const (
@@ -48,7 +48,7 @@ const (
 	StatusOutdated   ScanStatus = "outdated"
 )
 
-// ScanCandidate 表示 scan 发现的本地可上架产物
+// ScanCandidate describes a local deliverable discovered by scan.
 type ScanCandidate struct {
 	SourceRelPath string     `json:"source_rel_path"`
 	Type          ItemType   `json:"type"`
@@ -58,7 +58,7 @@ type ScanCandidate struct {
 	ShelfRelPath  string     `json:"shelf_rel_path,omitempty"`
 }
 
-// AddOptions 定义 am shelf add 参数
+// AddOptions configures am shelf add.
 type AddOptions struct {
 	Source   string
 	Name     string
@@ -66,26 +66,26 @@ type AddOptions struct {
 	Force    bool
 }
 
-// UpdateOptions 定义 am shelf update 参数
+// UpdateOptions configures am shelf update.
 type UpdateOptions struct {
 	Name  string
 	All   bool
 	Force bool
 }
 
-// UpdateResult 记录单条 update 执行结果
+// UpdateResult records one item's update result.
 type UpdateResult struct {
 	Item   ShelfItem
 	Action string // "updated" | "unchanged" | "missing_source"
 }
 
-// RemoveOptions 定义 am shelf remove 参数
+// RemoveOptions configures am shelf remove.
 type RemoveOptions struct {
 	Name     string
 	KeepFile bool
 }
 
-// Scan 扫描当前工作区可上架产物（md, pdf, html/site, dist/）并与 shelf.json 对比状态
+// Scan discovers workspace deliverables and compares them with shelf.json.
 func (m *Manager) Scan() ([]ScanCandidate, error) {
 	if m.WS == nil || m.WS.RepoRoot == "" {
 		return nil, fmt.Errorf("not inside a valid workspace under ~/Works/")
@@ -96,7 +96,7 @@ func (m *Manager) Scan() ([]ScanCandidate, error) {
 		return nil, err
 	}
 
-	// 按 (repo_rel_path, source_rel_path) 索引已上架记录
+	// Index shelved items by repository-relative and source-relative paths.
 	existingMap := make(map[string]ShelfItem)
 	for _, it := range idx.Items {
 		if it.RepoRelPath == m.WS.RelPath {
@@ -116,7 +116,7 @@ func (m *Manager) Scan() ([]ScanCandidate, error) {
 			if path != m.WS.RepoRoot && ignoredWalkDirs[name] {
 				return filepath.SkipDir
 			}
-			// 含 index.html 的子目录额外推荐整目录 site，同时继续扫描内部独立交付物。
+			// Suggest entire site directories containing index.html while still scanning individual deliverables.
 			if path != m.WS.RepoRoot {
 				if entry, sErr := os.Stat(filepath.Join(path, "index.html")); sErr == nil && !entry.IsDir() {
 					rel, rErr := filepath.Rel(m.WS.RepoRoot, path)
@@ -194,7 +194,7 @@ func (m *Manager) buildCandidate(sourceRel, sourceAbs string, t ItemType, wholeD
 	return cand
 }
 
-// Add 将本地文件或站点目录打包/复制到 ShelfRoot 并记录映射
+// Add packages or copies a local deliverable to ShelfRoot and records its mapping.
 func (m *Manager) Add(opts AddOptions) (*ShelfItem, error) {
 	if m.WS == nil || m.WS.RepoRoot == "" {
 		return nil, fmt.Errorf("not inside a valid workspace under ~/Works/")
@@ -246,7 +246,7 @@ func (m *Manager) Add(opts AddOptions) (*ShelfItem, error) {
 			if !opts.Force {
 				return nil, fmt.Errorf("source %q is already shelved as %q (use 'update'/'rename' or -f to replace)", sourceRel, it.ShelfRelPath)
 			}
-			// 若 -f 强制重新上架同一源文件且换了新名字，先移除旧条目与旧文件
+			// When forcing the same source under a new name, remove its old item and file first.
 			if it.ShelfRelPath != shelfRel {
 				oldAbs := filepath.Join(m.ShelfRoot, filepath.FromSlash(it.ShelfRelPath))
 				_ = os.Remove(oldAbs)
@@ -322,7 +322,7 @@ func (m *Manager) Add(opts AddOptions) (*ShelfItem, error) {
 	return &item, nil
 }
 
-// Update 检查并更新已上架产物（仅在源内容哈希发生变化时重新拷贝/打包，除非指定 Force）
+// Update recopies or repackages changed sources unless Force requests an unconditional update.
 func (m *Manager) Update(opts UpdateOptions) ([]UpdateResult, error) {
 	idx, err := LoadIndex()
 	if err != nil {
@@ -411,7 +411,7 @@ func (m *Manager) Update(opts UpdateOptions) ([]UpdateResult, error) {
 	return results, nil
 }
 
-// Remove 下架并删除架子上的对应产物文件
+// Remove unregisters a shelf item and deletes its deliverable file.
 func (m *Manager) Remove(opts RemoveOptions) (*ShelfItem, error) {
 	target := strings.TrimSpace(opts.Name)
 	if target == "" {
@@ -443,7 +443,7 @@ func (m *Manager) Remove(opts RemoveOptions) (*ShelfItem, error) {
 	return &removed, nil
 }
 
-// Rename 仅重命名架子上的交付物名称与物理文件，不影响本地仓库源文件名
+// Rename changes only the shelf item and destination filename, leaving the source untouched.
 func (m *Manager) Rename(oldName, newName string) (*ShelfItem, error) {
 	idx, err := LoadIndex()
 	if err != nil {
@@ -512,7 +512,7 @@ func (m *Manager) Rename(oldName, newName string) (*ShelfItem, error) {
 	return &idx.Items[matchIdx], nil
 }
 
-// List 返回已上架条目（allRepos=false 且在工作区内时默认仅显示当前仓库，传 true 显示全部）
+// List returns the current workspace's items unless allRepos requests all workspaces.
 func (m *Manager) List(allRepos bool) ([]ShelfItem, error) {
 	idx, err := LoadIndex()
 	if err != nil {

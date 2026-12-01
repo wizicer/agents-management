@@ -15,14 +15,14 @@ import (
 	"agents_management/internal/workspace"
 )
 
-// StatusOptions 保存 status 命令的执行配置
+// StatusOptions configures workspace status inspection.
 type StatusOptions struct {
-	TargetNode string // 显式指定的目标节点 (为空则优先读取配置的默认对手节点)
-	AllNodes   bool   // 是否扫描比对所有托管节点
-	JSON       bool   // JSON 格式化输出
+	TargetNode string // Explicit target node; otherwise use the workspace default when configured.
+	AllNodes   bool   // Compare all managed nodes.
+	JSON       bool   // Output formatted JSON.
 }
 
-// NodeStatusReport 单个节点的跨机状态聚合报告
+// NodeStatusReport aggregates workspace state for one counterpart node.
 type NodeStatusReport struct {
 	Node            string                     `json:"node"`
 	IsDefaultNode   bool                       `json:"is_default_node"`
@@ -51,14 +51,14 @@ type NodeStatusReport struct {
 	RawComparison   *compare.NodeCompareResult `json:"raw_comparison,omitempty"`
 }
 
-// StatusManager 提供工作区分布式上下游关系与状态汇总
+// StatusManager summarizes distributed workspace relationships and synchronization state.
 type StatusManager struct {
 	Runner *runner.Runner
 	WS     *workspace.Info
 	Cfg    *config.Manager
 }
 
-// New 创建 StatusManager 实例
+// New creates a StatusManager.
 func New(r *runner.Runner, ws *workspace.Info, cfg *config.Manager) *StatusManager {
 	return &StatusManager{
 		Runner: r,
@@ -67,7 +67,7 @@ func New(r *runner.Runner, ws *workspace.Info, cfg *config.Manager) *StatusManag
 	}
 }
 
-// Inspect 执行工作区与远端关系及上下游状态的探测与报告
+// Inspect probes and reports local-to-remote relationships and upstream/downstream state.
 func (m *StatusManager) Inspect(opts StatusOptions) error {
 	defaultNode, _ := m.Cfg.GetWorkspaceDefaultNode(m.WS.RelPath)
 	var targetNodes []string
@@ -86,7 +86,7 @@ func (m *StatusManager) Inspect(opts StatusOptions) error {
 	} else if defaultNode != "" {
 		targetNodes = append(targetNodes, defaultNode)
 	} else {
-		// 未指定节点且当前工作区未配置默认对手节点
+		// No explicit node was supplied and the workspace has no default counterpart.
 		wsNodes, _ := m.Cfg.GetWorkspaceNodes(m.WS.RelPath)
 		if len(wsNodes) > 0 {
 			var coloredNames []string
@@ -141,7 +141,7 @@ func (m *StatusManager) inspectSingleNode(node string, isDefault bool, comp *com
 		RawComparison: cmpRes,
 	}
 
-	// 检查账本授权记录
+	// Check authorization ledger entries.
 	hasLedgerRecord := false
 	if ledger != nil {
 		for _, g := range ledger.Grants {
@@ -200,7 +200,7 @@ func (m *StatusManager) inspectSingleNode(node string, isDefault bool, comp *com
 		report.UpstreamState = cmpRes.Git.CommitStatus
 		report.RelationSummary = cmpRes.Git.Summary
 
-		// 生成行动建议
+		// Generate action recommendations.
 		switch cmpRes.Git.CommitStatus {
 		case "in_sync":
 			if report.RemoteDirty {
@@ -234,17 +234,17 @@ func (m *StatusManager) inspectSingleNode(node string, isDefault bool, comp *com
 	return report
 }
 
-// CollectDifferences 聚合提炼当前节点与本地工作区的所有差异维度 (若完全一致则返回空切片)
+// CollectDifferences gathers all differences from the local workspace, or returns an empty slice.
 func (r *NodeStatusReport) CollectDifferences() []string {
 	var diffs []string
 
-	// 1. 离线或连通性异常
+	// 1. Offline node or connectivity failure.
 	if !r.Online {
 		diffs = append(diffs, ui.Badge("Host", "Offline / Unreachable", "red"))
 		return diffs
 	}
 
-	// 2. 远端工作区未初始化或已撤离至 .trash
+	// 2. The remote workspace is uninitialized or has been evacuated to .trash.
 	if !r.WorkspaceExists {
 		if r.Evacuated != nil {
 			diffs = append(diffs, ui.Badge("Workspace", "Evacuated (in .trash)", "cyan"))
@@ -254,12 +254,12 @@ func (r *NodeStatusReport) CollectDifferences() []string {
 		return diffs
 	}
 
-	// 3. 分支不一致 (如本地与远端分支不同)
+	// 3. Local and remote branch names differ.
 	if r.RemoteBranch != "" && r.LocalBranch != "" && r.LocalBranch != r.RemoteBranch {
 		diffs = append(diffs, ui.Badge("Branch", fmt.Sprintf("local(%s) ≠ remote(%s)", r.LocalBranch, r.RemoteBranch), "magenta"))
 	}
 
-	// 4. Git 提交/上下游差异
+	// 4. Git history and upstream/downstream differences.
 	switch r.UpstreamState {
 	case "ahead":
 		diffs = append(diffs, ui.Badge("Git", fmt.Sprintf("Local Ahead +%d", r.AheadCount), "green"))
@@ -269,7 +269,7 @@ func (r *NodeStatusReport) CollectDifferences() []string {
 		diffs = append(diffs, ui.Badge("Git", fmt.Sprintf("Diverged (+%d, -%d)", r.AheadCount, r.BehindCount), "red"))
 	}
 
-	// 5. 工作区未提交变动 (工作环境 / Working Tree Dirty)
+	// 5. Uncommitted working-tree changes.
 	if r.LocalDirty && r.RemoteDirty {
 		diffs = append(diffs, ui.Badge("Working Tree", "Both Local & Remote Dirty", "yellow"))
 	} else if r.LocalDirty {
@@ -278,7 +278,7 @@ func (r *NodeStatusReport) CollectDifferences() []string {
 		diffs = append(diffs, ui.Badge("Working Tree", "Remote Dirty", "yellow"))
 	}
 
-	// 6. 未追踪文件差异
+	// 6. Untracked-file differences.
 	if r.LocalUntracked > 0 && r.RemoteUntracked > 0 {
 		diffs = append(diffs, ui.Badge("Untracked", fmt.Sprintf("Local +%d, Remote +%d", r.LocalUntracked, r.RemoteUntracked), "yellow"))
 	} else if r.LocalUntracked > 0 {
@@ -287,7 +287,7 @@ func (r *NodeStatusReport) CollectDifferences() []string {
 		diffs = append(diffs, ui.Badge("Untracked", fmt.Sprintf("Remote +%d", r.RemoteUntracked), "yellow"))
 	}
 
-	// 7. 操作系统与工作环境差异 (如 Darwin vs Windows)
+	// 7. OS and working-environment differences.
 	if r.RemoteOS != "" && !strings.EqualFold(r.RemoteOS, runtime.GOOS) {
 		diffs = append(diffs, ui.Badge("Environment", fmt.Sprintf("OS: local(%s) ⟷ remote(%s)", runtime.GOOS, r.RemoteOS), "cyan"))
 	}
@@ -355,7 +355,7 @@ func (m *StatusManager) printDashboard(reports []*NodeStatusReport, defaultNode 
 			continue
 		}
 
-		// 分支对比: 若不同则在明显位置醒目标记
+		// Highlight branch mismatches prominently.
 		if r.RemoteBranch != "" {
 			if r.LocalBranch != r.RemoteBranch {
 				fmt.Printf("   🌿 Branch:        Local: %s | Remote: %s (%s)\n",
@@ -365,7 +365,7 @@ func (m *StatusManager) printDashboard(reports []*NodeStatusReport, defaultNode 
 			}
 		}
 
-		// Git 上下游状态
+		// Git upstream/downstream state.
 		switch r.UpstreamState {
 		case "ahead":
 			fmt.Printf("   🚀 Git Commits:   %s %s\n", ui.BoldGreen("⬆️ "), ui.BoldGreen(fmt.Sprintf("Local Ahead (+%d commits)", r.AheadCount)))
@@ -381,7 +381,7 @@ func (m *StatusManager) printDashboard(reports []*NodeStatusReport, defaultNode 
 			fmt.Printf("      - Remote HEAD: %s\n", r.RemoteHead)
 		}
 
-		// 工作区变动
+		// Working-tree changes.
 		if !r.LocalDirty && !r.RemoteDirty {
 			fmt.Printf("   📝 Working Tree:  Clean\n")
 		} else {
@@ -415,10 +415,10 @@ func (m *StatusManager) printDashboard(reports []*NodeStatusReport, defaultNode 
 			fmt.Printf("                     Remote: %s\n", r.RemoteSize.FormatSummary())
 		}
 
-		// 信任账本
+		// Authorization ledger.
 		fmt.Printf("   🔑 Trust Ledger:  %s\n", r.AuthTrust)
 
-		// 智能建议
+		// Action recommendations.
 		if len(diffs) > 0 {
 			fmt.Printf("   💡 Action:        %s\n", ui.BoldWhite(r.Suggestion))
 		} else {

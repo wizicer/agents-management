@@ -41,7 +41,7 @@ func TestEncodePowerShell(t *testing.T) {
 		t.Fatalf("EncodePowerShell returned empty string")
 	}
 
-	// 解码还原测试
+	// Test decoding back to the original script.
 	rawBytes, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
 		t.Fatalf("failed to decode base64: %v", err)
@@ -76,12 +76,12 @@ func TestNodeEnvPersistentCache(t *testing.T) {
 	r1 := New(false, true)
 	r1.cacheNodeEnv("macmini", &NodeEnv{OS: "darwin", IsWindows: false})
 
-	// 确认没有创建多余的 node_env_cache.json，而是直接写入 nodes.json
+	// Save the cache in nodes.json without creating a separate node_env_cache.json.
 	if _, err := os.Stat(filepath.Join(cfgDir, "node_env_cache.json")); !os.IsNotExist(err) {
 		t.Fatalf("expected no separate node_env_cache.json file")
 	}
 
-	// 新的 Runner 实例应直接从全局 nodes.json 命中，无需任何 SSH 连接
+	// A new Runner must use the disk cache without an SSH connection.
 	r2 := New(false, true)
 	env, err := r2.DetectNodeEnv("macmini")
 	if err != nil {
@@ -91,7 +91,7 @@ func TestNodeEnvPersistentCache(t *testing.T) {
 		t.Fatalf("unexpected cached env: %+v", env)
 	}
 
-	// 验证 InvalidateNodeEnv 同步清除内存与 nodes.json 中的缓存字段
+	// InvalidateNodeEnv must clear both the memory and disk cache fields.
 	r2.InvalidateNodeEnv("macmini")
 	if _, ok := loadNodeEnvFromDisk("macmini"); ok {
 		t.Fatalf("expected nodes.json OS cache cleared after InvalidateNodeEnv")

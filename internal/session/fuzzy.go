@@ -19,27 +19,27 @@ import (
 	"agents_management/internal/ui"
 )
 
-// FuzzyOptions 保存 session fuzzy 命令的参数与过滤配置
+// FuzzyOptions configures session fuzzy queries and filtering.
 type FuzzyOptions struct {
-	Query        string                        // 自然语言查询或关键词 (必填)
-	TargetDir    string                        // 目标工程路径 (为空则默认为当前工程，若是 --all 则忽略)
-	AllDirs      bool                          // 是否搜索全系统所有会话
-	Product      string                        // 过滤特定 Agent ("Codex", "Antigravity", "Devin")
-	MaxCount     int                           // 每个会话最多显示的匹配条数 (默认 5)
-	ContextLen   int                           // 匹配词前后的上下文长度 (默认 60 字符)
-	ListOnly     bool                          // 仅列出匹配的会话概要 (-l)
-	JSON         bool                          // JSON 格式化输出
-	Interactive  bool                          // 是否进入交互式 TUI 浏览模式 (--interactive / --tui)
-	OllamaConfig *config.EffectiveOllamaConfig // 可选配置覆盖 (为空时自动从 config.Manager 读取)
+	Query        string                        // Required natural-language query or keyword.
+	TargetDir    string                        // Target project path; default to the current project and ignore it with --all.
+	AllDirs      bool                          // Search all sessions across the system.
+	Product      string                        // Filter by agent product: Codex, Antigravity, or Devin.
+	MaxCount     int                           // Maximum displayed matches per session, defaulting to five.
+	ContextLen   int                           // Context length around each match, defaulting to 60 characters.
+	ListOnly     bool                          // List matching session summaries only.
+	JSON         bool                          // Output formatted JSON.
+	Interactive  bool                          // Enable the interactive session browser.
+	OllamaConfig *config.EffectiveOllamaConfig // Optional settings override; otherwise read from config.Manager.
 }
 
-// FuzzySessionMatch 记录单个会话的模糊匹配结果及命中的扩展词
+// FuzzySessionMatch contains a session's fuzzy matches and matched expansion terms.
 type FuzzySessionMatch struct {
 	SessionMatch
 	MatchedTerms []string `json:"matched_terms"`
 }
 
-// FuzzyReport 对应 session fuzzy 的完整输出结构
+// FuzzyReport is the complete session fuzzy output structure.
 type FuzzyReport struct {
 	Query           string              `json:"query"`
 	Model           string              `json:"model"`
@@ -78,7 +78,7 @@ type ollamaChatResponse struct {
 
 var thinkBlockRe = regexp.MustCompile(`(?s)<think>.*?</think>`)
 
-// fetchOllamaModels 查询本地 Ollama 服务可用模型列表
+// fetchOllamaModels queries the models available from Ollama.
 func fetchOllamaModels(ctx context.Context, client *http.Client, baseURL string) ([]string, error) {
 	url := strings.TrimRight(baseURL, "/") + "/api/tags"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -110,7 +110,7 @@ func fetchOllamaModels(ctx context.Context, client *http.Client, baseURL string)
 	return names, nil
 }
 
-// ExpandKeywordsWithOllama 调用 Ollama 对用户查询进行关键词与同义/关联概念扩展
+// ExpandKeywordsWithOllama expands a query into related terms and synonyms through Ollama.
 func ExpandKeywordsWithOllama(ctx context.Context, cfg config.EffectiveOllamaConfig, query string) ([]string, error) {
 	timeoutSec := cfg.TimeoutSec
 	if timeoutSec <= 0 {
@@ -216,7 +216,7 @@ func parseExpandedTerms(raw string) ([]string, error) {
 	cleaned := thinkBlockRe.ReplaceAllString(raw, "")
 	cleaned = strings.TrimSpace(cleaned)
 
-	// 剥离可能的 Markdown 代码块围栏
+	// Strip any surrounding Markdown code fence.
 	if strings.HasPrefix(cleaned, "```") {
 		if idx := strings.Index(cleaned, "\n"); idx != -1 {
 			cleaned = cleaned[idx+1:]
@@ -227,7 +227,7 @@ func parseExpandedTerms(raw string) ([]string, error) {
 		cleaned = strings.TrimSpace(cleaned)
 	}
 
-	// 尝试提取最外层 JSON 数组
+	// Try extracting the outermost JSON array.
 	if start := strings.Index(cleaned, "["); start != -1 {
 		if end := strings.LastIndex(cleaned, "]"); end > start {
 			candidate := cleaned[start : end+1]
@@ -261,7 +261,7 @@ func shortSessionID(id string) string {
 	return id
 }
 
-// genericExpandedStopwords 屏蔽联想扩展中极易产生全库噪音的泛化词（不影响用户原始查询词）
+// genericExpandedStopwords filters noisy expansion terms without removing the original query.
 var genericExpandedStopwords = map[string]bool{
 	"command": true, "commands": true, "cmd": true,
 	"file": true, "files": true, "code": true,
@@ -283,7 +283,7 @@ func isNoisyExpandedTerm(low string) bool {
 	if genericExpandedStopwords[low] {
 		return true
 	}
-	// 单个 ASCII 字符过短，极易广泛误命中
+	// Single-character ASCII terms are too short and produce excessive matches.
 	if len([]rune(low)) <= 1 {
 		return true
 	}
@@ -320,7 +320,7 @@ func mergeAndLimitTerms(original string, expanded []string, maxExpanded int) []s
 	return result
 }
 
-// Fuzzy 使用本地 Ollama 进行关键词联想，并在本地 Agent 会话记录中执行多词匹配与排序检索
+// Fuzzy expands terms through Ollama, then searches and ranks local agent sessions.
 func (m *SessionManager) Fuzzy(opts FuzzyOptions) error {
 	query := strings.TrimSpace(opts.Query)
 	if query == "" {
@@ -477,7 +477,7 @@ func (m *SessionManager) Fuzzy(opts FuzzyOptions) error {
 		}
 	}
 
-	// 过滤命中范围过广的扩展词（保留用户原始查询词 terms[0]）
+	// Filter overly broad expanded terms while preserving the original query at terms[0].
 	keptTerm := make([]bool, numTerms)
 	keptTerm[0] = true
 	report.ExpandedTerms = append(report.ExpandedTerms, terms[0])
@@ -543,7 +543,7 @@ func (m *SessionManager) Fuzzy(opts FuzzyOptions) error {
 
 	report.SessionsMatched = len(report.Matches)
 
-	// 按 命中不同扩展词数量降序 -> 总命中次数降序 -> 更新时间降序
+	// Sort by distinct matched terms, total matches, and update time, all descending.
 	sort.Slice(report.Matches, func(i, j int) bool {
 		if len(report.Matches[i].MatchedTerms) != len(report.Matches[j].MatchedTerms) {
 			return len(report.Matches[i].MatchedTerms) > len(report.Matches[j].MatchedTerms)
@@ -594,7 +594,7 @@ func (m *SessionManager) Fuzzy(opts FuzzyOptions) error {
 	return nil
 }
 
-// isBroadExpandedTerm 判断扩展词是否在会话库中命中过于广泛（文档频率过高或单会话命中共现爆炸）
+// isBroadExpandedTerm detects excessive document frequency or per-session co-occurrence.
 func isBroadExpandedTerm(sessionsScanned, docFreq, totalHits int) bool {
 	if docFreq == 0 {
 		return false

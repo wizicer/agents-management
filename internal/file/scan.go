@@ -287,7 +287,7 @@ foreach ($rel in @(%s)) {
 `, m.remoteDirectory(true), follow, strings.Join(quoted, ","))
 }
 
-// parseScanError 提炼远端文件扫描时的结构化错误并输出友好提示
+// parseScanError extracts structured remote scan errors and formats actionable guidance.
 func parseScanError(err error, stderr, node, remoteWorkDir string) error {
 	for _, line := range strings.Split(stderr, "\n") {
 		line = strings.TrimSpace(line)

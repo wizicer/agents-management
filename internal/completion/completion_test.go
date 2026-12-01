@@ -34,7 +34,7 @@ func TestUpdateAndRemoveShellConfigFile(t *testing.T) {
 	tmpDir := t.TempDir()
 	testCfg := filepath.Join(tmpDir, ".zshrc")
 
-	// 初始文件带有些许用户配置
+	// Start with existing user configuration.
 	initialData := "export PATH=$HOME/bin:$PATH\nalias ll='ls -la'\n"
 	if err := os.WriteFile(testCfg, []byte(initialData), 0644); err != nil {
 		t.Fatal(err)
@@ -44,7 +44,7 @@ func TestUpdateAndRemoveShellConfigFile(t *testing.T) {
 	blockEnd := "# <<< test marker <<<"
 	blockContent := "# >>> test marker >>>\necho 'loaded'\n# <<< test marker <<<\n"
 
-	// 1. 首次注入
+	// 1. Install the block for the first time.
 	modified, err := updateShellConfigFile(testCfg, blockStart, blockEnd, blockContent, false)
 	if err != nil {
 		t.Fatalf("expected nil error on first update, got %v", err)
@@ -64,7 +64,7 @@ func TestUpdateAndRemoveShellConfigFile(t *testing.T) {
 		t.Fatalf("block was not injected")
 	}
 
-	// 2. 幂等性检测 (二次更新不重复追加)
+	// 2. Verify that updating again is idempotent.
 	modifiedSecond, err := updateShellConfigFile(testCfg, blockStart, blockEnd, blockContent, false)
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +78,7 @@ func TestUpdateAndRemoveShellConfigFile(t *testing.T) {
 		t.Fatalf("expected exactly 1 marker block, found %d", strings.Count(string(contentAfterSecond), blockStart))
 	}
 
-	// 3. 卸载清除
+	// 3. Remove the installed block.
 	removed, err := removeBlockFromFile(testCfg, blockStart, blockEnd, false)
 	if err != nil {
 		t.Fatalf("expected nil error on remove, got %v", err)
@@ -97,13 +97,13 @@ func TestUpdateAndRemoveShellConfigFile(t *testing.T) {
 }
 
 func TestRunInstallIsolated(t *testing.T) {
-	// 隔离环境测试
+	// Test in an isolated environment.
 	fakeHome := t.TempDir()
 	origHome := os.Getenv("HOME")
 	defer os.Setenv("HOME", origHome)
 	os.Setenv("HOME", fakeHome)
 
-	// 预先创建 .zshrc
+	// Create .zshrc before installation.
 	zshrc := filepath.Join(fakeHome, ".zshrc")
 	_ = os.WriteFile(zshrc, []byte("# My custom zshrc\n"), 0644)
 
@@ -121,7 +121,7 @@ func TestRunInstallIsolated(t *testing.T) {
 		t.Fatalf("expected at least 2 generated completion files, got %v", res.GeneratedFiles)
 	}
 
-	// 验证文件存在
+	// Verify that generated files exist.
 	zshFile := filepath.Join(fakeHome, ".config", "agents-management", "completion.zsh")
 	if _, err := os.Stat(zshFile); err != nil {
 		t.Fatalf("completion.zsh was not created: %v", err)
@@ -132,13 +132,13 @@ func TestRunInstallIsolated(t *testing.T) {
 		t.Fatalf("completion.bash was not created: %v", err)
 	}
 
-	// 验证 .zshrc 注入
+	// Verify the .zshrc integration block.
 	zshrcData, _ := os.ReadFile(zshrc)
 	if !strings.Contains(string(zshrcData), "completion.zsh") {
 		t.Fatalf(".zshrc does not contain completion source line:\n%s", string(zshrcData))
 	}
 
-	// 测试卸载
+	// Test uninstallation.
 	uninstOpts := InstallOptions{
 		Uninstall: true,
 	}
@@ -150,7 +150,7 @@ func TestRunInstallIsolated(t *testing.T) {
 		t.Fatalf("expected uninstalled items, got empty")
 	}
 
-	// 验证卸载后 .zshrc 还原
+	// Verify that uninstallation restores .zshrc.
 	cleanedZshrcData, _ := os.ReadFile(zshrc)
 	if strings.Contains(string(cleanedZshrcData), "completion.zsh") {
 		t.Fatalf(".zshrc still contains completion block after uninstall:\n%s", string(cleanedZshrcData))

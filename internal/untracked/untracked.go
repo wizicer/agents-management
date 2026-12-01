@@ -13,31 +13,31 @@ import (
 	"agents_management/internal/workspace"
 )
 
-// SyncOptions 保存 untracked 同步的全部配置选项
+// SyncOptions configures untracked-file synchronization.
 type SyncOptions struct {
-	Direction string   // "push" 或 "pull"
-	Node      string   // 目标远程节点
-	Paths     []string // 指定同步的目标相对路径列表 (为空或包含 "." 则全量)
-	Proto     string   // "rsync" 或 "tar" (默认: "rsync")
-	MaxSize   string   // 例如 "25M", "50MB", "0" (默认: "25M")
-	SkipLarge bool     // 略过超出大小限制的大文件继续传输其余文件
-	Force     bool     // 强制传输，完全绕过大文件门禁检查 (相当于 -m 0)
+	Direction string   // Either "push" or "pull".
+	Node      string   // Target remote node.
+	Paths     []string // Workspace-relative paths to synchronize; empty or "." selects everything.
+	Proto     string   // Either "rsync" or "tar", defaulting to "rsync".
+	MaxSize   string   // Size limit such as "25M", "50MB", or "0"; defaults to "25M".
+	SkipLarge bool     // Skip oversized files and transfer the remaining selection.
+	Force     bool     // Bypass the per-file size gate, equivalent to an unlimited size.
 	DryRun    bool
 }
 
-// FileInfo 记录待同步文件的路径与体积
+// FileInfo records the path and size of a file selected for synchronization.
 type FileInfo struct {
 	RelPath   string
 	SizeBytes int64
 }
 
-// UntrackedManager 管理未追踪文件的门禁扫描与双协议同步
+// UntrackedManager scans, checks, and transfers untracked files through either protocol.
 type UntrackedManager struct {
 	Runner *runner.Runner
 	WS     *workspace.Info
 }
 
-// New 创建 UntrackedManager 实例
+// New creates an UntrackedManager.
 func New(r *runner.Runner, ws *workspace.Info) *UntrackedManager {
 	return &UntrackedManager{
 		Runner: r,
@@ -45,7 +45,7 @@ func New(r *runner.Runner, ws *workspace.Info) *UntrackedManager {
 	}
 }
 
-// Sync 执行未追踪文件的安全门禁扫描与传输 (支持跨平台适配)
+// Sync checks and transfers untracked files with cross-platform support.
 func (m *UntrackedManager) Sync(opts SyncOptions) error {
 	proto := strings.ToLower(opts.Proto)
 	if proto == "" {
@@ -80,7 +80,7 @@ func (m *UntrackedManager) Sync(opts SyncOptions) error {
 	return fmt.Errorf("invalid direction %q: must be 'push' or 'pull'", opts.Direction)
 }
 
-// syncPush 从本地将未追踪文件推送至远端
+// syncPush transfers local untracked files to the remote node.
 func (m *UntrackedManager) syncPush(opts SyncOptions, proto string, maxBytes int64, env *runner.NodeEnv) error {
 	candidateFiles, err := m.getLocalUntrackedFiles()
 	if err != nil {
@@ -186,12 +186,12 @@ func (m *UntrackedManager) syncPush(opts SyncOptions, proto string, maxBytes int
 	tmpList.Close()
 
 	if env.IsWindows {
-		// Windows 目标节点 (固定基准 C:/Works)
+		// Windows target using the standard Windows Works root.
 		psWorkDir := fmt.Sprintf("C:/Works/%s", m.WS.RelPath)
 		m.Runner.RunSSH(opts.Node, fmt.Sprintf("powershell -NoProfile -Command \"New-Item -ItemType Directory -Force -Path %s\"", psWorkDir))
 
 		if proto == "tar" {
-			// Windows 10/11 内置系统 tar.exe
+			// Use tar.exe provided by Windows 10 and 11.
 			tarPackCmd := fmt.Sprintf("tar -cf - -T %s | ssh %s \"powershell -NoProfile -Command \\\"tar -xf - -C %s\\\"\"", tmpList.Name(), opts.Node, psWorkDir)
 			_, err := m.Runner.RunLocal(m.WS.RepoRoot, "bash", "-c", tarPackCmd)
 			if err != nil {
@@ -206,7 +206,7 @@ func (m *UntrackedManager) syncPush(opts SyncOptions, proto string, maxBytes int
 			}
 		}
 	} else {
-		// POSIX 目标节点
+		// POSIX target.
 		remoteWorkDir := fmt.Sprintf("~/Works/%s", m.WS.RelPath)
 		m.Runner.RunSSH(opts.Node, fmt.Sprintf("mkdir -p %s", remoteWorkDir))
 
@@ -230,7 +230,7 @@ func (m *UntrackedManager) syncPush(opts SyncOptions, proto string, maxBytes int
 	return nil
 }
 
-// parseRemoteFileList 解析包含 "大小 相对路径" 的远端扫描输出
+// parseRemoteFileList parses remote scan lines containing size and relative path.
 func parseRemoteFileList(stdout string) []FileInfo {
 	var files []FileInfo
 	scanner := bufio.NewScanner(strings.NewReader(stdout))
@@ -253,7 +253,7 @@ func parseRemoteFileList(stdout string) []FileInfo {
 	return files
 }
 
-// syncPull 从远端拉取未追踪文件
+// syncPull transfers remote untracked files to the local workspace.
 func (m *UntrackedManager) syncPull(opts SyncOptions, proto string, maxBytes int64, env *runner.NodeEnv) error {
 	var candidateFiles []FileInfo
 	var remoteWorkDir string
@@ -297,7 +297,7 @@ func (m *UntrackedManager) syncPull(opts SyncOptions, proto string, maxBytes int
 		return nil
 	}
 
-	// 大文件门禁检查 (F9)
+	// Check the per-file size gate (F9).
 	var oversized []FileInfo
 	var totalSize int64
 	for _, fi := range candidateFiles {
@@ -366,7 +366,7 @@ func (m *UntrackedManager) syncPull(opts SyncOptions, proto string, maxBytes int
 		return nil
 	}
 
-	// 执行实际传输 (F1: 无论 rsync 还是 tar 均精准只传输未跟踪文件，绝不拉取 .git 或已跟踪文件)
+	// Transfer only untracked files with either protocol, never .git or tracked files (F1).
 	tmpList, err := os.CreateTemp("", "am-untracked-pull-*.txt")
 	if err != nil {
 		return fmt.Errorf("failed to create temporary file list for pull: %w", err)
@@ -393,7 +393,7 @@ func (m *UntrackedManager) syncPull(opts SyncOptions, proto string, maxBytes int
 			}
 		}
 	} else {
-		// POSIX rsync 分支：使用本地临时文件作为 --files-from 清单
+		// For POSIX rsync, use a local temporary file as the --files-from manifest.
 		rsyncArgs := []string{
 			"-az",
 			"--progress",
@@ -425,7 +425,7 @@ func (m *UntrackedManager) runRsyncStream(args []string) error {
 	return cmd.Run()
 }
 
-// getLocalUntrackedFiles 扫描本地 Git 工作区获取 ?? 标记且未被 ignore 的文件
+// getLocalUntrackedFiles finds non-ignored files marked ?? by Git.
 func (m *UntrackedManager) getLocalUntrackedFiles() ([]string, error) {
 	res, err := m.Runner.RunLocal(m.WS.RepoRoot, "git", "-c", "core.quotepath=false", "status", "--porcelain", "-uall")
 	if err != nil {
@@ -446,7 +446,7 @@ func (m *UntrackedManager) getLocalUntrackedFiles() ([]string, error) {
 	return files, nil
 }
 
-// ParseByteSize 解析 "300M", "1M", "50MB", "1024K", "0" 为字节数
+// ParseByteSize converts sizes such as "300M", "1M", "50MB", "1024K", and "0" to bytes.
 func ParseByteSize(s string) (int64, error) {
 	s = strings.TrimSpace(strings.ToUpper(s))
 	if s == "" {
@@ -482,7 +482,7 @@ func ParseByteSize(s string) (int64, error) {
 
 var parseByteSize = ParseByteSize
 
-// FormatBytes 将字节数转换为人类可读字符串
+// FormatBytes formats a byte count for human-readable output.
 func FormatBytes(b int64) string {
 	const unit = 1024
 	if b < unit {
@@ -498,7 +498,7 @@ func FormatBytes(b int64) string {
 
 var formatBytes = FormatBytes
 
-// MatchPathPattern 检查给定相对文件路径 cleanF 是否匹配指定的路径过滤器 cp (支持目录前缀与 Glob 通配符)
+// MatchPathPattern matches a relative path against a directory prefix or glob pattern.
 func MatchPathPattern(cleanF, cp string) bool {
 	if cleanF == cp {
 		return true
@@ -520,8 +520,8 @@ func MatchPathPattern(cleanF, cp string) bool {
 	return false
 }
 
-// FilterFilesByPaths 根据指定的相对路径列表过滤未跟踪文件
-// 若 paths 为空，或包含 "."，则返回全量 files；否则保留匹配前缀或模式的文件
+// FilterFilesByPaths filters untracked files by workspace-relative paths.
+// An empty filter or "." selects all files; otherwise retain prefix or pattern matches.
 func FilterFilesByPaths(files []string, paths []string) []string {
 	if len(paths) == 0 {
 		return files
@@ -551,7 +551,7 @@ func FilterFilesByPaths(files []string, paths []string) []string {
 	return filtered
 }
 
-// FilterFileInfosByPaths 根据指定的相对路径列表过滤 FileInfo 列表
+// FilterFileInfosByPaths filters FileInfo entries by workspace-relative paths.
 func FilterFileInfosByPaths(files []FileInfo, paths []string) []FileInfo {
 	if len(paths) == 0 {
 		return files

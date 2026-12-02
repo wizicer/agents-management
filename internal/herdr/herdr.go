@@ -73,6 +73,7 @@ type Client struct {
 	Out            io.Writer
 	ErrOut         io.Writer
 	Sleep          func(ctx context.Context, d time.Duration) error
+	Now            func() time.Time
 }
 
 // NewClient constructs a Client with default OS runner, environment, and stdio.
@@ -85,6 +86,7 @@ func NewClient(verbose, quiet bool) *Client {
 		Out:            os.Stdout,
 		ErrOut:         os.Stderr,
 		Sleep:          sleepWithContext,
+		Now:            time.Now,
 	}
 }
 
@@ -489,7 +491,22 @@ func (c *Client) Send(ctx context.Context, opts SendOptions) error {
 
 	if opts.InitialDelay > 0 {
 		if !c.Quiet {
-			fmt.Fprintf(c.ErrOut, "⏳ Waiting %s before sending to %s...\n", opts.InitialDelay, resolved.Terminal)
+			if opts.InitialDelay > 30*time.Minute {
+				nowFn := c.Now
+				if nowFn == nil {
+					nowFn = time.Now
+				}
+				now := nowFn()
+				effectiveAt := now.Add(opts.InitialDelay)
+				layout := "2006-01-02 15:04:05"
+				if now.Year() == effectiveAt.Year() && now.YearDay() == effectiveAt.YearDay() {
+					layout = "15:04:05"
+				}
+				fmt.Fprintf(c.ErrOut, "⏳ Waiting %s before sending to %s (effective at %s)...\n",
+					opts.InitialDelay, resolved.Terminal, effectiveAt.Format(layout))
+			} else {
+				fmt.Fprintf(c.ErrOut, "⏳ Waiting %s before sending to %s...\n", opts.InitialDelay, resolved.Terminal)
+			}
 		}
 		if err := c.Sleep(ctx, opts.InitialDelay); err != nil {
 			return err

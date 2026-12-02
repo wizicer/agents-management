@@ -338,6 +338,56 @@ func TestSendEmptyMessagePressesEnter(t *testing.T) {
 	}
 }
 
+func TestSendInitialDelayEffectiveTimeThreshold(t *testing.T) {
+	r := &envMockRunner{}
+	c, _, errOut := newTestClient(&r.mockRunner)
+	c.Runner = r
+	fixedNow := time.Date(2026, 12, 2, 23, 30, 0, 0, time.Local)
+	c.Now = func() time.Time { return fixedNow }
+
+	// Exactly 30m: no effective-at timestamp
+	if err := c.Send(context.Background(), SendOptions{
+		Target:       "t21",
+		Message:      "hi",
+		Count:        1,
+		InitialDelay: 30 * time.Minute,
+	}); err != nil {
+		t.Fatalf("Send 30m failed: %v", err)
+	}
+	if strings.Contains(errOut.String(), "effective at") {
+		t.Fatalf("did not expect effective time for <=30m delay, got %q", errOut.String())
+	}
+
+	// 45m crossing midnight: includes date and time
+	errOut.Reset()
+	if err := c.Send(context.Background(), SendOptions{
+		Target:       "t21",
+		Message:      "hi",
+		Count:        1,
+		InitialDelay: 45 * time.Minute,
+	}); err != nil {
+		t.Fatalf("Send 45m failed: %v", err)
+	}
+	if !strings.Contains(errOut.String(), "effective at 2026-12-03 00:15:00") {
+		t.Fatalf("expected next-day effective time, got %q", errOut.String())
+	}
+
+	// >30m same day: includes HH:MM:SS
+	errOut.Reset()
+	c.Now = func() time.Time { return time.Date(2026, 12, 2, 10, 0, 0, 0, time.Local) }
+	if err := c.Send(context.Background(), SendOptions{
+		Target:       "t21",
+		Message:      "hi",
+		Count:        1,
+		InitialDelay: 40 * time.Minute,
+	}); err != nil {
+		t.Fatalf("Send 40m failed: %v", err)
+	}
+	if !strings.Contains(errOut.String(), "effective at 10:40:00") {
+		t.Fatalf("expected same-day effective time, got %q", errOut.String())
+	}
+}
+
 func TestParseDuration(t *testing.T) {
 	cases := []struct {
 		in      string

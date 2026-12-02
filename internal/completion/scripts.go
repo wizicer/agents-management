@@ -524,6 +524,7 @@ _am() {
                     'read:Print screen and history of a Herdr pane/terminal'
                     'send:Send text to a Herdr pane/terminal with optional loop & delays'
                     'space:Manage the current Herdr space (exit, close)'
+                    'exit:Alias for am hc space exit'
                 )
                 _describe -t hc_cmds 'hc subcommand' hc_cmds
             else
@@ -571,6 +572,12 @@ _am() {
                             '(-y --yes)'{-y,--yes}'[Skip confirmation prompt]' \
                             '(--timeout)'--timeout'[Max wait time for other terminals to exit]:duration:'
                     fi
+                    ;;
+                exit)
+                    _arguments \
+                        $global_opts \
+                        '(-y --yes)'{-y,--yes}'[Skip confirmation prompt]' \
+                        '(--timeout)'--timeout'[Max wait time for other terminals to exit]:duration:'
                     ;;
                 esac
             fi
@@ -1052,7 +1059,11 @@ _am_completion() {
         ;;
     hc|herdr)
         if [ $cword -eq 2 ]; then
-            COMPREPLY=($(compgen -W "probe read send space -h --help" -- "$cur"))
+            COMPREPLY=($(compgen -W "probe read send space exit -h --help" -- "$cur"))
+        elif [ "${words[2]}" = "exit" ]; then
+            if [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "-y --yes --timeout -h --help" -- "$cur"))
+            fi
         elif [ "${words[2]}" = "space" ]; then
             if [ $cword -eq 3 ]; then
                 COMPREPLY=($(compgen -W "exit close -h --help" -- "$cur"))

@@ -24,6 +24,7 @@ Subcommands:
   read [target] [options]  Read screen & history of a pane/terminal (default: partner)
   send <message> [options] Send text to a pane/terminal, with optional loop & delays
   space exit [options]     Exit all other terminals in current space, then exit self (alias: close)
+  exit [options]           Alias for 'am hc space exit'
 
 Target Resolution:
   p, partner               Other panel in the same tab as $HC_TERMINAL_ID (prefers agent panel)
@@ -125,6 +126,8 @@ func handleHerdr(args []string, showHelp bool, verbose, quiet bool) {
 			fmt.Println(herdrReadHelp)
 		case "send":
 			fmt.Println(herdrSendHelp)
+		case "exit":
+			fmt.Println(herdrSpaceExitHelp)
 		case "space":
 			if len(subArgs) > 0 && (subArgs[0] == "exit" || subArgs[0] == "close") {
 				fmt.Println(herdrSpaceExitHelp)
@@ -153,6 +156,8 @@ func handleHerdr(args []string, showHelp bool, verbose, quiet bool) {
 		handleHerdrRead(ctx, client, subArgs)
 	case "send":
 		handleHerdrSend(ctx, client, subArgs)
+	case "exit":
+		handleHerdrSpace(ctx, client, append([]string{"exit"}, subArgs...))
 	case "space":
 		handleHerdrSpace(ctx, client, subArgs)
 	default:

@@ -19,6 +19,7 @@ const (
 	hitTaskStop
 	hitTaskRestart
 	hitTaskClose
+	hitQuit
 )
 
 type hitbox struct {
@@ -244,6 +245,8 @@ func (st *tuiState) handleEvent(ev inputEvent) (quit bool) {
 								st.removeTask(t.ID)
 							}
 						}
+					case hitQuit:
+						return true
 					}
 					return false
 				}
@@ -507,14 +510,27 @@ func (st *tuiState) render() {
 	buf.WriteString("\x1b[H") // move cursor to (1,1)
 
 	// Row 1: Header
-	title := fmt.Sprintf("⚡ am actions  (%s)", st.dir)
+	// Row 1: Header with clickable [x Quit] button on the top-right
+	title := fmt.Sprintf("am actions  (%s)", st.dir)
 	running := st.mgr.RunningCount()
-	rightInfo := fmt.Sprintf("Running: %d ", running)
-	pad := w - len([]rune(title)) - len([]rune(rightInfo))
+	runInfo := fmt.Sprintf("Running: %d  ", running)
+	quitBtn := "[x Quit]"
+	rightWidth := len([]rune(runInfo)) + len([]rune(quitBtn))
+	maxTitle := w - rightWidth - 1
+	if maxTitle < 10 {
+		maxTitle = 10
+	}
+	shownTitle := truncateRunes(title, maxTitle)
+	pad := w - len([]rune(shownTitle)) - rightWidth
 	if pad < 1 {
 		pad = 1
 	}
-	buf.WriteString("\x1b[1;36m" + truncateRunes(title, w-len(rightInfo)-1) + strings.Repeat(" ", pad) + "\x1b[0;32m" + rightInfo + "\x1b[0m\x1b[K\r\n")
+	quitX1 := len([]rune(shownTitle)) + pad + len([]rune(runInfo)) + 1
+	st.hitboxes = append(st.hitboxes, hitbox{
+		x1: quitX1, y1: 1, x2: quitX1 + len([]rune(quitBtn)) - 1, y2: 1,
+		kind: hitQuit,
+	})
+	buf.WriteString("\x1b[1;36m" + shownTitle + strings.Repeat(" ", pad) + "\x1b[0;32m" + runInfo + "\x1b[1;31m" + quitBtn + "\x1b[0m\x1b[K\r\n")
 
 	// Row 2: Tab Bar (clickable)
 	tasks := st.mgr.Tasks()

@@ -268,6 +268,18 @@ func TestTUIAutoReturnOnExitZero(t *testing.T) {
 	}
 }
 
+func TestTUIClickQuitButton(t *testing.T) {
+	st := &tuiState{
+		mgr:    NewManager(),
+		width:  80,
+		height: 24,
+	}
+	st.hitboxes = []hitbox{{x1: 73, y1: 1, x2: 80, y2: 1, kind: hitQuit}}
+	if !st.handleEvent(inputEvent{key: "mouse", btn: 0, mouseX: 75, mouseY: 1}) {
+		t.Fatal("expected clicking [x Quit] hitbox to quit TUI")
+	}
+}
+
 func TestParseInputSeqMouseAndKeys(t *testing.T) {
 	ev, n := parseInputSeq([]byte("\x1b[<0;15;8M"))
 	if ev.key != "mouse" || ev.btn != 0 || ev.mouseX != 15 || ev.mouseY != 8 || ev.isMove || n != 10 {

@@ -712,7 +712,7 @@ func (c *Client) SpaceClose(ctx context.Context, opts SpaceCloseOptions) error {
 	}
 	pollInterval := opts.PollInterval
 	if pollInterval <= 0 {
-		pollInterval = 300 * time.Millisecond
+		pollInterval = 150 * time.Millisecond
 	}
 
 	list, err := c.listApp(ctx)
@@ -820,9 +820,9 @@ func (c *Client) SpaceClose(ctx context.Context, opts SpaceCloseOptions) error {
 			if err := c.Sleep(ctx, pollInterval); err != nil {
 				return err
 			}
-			// Re-send Ctrl+C x2 + exit periodically for remaining live terminals
+			// Re-send Ctrl+C x2 + exit quickly for remaining live terminals
 			// (e.g. nested ssh/tmux sessions where one exit only peels one layer).
-			if (attempt+1)%3 == 0 {
+			if (attempt+1)%2 == 0 {
 				if err := c.sendExitSequence(ctx, remaining); err != nil {
 					return err
 				}
@@ -852,13 +852,13 @@ func (c *Client) sendExitSequence(ctx context.Context, targets []spaceTarget) er
 	for _, t := range targets {
 		_, _ = c.runCmdEnv(ctx, []string{"HC_TERMINAL_ID"}, "hc", "keys", "--", t.Terminal, "ctrl+c")
 	}
-	if err := c.Sleep(ctx, 150*time.Millisecond); err != nil {
+	if err := c.Sleep(ctx, 100*time.Millisecond); err != nil {
 		return err
 	}
 	for _, t := range targets {
 		_, _ = c.runCmdEnv(ctx, []string{"HC_TERMINAL_ID"}, "hc", "keys", "--", t.Terminal, "ctrl+c")
 	}
-	if err := c.Sleep(ctx, 250*time.Millisecond); err != nil {
+	if err := c.Sleep(ctx, 150*time.Millisecond); err != nil {
 		return err
 	}
 	for _, t := range targets {

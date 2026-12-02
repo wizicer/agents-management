@@ -2,11 +2,30 @@ package workspace
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
 
 func TestDetectContextInCurrentRepo(t *testing.T) {
+	worksRoot := t.TempDir()
+	t.Setenv("AM_WORKS_ROOT", worksRoot)
+	repoRoot := filepath.Join(worksRoot, "team", "project")
+	if err := os.MkdirAll(repoRoot, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"init", "--initial-branch=main"},
+		{"-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "Initial commit"},
+	} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = repoRoot
+		if output, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, output)
+		}
+	}
+	t.Chdir(repoRoot)
+
 	info, err := DetectContext()
 	if err != nil {
 		t.Fatalf("DetectContext failed: %v", err)
@@ -20,7 +39,7 @@ func TestDetectContextInCurrentRepo(t *testing.T) {
 		t.Errorf("expected non-empty RelPath")
 	}
 
-	expectedRel := filepath.ToSlash("2-scripts/ops/agents_management")
+	expectedRel := "team/project"
 	if info.RelPath != expectedRel {
 		t.Errorf("expected RelPath %q, got %q", expectedRel, info.RelPath)
 	}

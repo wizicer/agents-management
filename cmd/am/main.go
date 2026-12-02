@@ -30,8 +30,6 @@ import (
 	"agents_management/internal/workspace"
 )
 
-const version = "0.2.0"
-
 const rootHelp = `Usage: am <command> [arguments] [options]
 
 Agents Management (am) - Distributed workspace synchronization & trust management tool.
@@ -1228,7 +1226,7 @@ func main() {
 	}
 
 	if showVersion || (len(remainingArgs) == 1 && remainingArgs[0] == "version") {
-		fmt.Printf("am version %s\n", version)
+		fmt.Println(versionSummary())
 		os.Exit(0)
 	}
 
@@ -1241,7 +1239,7 @@ func main() {
 	subArgs := remainingArgs[1:]
 
 	if subCmd == "version" {
-		fmt.Printf("am version %s\n", version)
+		fmt.Println(versionSummary())
 		os.Exit(0)
 	}
 

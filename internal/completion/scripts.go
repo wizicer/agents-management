@@ -523,6 +523,7 @@ _am() {
                     'probe:Inspect basic info of a Herdr pane/terminal'
                     'read:Print screen and history of a Herdr pane/terminal'
                     'send:Send text to a Herdr pane/terminal with optional loop & delays'
+                    'space:Manage the current Herdr space (close)'
                 )
                 _describe -t hc_cmds 'hc subcommand' hc_cmds
             else
@@ -555,6 +556,18 @@ _am() {
                         '(--if)'--if'[Only send if status matches]:status:(idle working)' \
                         '(--json)'--json'[JSON output]' \
                         '1:message:'
+                    ;;
+                space)
+                    if (( CURRENT == 3 )); then
+                        local -a space_cmds
+                        space_cmds=('close:Close all other terminals in current space, then exit self')
+                        _describe -t space_cmds 'space subcommand' space_cmds
+                    elif [[ $words[3] == "close" ]]; then
+                        _arguments \
+                            $global_opts \
+                            '(-y --yes)'{-y,--yes}'[Skip confirmation prompt]' \
+                            '(--timeout)'--timeout'[Max wait time for other terminals to exit]:duration:'
+                    fi
                     ;;
                 esac
             fi
@@ -1036,7 +1049,13 @@ _am_completion() {
         ;;
     hc|herdr)
         if [ $cword -eq 2 ]; then
-            COMPREPLY=($(compgen -W "probe read send -h --help" -- "$cur"))
+            COMPREPLY=($(compgen -W "probe read send space -h --help" -- "$cur"))
+        elif [ "${words[2]}" = "space" ]; then
+            if [ $cword -eq 3 ]; then
+                COMPREPLY=($(compgen -W "close -h --help" -- "$cur"))
+            elif [ "${words[3]}" = "close" ] && [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "-y --yes --timeout -h --help" -- "$cur"))
+            fi
         elif [ "${words[2]}" = "probe" ]; then
             if [[ "$cur" == -* ]]; then
                 COMPREPLY=($(compgen -W "--json -h --help" -- "$cur"))

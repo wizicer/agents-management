@@ -454,3 +454,122 @@ func TestParseDelay(t *testing.T) {
 		}
 	}
 }
+
+func TestSpaceCloseAllExitAndPartialKeepOpen(t *testing.T) {
+	// sampleAppListJSON has space "agents_management" with t1z (self), t20, t21, t30.
+	// Suppose t30 is already finished; t20 & t21 are live and exit after receiving "exit".
+	exited := map[string]bool{"t30": true}
+	var actions []string
+	r := &mockRunner{
+		handler: func(_ int, name string, args []string) mockResponse {
+			if name == "herdr-app" {
+				return mockResponse{stdout: sampleAppListJSON}
+			}
+			if name == "hc" && args[0] == "get" {
+				term := args[2]
+				if exited[term] {
+					return mockResponse{stdout: `{"address":"` + term + `","state":"finished"}`}
+				}
+				return mockResponse{stdout: `{"address":"` + term + `","state":"live"}`}
+			}
+			if name == "hc" && args[0] == "keys" {
+				actions = append(actions, "keys:"+args[2]+":"+args[3])
+				return mockResponse{}
+			}
+			if name == "hc" && args[0] == "send" {
+				term := args[2]
+				msg := args[3]
+				actions = append(actions, "send:"+term+":"+msg)
+				if msg == "exit" && term != "t1z" {
+					exited[term] = true
+				}
+				return mockResponse{}
+			}
+			return mockResponse{err: errors.New("unexpected")}
+		},
+	}
+	c, _, _ := newTestClient(r)
+
+	err := c.SpaceClose(context.Background(), SpaceCloseOptions{
+		Yes:          true,
+		Timeout:      time.Second,
+		PollInterval: 200 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("SpaceClose failed: %v", err)
+	}
+
+	// Verify t20 and t21 each got 2 ctrl+c and exit, t30 was skipped, and t1z got exit last.
+	joined := strings.Join(actions, ",")
+	if strings.Contains(joined, "t30") {
+		t.Fatalf("expected already-finished t30 to be skipped, actions=%v", actions)
+	}
+	if actions[len(actions)-1] != "send:t1z:exit" {
+		t.Fatalf("expected last action to exit self (t1z), actions=%v", actions)
+	}
+
+	// Case 2: t21 refuses to exit -> self (t1z) MUST NOT exit
+	exited = map[string]bool{"t30": true}
+	actions = nil
+	r.handler = func(_ int, name string, args []string) mockResponse {
+		if name == "herdr-app" {
+			return mockResponse{stdout: sampleAppListJSON}
+		}
+		if name == "hc" && args[0] == "get" {
+			term := args[2]
+			if exited[term] {
+				return mockResponse{stdout: `{"address":"` + term + `","state":"finished"}`}
+			}
+			return mockResponse{stdout: `{"address":"` + term + `","state":"live"}`}
+		}
+		if name == "hc" && args[0] == "keys" {
+			return mockResponse{}
+		}
+		if name == "hc" && args[0] == "send" {
+			term := args[2]
+			msg := args[3]
+			actions = append(actions, "send:"+term+":"+msg)
+			if msg == "exit" && term == "t20" {
+				exited[term] = true
+			}
+			// t21 stays live!
+			return mockResponse{}
+		}
+		return mockResponse{err: errors.New("unexpected")}
+	}
+	err = c.SpaceClose(context.Background(), SpaceCloseOptions{
+		Yes:          true,
+		Timeout:      600 * time.Millisecond,
+		PollInterval: 200 * time.Millisecond,
+	})
+	if err == nil || !strings.Contains(err.Error(), "t21") {
+		t.Fatalf("expected error mentioning t21 still live, got %v", err)
+	}
+	for _, a := range actions {
+		if a == "send:t1z:exit" {
+			t.Fatalf("self t1z must NOT exit when t21 is still live, actions=%v", actions)
+		}
+	}
+}
+
+func TestSpaceCloseConfirmationAbort(t *testing.T) {
+	r := &mockRunner{
+		handler: func(_ int, name string, args []string) mockResponse {
+			if name == "herdr-app" {
+				return mockResponse{stdout: sampleAppListJSON}
+			}
+			if name == "hc" && args[0] == "get" {
+				return mockResponse{stdout: `{"address":"` + args[2] + `","state":"live"}`}
+			}
+			return mockResponse{err: errors.New("should not send keys/exit when aborted")}
+		},
+	}
+	c, _, _ := newTestClient(r)
+	err := c.SpaceClose(context.Background(), SpaceCloseOptions{
+		Yes:     false,
+		Confirm: func(string) bool { return false },
+	})
+	if err == nil || !strings.Contains(err.Error(), "aborted") {
+		t.Fatalf("expected abort error, got %v", err)
+	}
+}

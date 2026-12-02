@@ -683,3 +683,199 @@ func formatDisplayDuration(d time.Duration) string {
 	}
 	return s
 }
+
+// SpaceCloseOptions configures `am hc space close`.
+type SpaceCloseOptions struct {
+	Yes          bool
+	Timeout      time.Duration
+	PollInterval time.Duration
+	Confirm      func(prompt string) bool
+}
+
+type spaceTarget struct {
+	AppTerminal
+	Tab string
+}
+
+// SpaceClose finds all other terminals in the current space, sends Ctrl+C twice
+// followed by "exit", waits for all of them to exit, and then exits the current
+// terminal only if every other terminal exited cleanly.
+func (c *Client) SpaceClose(ctx context.Context, opts SpaceCloseOptions) error {
+	self := strings.TrimSpace(c.SelfTerminalID)
+	if self == "" {
+		return fmt.Errorf("HC_TERMINAL_ID is not set; cannot determine current space")
+	}
+
+	timeout := opts.Timeout
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	pollInterval := opts.PollInterval
+	if pollInterval <= 0 {
+		pollInterval = 300 * time.Millisecond
+	}
+
+	list, err := c.listApp(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to list herdr spaces: %w", err)
+	}
+
+	var currentSpace *AppSpace
+	for i := range list.Spaces {
+		sp := &list.Spaces[i]
+		for _, tb := range sp.Tabs {
+			for _, term := range tb.Terminals {
+				if term.Terminal == self {
+					currentSpace = sp
+					break
+				}
+			}
+			if currentSpace != nil {
+				break
+			}
+		}
+		if currentSpace != nil {
+			break
+		}
+	}
+	if currentSpace == nil {
+		return fmt.Errorf("current terminal %q not found in herdr-app ls", self)
+	}
+
+	var others []spaceTarget
+	for _, tb := range currentSpace.Tabs {
+		for _, term := range tb.Terminals {
+			if term.Terminal != self {
+				others = append(others, spaceTarget{AppTerminal: term, Tab: tb.Name})
+			}
+		}
+	}
+
+	var liveTargets []spaceTarget
+	for _, t := range others {
+		live, err := c.isTerminalLive(ctx, t.Terminal)
+		if err != nil || live {
+			liveTargets = append(liveTargets, t)
+		}
+	}
+
+	if !opts.Yes {
+		if len(liveTargets) == 0 {
+			prompt := fmt.Sprintf("No other live terminals in space %q. Exit current terminal %s? [y/N]: ", currentSpace.Name, self)
+			if !c.promptConfirm(opts.Confirm, prompt) {
+				return fmt.Errorf("space close aborted")
+			}
+		} else {
+			fmt.Fprintf(c.ErrOut, "⚠️  Space %q has %d other live terminal(s) to close:\n", currentSpace.Name, len(liveTargets))
+			for _, t := range liveTargets {
+				extra := ""
+				if t.App != "" {
+					extra = fmt.Sprintf(" (%s", t.App)
+					if t.Status != "" {
+						extra += " [" + t.Status + "]"
+					}
+					extra += ")"
+				}
+				fmt.Fprintf(c.ErrOut, "   • %s [tab %s]%s\n", t.Terminal, t.Tab, extra)
+			}
+			prompt := fmt.Sprintf("Send Ctrl+C x2 + exit to these %d terminal(s), then exit %s? [y/N]: ", len(liveTargets), self)
+			if !c.promptConfirm(opts.Confirm, prompt) {
+				return fmt.Errorf("space close aborted")
+			}
+		}
+	}
+
+	if len(liveTargets) > 0 {
+		if !c.Quiet {
+			fmt.Fprintf(c.ErrOut, "🛑 Closing %d terminal(s) in space %q...\n", len(liveTargets), currentSpace.Name)
+		}
+		for _, t := range liveTargets {
+			_, _ = c.runCmdEnv(ctx, []string{"HC_TERMINAL_ID"}, "hc", "keys", "--", t.Terminal, "ctrl+c")
+		}
+		if err := c.Sleep(ctx, 150*time.Millisecond); err != nil {
+			return err
+		}
+		for _, t := range liveTargets {
+			_, _ = c.runCmdEnv(ctx, []string{"HC_TERMINAL_ID"}, "hc", "keys", "--", t.Terminal, "ctrl+c")
+		}
+		if err := c.Sleep(ctx, 250*time.Millisecond); err != nil {
+			return err
+		}
+		for _, t := range liveTargets {
+			if _, err := c.runCmdEnv(ctx, []string{"HC_TERMINAL_ID"}, "hc", "send", "--", t.Terminal, "exit"); err != nil {
+				fmt.Fprintf(c.ErrOut, "⚠️  Failed to send exit to %s: %v\n", t.Terminal, err)
+			}
+		}
+
+		nowFn := c.Now
+		if nowFn == nil {
+			nowFn = time.Now
+		}
+		deadline := nowFn().Add(timeout)
+		maxPolls := int(timeout/pollInterval) + 1
+		remaining := liveTargets
+
+		for attempt := 0; attempt < maxPolls; attempt++ {
+			var stillLive []spaceTarget
+			for _, t := range remaining {
+				live, err := c.isTerminalLive(ctx, t.Terminal)
+				if err != nil || live {
+					stillLive = append(stillLive, t)
+				}
+			}
+			remaining = stillLive
+			if len(remaining) == 0 {
+				break
+			}
+			if !nowFn().Before(deadline) {
+				break
+			}
+			if err := c.Sleep(ctx, pollInterval); err != nil {
+				return err
+			}
+		}
+
+		if len(remaining) > 0 {
+			var names []string
+			for _, t := range remaining {
+				names = append(names, t.Terminal)
+			}
+			return fmt.Errorf("kept current terminal %s open: %d terminal(s) still live (%s)",
+				self, len(remaining), strings.Join(names, ", "))
+		}
+	}
+
+	if !c.Quiet {
+		fmt.Fprintf(c.ErrOut, "✅ All other terminals in space %q exited. Exiting %s...\n", currentSpace.Name, self)
+	}
+	if _, err := c.runCmdEnv(ctx, []string{"HC_TERMINAL_ID"}, "hc", "send", "--", self, "exit"); err != nil {
+		return fmt.Errorf("failed to exit current terminal %s: %w", self, err)
+	}
+	return nil
+}
+
+func (c *Client) isTerminalLive(ctx context.Context, terminal string) (bool, error) {
+	out, err := c.runCmd(ctx, "hc", "get", "--json", terminal)
+	if err != nil {
+		if strings.Contains(err.Error(), "not_found") {
+			return false, nil
+		}
+		return true, err
+	}
+	var info TerminalInfo
+	if uErr := json.Unmarshal(out, &info); uErr != nil {
+		return true, uErr
+	}
+	return info.State == "live", nil
+}
+
+func (c *Client) promptConfirm(custom func(string) bool, prompt string) bool {
+	if custom != nil {
+		return custom(prompt)
+	}
+	fmt.Fprint(c.ErrOut, prompt)
+	var answer string
+	_, _ = fmt.Scanln(&answer)
+	answer = strings.ToLower(strings.TrimSpace(answer))
+	return answer == "y" || answer == "yes"
+}

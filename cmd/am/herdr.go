@@ -23,6 +23,7 @@ Subcommands:
   probe [target]           Inspect basic info of a pane/terminal (default: partner)
   read [target] [options]  Read screen & history of a pane/terminal (default: partner)
   send <message> [options] Send text to a pane/terminal, with optional loop & delays
+  space close [options]    Close all other terminals in current space, then exit self
 
 Target Resolution:
   p, partner               Other panel in the same tab as $HC_TERMINAL_ID (prefers agent panel)
@@ -76,6 +77,26 @@ Wait & hc Pass-through Options:
       --json               Pass '--json' to 'hc send'
   -h, --help               Show help`
 
+const herdrSpaceHelp = `Usage: am hc space <subcommand> [options]
+
+Manage the current Herdr space.
+
+Subcommands:
+  close [-y] [--timeout <dur>]  Close all other terminals in current space (Ctrl+C x2 + exit),
+                                then exit current terminal only if all others exited cleanly`
+
+const herdrSpaceCloseHelp = `Usage: am hc space close [options]
+
+Find all other live terminals in the same Herdr space as $HC_TERMINAL_ID,
+send Ctrl+C twice followed by 'exit' to each of them, and wait for them to exit.
+If all other terminals exit cleanly, exits the current terminal as well;
+otherwise keeps the current terminal open and reports remaining live terminals.
+
+Options:
+  -y, --yes            Skip confirmation prompt
+      --timeout <dur>  Max wait time for other terminals to exit (default: 10s)
+  -h, --help           Show help`
+
 func handleHerdr(args []string, showHelp bool, verbose, quiet bool) {
 	if len(args) == 0 {
 		if showHelp {
@@ -101,6 +122,12 @@ func handleHerdr(args []string, showHelp bool, verbose, quiet bool) {
 			fmt.Println(herdrReadHelp)
 		case "send":
 			fmt.Println(herdrSendHelp)
+		case "space":
+			if len(subArgs) > 0 && subArgs[0] == "close" {
+				fmt.Println(herdrSpaceCloseHelp)
+			} else {
+				fmt.Println(herdrSpaceHelp)
+			}
 		default:
 			fmt.Println(herdrHelp)
 		}
@@ -123,8 +150,62 @@ func handleHerdr(args []string, showHelp bool, verbose, quiet bool) {
 		handleHerdrRead(ctx, client, subArgs)
 	case "send":
 		handleHerdrSend(ctx, client, subArgs)
+	case "space":
+		handleHerdrSpace(ctx, client, subArgs)
 	default:
 		fmt.Fprintf(os.Stderr, "Error: unknown 'am hc' subcommand %q\n\n%s\n", sub, herdrHelp)
+		os.Exit(1)
+	}
+}
+
+func handleHerdrSpace(ctx context.Context, client *herdr.Client, args []string) {
+	if len(args) == 0 {
+		fmt.Println(herdrSpaceHelp)
+		return
+	}
+	sub := args[0]
+	subArgs := args[1:]
+	switch sub {
+	case "close":
+		opts := herdr.SpaceCloseOptions{
+			Timeout: 10 * time.Second,
+		}
+		for i := 0; i < len(subArgs); i++ {
+			a := subArgs[i]
+			switch {
+			case a == "-y" || a == "--yes":
+				opts.Yes = true
+			case a == "--timeout":
+				if i+1 >= len(subArgs) {
+					fmt.Fprintln(os.Stderr, "Error: --timeout requires a duration")
+					os.Exit(1)
+				}
+				i++
+				d, err := herdr.ParseDuration(subArgs[i])
+				if err != nil || d <= 0 {
+					fmt.Fprintf(os.Stderr, "Error: invalid --timeout %q\n", subArgs[i])
+					os.Exit(1)
+				}
+				opts.Timeout = d
+			case strings.HasPrefix(a, "--timeout="):
+				val := strings.SplitN(a, "=", 2)[1]
+				d, err := herdr.ParseDuration(val)
+				if err != nil || d <= 0 {
+					fmt.Fprintf(os.Stderr, "Error: invalid --timeout %q\n", val)
+					os.Exit(1)
+				}
+				opts.Timeout = d
+			default:
+				fmt.Fprintf(os.Stderr, "Error: unknown argument %q for 'am hc space close'\n", a)
+				os.Exit(1)
+			}
+		}
+		if err := client.SpaceClose(ctx, opts); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+	default:
+		fmt.Fprintf(os.Stderr, "Error: unknown 'am hc space' subcommand %q\n\n%s\n", sub, herdrSpaceHelp)
 		os.Exit(1)
 	}
 }

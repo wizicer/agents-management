@@ -29,6 +29,7 @@ archives:
     name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
     files:
       - README.md
+      - LICENSE
       - src: build/completions/*
         dst: completions
         strip_parent: true

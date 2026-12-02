@@ -23,9 +23,7 @@ inspect local agent sessions, and back up or archive finished projects.
 
 ### macOS: prebuilt binary
 
-The first macOS distribution round is validated locally. The public commands
-below become available after the first GitHub Release and tap update are published.
-Packages are built for Apple Silicon (`arm64`) and Intel (`amd64`).
+Prebuilt packages are available for Apple Silicon (`arm64`) and Intel (`amd64`).
 
 With Homebrew:
 
@@ -54,7 +52,7 @@ privileges. It does not change shell startup files. Add that directory to your
 `PATH` if needed. To select a version or another directory:
 
 ```sh
-sh install-am.sh --version 0.2.0 --bin-dir "$HOME/bin"
+sh install-am.sh --version 0.2.2 --bin-dir "$HOME/bin"
 ```
 
 Re-run the installer to upgrade or select a previous release. Use the original

@@ -383,8 +383,22 @@ func TestSendInitialDelayEffectiveTimeThreshold(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Send 40m failed: %v", err)
 	}
-	if !strings.Contains(errOut.String(), "Waiting 40m0s before sending to t21 (effective at 10:40:00)") {
+	if !strings.Contains(errOut.String(), "Waiting 40m before sending to t21 (effective at 10:40:00)") {
 		t.Fatalf("expected rounded duration and same-day effective time, got %q", errOut.String())
+	}
+
+	// Whole hours omit trailing 0m0s
+	errOut.Reset()
+	if err := c.Send(context.Background(), SendOptions{
+		Target:       "t21",
+		Message:      "hi",
+		Count:        1,
+		InitialDelay: 2 * time.Hour,
+	}); err != nil {
+		t.Fatalf("Send 2h failed: %v", err)
+	}
+	if !strings.Contains(errOut.String(), "Waiting 2h before sending to t21 (effective at 12:00:00)") {
+		t.Fatalf("expected 2h without 0m0s, got %q", errOut.String())
 	}
 }
 

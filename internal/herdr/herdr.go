@@ -670,8 +670,16 @@ func ParseDelay(raw string, now time.Time) (time.Duration, error) {
 }
 
 func formatDisplayDuration(d time.Duration) string {
-	if d >= time.Second {
-		return d.Round(time.Second).String()
+	if d < time.Second {
+		return d.String()
 	}
-	return d.String()
+	rounded := d.Round(time.Second)
+	s := rounded.String()
+	if rounded >= time.Minute {
+		s = strings.TrimSuffix(s, "0s")
+		if rounded >= time.Hour {
+			s = strings.TrimSuffix(s, "0m")
+		}
+	}
+	return s
 }

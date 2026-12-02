@@ -289,21 +289,13 @@ func (st *tuiState) handleEvent(ev inputEvent) (quit bool) {
 				st.applyFilter()
 			}
 		case "up", "k":
-			if st.selected > 0 {
-				st.selected--
-			}
+			st.moveSelection(0, -1)
 		case "down", "j":
-			if st.selected < len(st.filtered)-1 {
-				st.selected++
-			}
+			st.moveSelection(0, 1)
 		case "left", "h":
-			if st.selected > 0 {
-				st.selected--
-			}
+			st.moveSelection(-1, 0)
 		case "right", "l":
-			if st.selected < len(st.filtered)-1 {
-				st.selected++
-			}
+			st.moveSelection(1, 0)
 		case "enter", " ":
 			if st.selected >= 0 && st.selected < len(st.filtered) {
 				st.launchAction(st.filtered[st.selected])
@@ -379,6 +371,97 @@ func (st *tuiState) removeTask(id int) {
 	st.mgr.mu.Unlock()
 	if st.activeTab > len(kept) {
 		st.activeTab = 0
+	}
+}
+
+func (st *tuiState) moveSelection(dx, dy int) {
+	if len(st.filtered) == 0 {
+		return
+	}
+	var btns []hitbox
+	curIdx := -1
+	for _, hb := range st.hitboxes {
+		if hb.kind == hitButton {
+			if hb.idx == st.selected {
+				curIdx = len(btns)
+			}
+			btns = append(btns, hb)
+		}
+	}
+	if curIdx < 0 {
+		// Fallback to linear movement if hitboxes haven't been rendered yet.
+		if dx+dy < 0 && st.selected > 0 {
+			st.selected--
+		} else if dx+dy > 0 && st.selected < len(st.filtered)-1 {
+			st.selected++
+		}
+		return
+	}
+
+	cur := btns[curIdx]
+	if dx != 0 {
+		best := -1
+		for i, b := range btns {
+			if b.y1 != cur.y1 {
+				continue
+			}
+			if dx < 0 && b.x1 < cur.x1 {
+				if best == -1 || b.x1 > btns[best].x1 {
+					best = i
+				}
+			} else if dx > 0 && b.x1 > cur.x1 {
+				if best == -1 || b.x1 < btns[best].x1 {
+					best = i
+				}
+			}
+		}
+		if best >= 0 {
+			st.selected = btns[best].idx
+			return
+		}
+		// Wrap to adjacent linear item when at row edge
+		if dx < 0 && st.selected > 0 {
+			st.selected--
+		} else if dx > 0 && st.selected < len(st.filtered)-1 {
+			st.selected++
+		}
+		return
+	}
+
+	// Vertical movement: find nearest row above (dy < 0) or below (dy > 0)
+	targetY := -1
+	for _, b := range btns {
+		if dy < 0 && b.y1 < cur.y1 {
+			if targetY == -1 || b.y1 > targetY {
+				targetY = b.y1
+			}
+		} else if dy > 0 && b.y1 > cur.y1 {
+			if targetY == -1 || b.y1 < targetY {
+				targetY = b.y1
+			}
+		}
+	}
+	if targetY == -1 {
+		return
+	}
+
+	best := -1
+	bestDist := 1 << 30
+	for i, b := range btns {
+		if b.y1 != targetY {
+			continue
+		}
+		dist := b.x1 - cur.x1
+		if dist < 0 {
+			dist = -dist
+		}
+		if dist < bestDist {
+			bestDist = dist
+			best = i
+		}
+	}
+	if best >= 0 {
+		st.selected = btns[best].idx
 	}
 }
 

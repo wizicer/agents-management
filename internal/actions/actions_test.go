@@ -1,6 +1,7 @@
 package actions
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -156,15 +157,62 @@ func TestManagerLifecycleAndSingleInstance(t *testing.T) {
 		t.Fatalf("expected output to contain hello-actions, lines=%v", lines)
 	}
 
-	// 2. SingleInstance reuses running task
-	longAct := Action{Name: "sleep", Command: "sleep 5", SingleInstance: true}
+	// 2. Re-running same exited action reuses the exact same tab/ID
+	t1Again := mgr.Start(Action{Name: "echo", Command: "echo hello-actions"})
+	if t1Again.ID != t1.ID {
+		t.Fatalf("expected re-run of exited action to reuse task ID (%d != %d)", t1Again.ID, t1.ID)
+	}
+	if len(mgr.Tasks()) != 1 {
+		t.Fatalf("expected 1 task tab after reuse, got %d", len(mgr.Tasks()))
+	}
+
+	// 3. Running task is also reused
+	longAct := Action{Name: "sleep", Command: "sleep 5"}
 	t2a := mgr.Start(longAct)
 	t2b := mgr.Start(longAct)
 	if t2a.ID != t2b.ID {
-		t.Fatalf("expected SingleInstance to return same task ID (%d != %d)", t2a.ID, t2b.ID)
+		t.Fatalf("expected running same action to reuse task ID (%d != %d)", t2a.ID, t2b.ID)
 	}
 	if !mgr.Kill(t2a.ID) {
 		t.Fatal("expected Kill to succeed on running task")
+	}
+}
+
+func TestTUI2DNavigation(t *testing.T) {
+	st := &tuiState{
+		actions: []Action{
+			{Name: "b0", Command: "c0", Source: "Make"},
+			{Name: "b1", Command: "c1", Source: "Make"},
+			{Name: "b2", Command: "c2", Source: "Make"},
+			{Name: "b3", Command: "c3", Source: "Make"},
+		},
+		mgr: NewManager(),
+	}
+	st.applyFilter()
+
+	// Width 60 fits 2 columns of btnWidth=26 (26+2=28 each -> 2 cols per row)
+	var buf bytes.Buffer
+	st.renderMainMenu(&buf, 60, 4, 20)
+
+	// Start at b0 (row 0, col 0) -> down (j) should go to b2 (row 1, col 0)
+	st.moveSelection(0, 1)
+	if st.selected != 2 {
+		t.Fatalf("down from 0: got %d, want 2", st.selected)
+	}
+	// right (l) -> b3 (row 1, col 1)
+	st.moveSelection(1, 0)
+	if st.selected != 3 {
+		t.Fatalf("right from 2: got %d, want 3", st.selected)
+	}
+	// up (k) -> b1 (row 0, col 1)
+	st.moveSelection(0, -1)
+	if st.selected != 1 {
+		t.Fatalf("up from 3: got %d, want 1", st.selected)
+	}
+	// left (h) -> b0 (row 0, col 0)
+	st.moveSelection(-1, 0)
+	if st.selected != 0 {
+		t.Fatalf("left from 1: got %d, want 0", st.selected)
 	}
 }
 

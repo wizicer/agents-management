@@ -111,27 +111,43 @@ func (m *Manager) RunningCount() int {
 	return n
 }
 
-// Start launches action in its own process group. If action.SingleInstance is true
-// and an identical command is already running, Start returns that existing task.
+// Start launches action in its own process group, reusing the existing tab
+// for the same action: if already running, returns it; if exited, re-runs it in place.
 func (m *Manager) Start(action Action) *Task {
 	norm := normalizeCmd(action.Command)
-	if action.SingleInstance {
-		m.mu.RLock()
-		for _, existing := range m.tasks {
-			existing.mu.RLock()
-			same := existing.Status == StatusRunning && normalizeCmd(existing.Action.Command) == norm
-			existing.mu.RUnlock()
-			if same {
-				m.mu.RUnlock()
-				return existing
-			}
-		}
-		m.mu.RUnlock()
-	}
-
 	ctx, cancel := context.WithCancel(context.Background())
 
 	m.mu.Lock()
+	for _, existing := range m.tasks {
+		if normalizeCmd(existing.Action.Command) == norm && existing.Action.Cwd == action.Cwd {
+			existing.mu.Lock()
+			if existing.Status == StatusRunning {
+				existing.mu.Unlock()
+				m.mu.Unlock()
+				cancel()
+				return existing
+			}
+			existing.Action = action
+			existing.Status = StatusRunning
+			existing.ExitCode = 0
+			existing.StartedAt = time.Now()
+			existing.EndedAt = time.Time{}
+			existing.cancel = cancel
+			existing.pgid = 0
+			existing.mu.Unlock()
+
+			existing.appendLine("")
+			existing.appendLine(fmt.Sprintf("=== Re-run at %s ===", existing.StartedAt.Format("15:04:05")))
+			existing.appendLine(fmt.Sprintf("$ %s  (cwd: %s)", action.Command, action.Cwd))
+			existing.appendLine(strings.Repeat("-", 60))
+			m.mu.Unlock()
+
+			go m.runTask(ctx, existing)
+			m.notify()
+			return existing
+		}
+	}
+
 	id := m.nextID
 	m.nextID++
 	t := &Task{

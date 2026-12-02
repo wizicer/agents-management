@@ -509,19 +509,20 @@ func (st *tuiState) render() {
 
 	buf.WriteString("\x1b[H") // move cursor to (1,1)
 
-	// Row 1: Header
 	// Row 1: Header with clickable [x Quit] button on the top-right
+	// Keep 1-column margin (w-1) so VT100 pending-wrap + "\x1b[K" never erases the final ']'.
+	usableW := w - 1
 	title := fmt.Sprintf("am actions  (%s)", st.dir)
 	running := st.mgr.RunningCount()
 	runInfo := fmt.Sprintf("Running: %d  ", running)
 	quitBtn := "[x Quit]"
 	rightWidth := len([]rune(runInfo)) + len([]rune(quitBtn))
-	maxTitle := w - rightWidth - 1
+	maxTitle := usableW - rightWidth - 1
 	if maxTitle < 10 {
 		maxTitle = 10
 	}
 	shownTitle := truncateRunes(title, maxTitle)
-	pad := w - len([]rune(shownTitle)) - rightWidth
+	pad := usableW - len([]rune(shownTitle)) - rightWidth
 	if pad < 1 {
 		pad = 1
 	}

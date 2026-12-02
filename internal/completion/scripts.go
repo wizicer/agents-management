@@ -523,7 +523,7 @@ _am() {
                     'probe:Inspect basic info of a Herdr pane/terminal'
                     'read:Print screen and history of a Herdr pane/terminal'
                     'send:Send text to a Herdr pane/terminal with optional loop & delays'
-                    'space:Manage the current Herdr space (close)'
+                    'space:Manage the current Herdr space (exit, close)'
                 )
                 _describe -t hc_cmds 'hc subcommand' hc_cmds
             else
@@ -560,9 +560,12 @@ _am() {
                 space)
                     if (( CURRENT == 3 )); then
                         local -a space_cmds
-                        space_cmds=('close:Close all other terminals in current space, then exit self')
+                        space_cmds=(
+                            'exit:Exit all other terminals in current space, then exit self'
+                            'close:Alias for exit'
+                        )
                         _describe -t space_cmds 'space subcommand' space_cmds
-                    elif [[ $words[3] == "close" ]]; then
+                    elif [[ $words[3] == "exit" || $words[3] == "close" ]]; then
                         _arguments \
                             $global_opts \
                             '(-y --yes)'{-y,--yes}'[Skip confirmation prompt]' \
@@ -1052,8 +1055,8 @@ _am_completion() {
             COMPREPLY=($(compgen -W "probe read send space -h --help" -- "$cur"))
         elif [ "${words[2]}" = "space" ]; then
             if [ $cword -eq 3 ]; then
-                COMPREPLY=($(compgen -W "close -h --help" -- "$cur"))
-            elif [ "${words[3]}" = "close" ] && [[ "$cur" == -* ]]; then
+                COMPREPLY=($(compgen -W "exit close -h --help" -- "$cur"))
+            elif [[ "${words[3]}" == "exit" || "${words[3]}" == "close" ]] && [[ "$cur" == -* ]]; then
                 COMPREPLY=($(compgen -W "-y --yes --timeout -h --help" -- "$cur"))
             fi
         elif [ "${words[2]}" = "probe" ]; then

@@ -789,23 +789,6 @@ func (c *Client) SpaceClose(ctx context.Context, opts SpaceCloseOptions) error {
 		if !c.Quiet {
 			fmt.Fprintf(c.ErrOut, "🛑 Closing %d terminal(s) in space %q...\n", len(liveTargets), currentSpace.Name)
 		}
-		for _, t := range liveTargets {
-			_, _ = c.runCmdEnv(ctx, []string{"HC_TERMINAL_ID"}, "hc", "keys", "--", t.Terminal, "ctrl+c")
-		}
-		if err := c.Sleep(ctx, 150*time.Millisecond); err != nil {
-			return err
-		}
-		for _, t := range liveTargets {
-			_, _ = c.runCmdEnv(ctx, []string{"HC_TERMINAL_ID"}, "hc", "keys", "--", t.Terminal, "ctrl+c")
-		}
-		if err := c.Sleep(ctx, 250*time.Millisecond); err != nil {
-			return err
-		}
-		for _, t := range liveTargets {
-			if _, err := c.runCmdEnv(ctx, []string{"HC_TERMINAL_ID"}, "hc", "send", "--", t.Terminal, "exit"); err != nil {
-				fmt.Fprintf(c.ErrOut, "⚠️  Failed to send exit to %s: %v\n", t.Terminal, err)
-			}
-		}
 
 		nowFn := c.Now
 		if nowFn == nil {
@@ -814,6 +797,10 @@ func (c *Client) SpaceClose(ctx context.Context, opts SpaceCloseOptions) error {
 		deadline := nowFn().Add(timeout)
 		maxPolls := int(timeout/pollInterval) + 1
 		remaining := liveTargets
+
+		if err := c.sendExitSequence(ctx, remaining); err != nil {
+			return err
+		}
 
 		for attempt := 0; attempt < maxPolls; attempt++ {
 			var stillLive []spaceTarget
@@ -833,6 +820,13 @@ func (c *Client) SpaceClose(ctx context.Context, opts SpaceCloseOptions) error {
 			if err := c.Sleep(ctx, pollInterval); err != nil {
 				return err
 			}
+			// Re-send Ctrl+C x2 + exit periodically for remaining live terminals
+			// (e.g. nested ssh/tmux sessions where one exit only peels one layer).
+			if (attempt+1)%3 == 0 {
+				if err := c.sendExitSequence(ctx, remaining); err != nil {
+					return err
+				}
+			}
 		}
 
 		if len(remaining) > 0 {
@@ -850,6 +844,27 @@ func (c *Client) SpaceClose(ctx context.Context, opts SpaceCloseOptions) error {
 	}
 	if _, err := c.runCmdEnv(ctx, []string{"HC_TERMINAL_ID"}, "hc", "send", "--", self, "exit"); err != nil {
 		return fmt.Errorf("failed to exit current terminal %s: %w", self, err)
+	}
+	return nil
+}
+
+func (c *Client) sendExitSequence(ctx context.Context, targets []spaceTarget) error {
+	for _, t := range targets {
+		_, _ = c.runCmdEnv(ctx, []string{"HC_TERMINAL_ID"}, "hc", "keys", "--", t.Terminal, "ctrl+c")
+	}
+	if err := c.Sleep(ctx, 150*time.Millisecond); err != nil {
+		return err
+	}
+	for _, t := range targets {
+		_, _ = c.runCmdEnv(ctx, []string{"HC_TERMINAL_ID"}, "hc", "keys", "--", t.Terminal, "ctrl+c")
+	}
+	if err := c.Sleep(ctx, 250*time.Millisecond); err != nil {
+		return err
+	}
+	for _, t := range targets {
+		if _, err := c.runCmdEnv(ctx, []string{"HC_TERMINAL_ID"}, "hc", "send", "--", t.Terminal, "exit"); err != nil {
+			fmt.Fprintf(c.ErrOut, "⚠️  Failed to send exit to %s: %v\n", t.Terminal, err)
+		}
 	}
 	return nil
 }

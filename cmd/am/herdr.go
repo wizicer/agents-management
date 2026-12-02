@@ -23,7 +23,7 @@ Subcommands:
   probe [target]           Inspect basic info of a pane/terminal (default: partner)
   read [target] [options]  Read screen & history of a pane/terminal (default: partner)
   send <message> [options] Send text to a pane/terminal, with optional loop & delays
-  space close [options]    Close all other terminals in current space, then exit self
+  space exit [options]     Exit all other terminals in current space, then exit self (alias: close)
 
 Target Resolution:
   p, partner               Other panel in the same tab as $HC_TERMINAL_ID (prefers agent panel)
@@ -82,13 +82,16 @@ const herdrSpaceHelp = `Usage: am hc space <subcommand> [options]
 Manage the current Herdr space.
 
 Subcommands:
-  close [-y] [--timeout <dur>]  Close all other terminals in current space (Ctrl+C x2 + exit),
-                                then exit current terminal only if all others exited cleanly`
+  exit [-y] [--timeout <dur>]   Exit all other terminals in current space (Ctrl+C x2 + exit),
+                                then exit current terminal only if all others exited cleanly
+  close                         Alias for 'exit'`
 
-const herdrSpaceCloseHelp = `Usage: am hc space close [options]
+const herdrSpaceExitHelp = `Usage: am hc space exit [options]
+       am hc space close [options]
 
 Find all other live terminals in the same Herdr space as $HC_TERMINAL_ID,
-send Ctrl+C twice followed by 'exit' to each of them, and wait for them to exit.
+send Ctrl+C twice followed by 'exit' to each of them (retrying for nested
+ssh/tmux sessions), and wait for them to exit.
 If all other terminals exit cleanly, exits the current terminal as well;
 otherwise keeps the current terminal open and reports remaining live terminals.
 
@@ -123,8 +126,8 @@ func handleHerdr(args []string, showHelp bool, verbose, quiet bool) {
 		case "send":
 			fmt.Println(herdrSendHelp)
 		case "space":
-			if len(subArgs) > 0 && subArgs[0] == "close" {
-				fmt.Println(herdrSpaceCloseHelp)
+			if len(subArgs) > 0 && (subArgs[0] == "exit" || subArgs[0] == "close") {
+				fmt.Println(herdrSpaceExitHelp)
 			} else {
 				fmt.Println(herdrSpaceHelp)
 			}
@@ -166,7 +169,7 @@ func handleHerdrSpace(ctx context.Context, client *herdr.Client, args []string) 
 	sub := args[0]
 	subArgs := args[1:]
 	switch sub {
-	case "close":
+	case "exit", "close":
 		opts := herdr.SpaceCloseOptions{
 			Timeout: 10 * time.Second,
 		}
@@ -196,7 +199,7 @@ func handleHerdrSpace(ctx context.Context, client *herdr.Client, args []string) 
 				}
 				opts.Timeout = d
 			default:
-				fmt.Fprintf(os.Stderr, "Error: unknown argument %q for 'am hc space close'\n", a)
+				fmt.Fprintf(os.Stderr, "Error: unknown argument %q for 'am hc space %s'\n", a, sub)
 				os.Exit(1)
 			}
 		}

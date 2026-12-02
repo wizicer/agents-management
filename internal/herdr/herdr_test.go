@@ -573,3 +573,58 @@ func TestSpaceCloseConfirmationAbort(t *testing.T) {
 		t.Fatalf("expected abort error, got %v", err)
 	}
 }
+
+func TestSpaceCloseNestedShellNeedsMultipleExits(t *testing.T) {
+	// t21 has nested ssh/tmux so it only becomes finished after receiving 2 "exit" commands.
+	exitCounts := map[string]int{}
+	exited := map[string]bool{"t30": true, "t20": true}
+	var selfExited bool
+	r := &mockRunner{
+		handler: func(_ int, name string, args []string) mockResponse {
+			if name == "herdr-app" {
+				return mockResponse{stdout: sampleAppListJSON}
+			}
+			if name == "hc" && args[0] == "get" {
+				term := args[2]
+				if exited[term] {
+					return mockResponse{stdout: `{"address":"` + term + `","state":"finished"}`}
+				}
+				return mockResponse{stdout: `{"address":"` + term + `","state":"live"}`}
+			}
+			if name == "hc" && args[0] == "keys" {
+				return mockResponse{}
+			}
+			if name == "hc" && args[0] == "send" {
+				term := args[2]
+				msg := args[3]
+				if msg == "exit" {
+					if term == "t1z" {
+						selfExited = true
+					} else {
+						exitCounts[term]++
+						if exitCounts[term] >= 2 {
+							exited[term] = true
+						}
+					}
+				}
+				return mockResponse{}
+			}
+			return mockResponse{err: errors.New("unexpected")}
+		},
+	}
+	c, _, _ := newTestClient(r)
+	err := c.SpaceClose(context.Background(), SpaceCloseOptions{
+		Yes:          true,
+		Timeout:      3 * time.Second,
+		PollInterval: 200 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("expected nested exit to succeed after retry, got: %v", err)
+	}
+	if exitCounts["t21"] != 2 {
+		t.Fatalf("expected t21 to receive 2 exits, got %d", exitCounts["t21"])
+	}
+	if !selfExited {
+		t.Fatal("expected self t1z to exit once nested t21 exited")
+	}
+}

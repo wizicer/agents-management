@@ -21,6 +21,47 @@ inspect local agent sessions, and back up or archive finished projects.
 
 ## Installation
 
+### macOS: prebuilt binary
+
+The first macOS distribution round is validated locally. The public commands
+below become available after the first GitHub Release and tap update are published.
+Packages are built for Apple Silicon (`arm64`) and Intel (`amd64`).
+
+With Homebrew:
+
+```sh
+brew install wizicer/tap/am
+am --version
+```
+
+Homebrew installs Bash and Zsh completions. It manages upgrades and removal:
+
+```sh
+brew upgrade wizicer/tap/am
+brew uninstall wizicer/tap/am
+```
+
+Without Homebrew, download the installer and run it:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/wizicer/agents-management/main/install.sh -o install-am.sh
+sh install-am.sh
+```
+
+The installer selects your Mac's architecture, verifies the release checksum,
+checks the executable, and installs it into `~/.local/bin` without administrator
+privileges. It does not change shell startup files. Add that directory to your
+`PATH` if needed. To select a version or another directory:
+
+```sh
+sh install-am.sh --version 0.2.0 --bin-dir "$HOME/bin"
+```
+
+Re-run the installer to upgrade or select a previous release. Use the original
+installation channel to manage that installation. You can also download a
+platform archive and `checksums.txt` from [GitHub Releases](https://github.com/wizicer/agents-management/releases).
+Go is only needed when building from source.
+
 ### Build from source
 
 Install Go **1.26.3 or later**, then run these commands from a checkout of this
@@ -339,3 +380,5 @@ go build ./cmd/am
 The entry point and command help are in [cmd/am](cmd/am). Implementation packages
 live under [internal](internal). Read [agents.md](agents.md) for repository
 conventions, including command/help/completion synchronization and commit rules.
+For packaging, local installation checks, and the draft-release workflow, see
+[the release guide](docs/releasing.md).

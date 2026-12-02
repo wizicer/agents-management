@@ -57,8 +57,8 @@ be updated from the actual release assets before it is pushed for public use.
 
 ## Publish a version
 
-1. Confirm the project's license, public repository contents, and release version.
-   The tap's license does not establish the main project's licensing terms.
+1. Review the project's MIT license, public repository contents, and release version.
+   Release archives must include the main project's `LICENSE` file.
 2. Push the reviewed source changes and verify the ARM64 and Intel CI jobs.
 3. Create and push a semantic version tag such as `v0.2.0`.
 4. The release workflow waits for validation and creates a **draft** GitHub Release.

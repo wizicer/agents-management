@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -629,4 +630,41 @@ func ParseDuration(raw string) (time.Duration, error) {
 		return d, nil
 	}
 	return 0, fmt.Errorf("invalid duration %q (use e.g. 5s, 1m, or seconds like 5)", raw)
+}
+
+// ParseDelay parses either a duration (via ParseDuration) or a wall-clock time
+// ("HH:MM" with 1 colon or "HH:MM:SS" with 2 colons) into the duration until
+// the nearest upcoming occurrence relative to now.
+func ParseDelay(raw string, now time.Time) (time.Duration, error) {
+	s := strings.TrimSpace(raw)
+	if !strings.Contains(s, ":") {
+		return ParseDuration(s)
+	}
+
+	parts := strings.Split(s, ":")
+	if len(parts) != 2 && len(parts) != 3 {
+		return 0, fmt.Errorf("invalid time %q (use HH:MM or HH:MM:SS)", raw)
+	}
+
+	hour, err := strconv.Atoi(parts[0])
+	if err != nil || hour < 0 || hour > 23 {
+		return 0, fmt.Errorf("invalid hour in %q (must be 0-23)", raw)
+	}
+	minute, err := strconv.Atoi(parts[1])
+	if err != nil || minute < 0 || minute > 59 {
+		return 0, fmt.Errorf("invalid minute in %q (must be 0-59)", raw)
+	}
+	second := 0
+	if len(parts) == 3 {
+		second, err = strconv.Atoi(parts[2])
+		if err != nil || second < 0 || second > 59 {
+			return 0, fmt.Errorf("invalid second in %q (must be 0-59)", raw)
+		}
+	}
+
+	target := time.Date(now.Year(), now.Month(), now.Day(), hour, minute, second, 0, now.Location())
+	if !target.After(now) {
+		target = target.AddDate(0, 0, 1)
+	}
+	return target.Sub(now), nil
 }

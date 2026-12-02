@@ -410,3 +410,33 @@ func TestParseDuration(t *testing.T) {
 		}
 	}
 }
+
+func TestParseDelay(t *testing.T) {
+	now := time.Date(2026, 12, 2, 10, 46, 0, 0, time.Local)
+	cases := []struct {
+		in      string
+		want    time.Duration
+		wantErr bool
+	}{
+		{"30s", 30 * time.Second, false},
+		{"13:40", 2*time.Hour + 54*time.Minute, false},
+		{"13:40:15", 2*time.Hour + 54*time.Minute + 15*time.Second, false},
+		// Already passed today -> rolls over to nearest upcoming tomorrow
+		{"10:00", 23*time.Hour + 14*time.Minute, false},
+		// Exactly now -> next day
+		{"10:46", 24 * time.Hour, false},
+		{"25:00", 0, true},
+		{"13:60", 0, true},
+		{"13:40:60", 0, true},
+		{"1:2:3:4", 0, true},
+	}
+	for _, tc := range cases {
+		got, err := ParseDelay(tc.in, now)
+		if (err != nil) != tc.wantErr {
+			t.Fatalf("ParseDelay(%q) err=%v, wantErr=%v", tc.in, err, tc.wantErr)
+		}
+		if got != tc.want {
+			t.Fatalf("ParseDelay(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+}

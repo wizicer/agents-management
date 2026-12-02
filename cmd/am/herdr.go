@@ -63,7 +63,7 @@ Target & Input:
   -f, --file <path>        Read message content from file ('-' for stdin)
 
 Schedule Options:
-  -d, --delay <dur>        Wait before sending the first message (e.g. 30s, 1m, or 30)
+  -d, --delay <dur|time>   Wait before first send (e.g. 30s, 1m, 13:40, or 13:40:30)
   -i, --interval <dur>     Wait between consecutive sends in a loop (e.g. 10s, 1m)
   -n, --count <N>          Number of times to send (default: 1; 0 = infinite)
       --loop               Repeat indefinitely until interrupted (Ctrl+C)
@@ -262,7 +262,7 @@ func handleHerdrSend(ctx context.Context, client *herdr.Client, args []string) {
 			if !hasEq {
 				val = nextVal(&i, key)
 			}
-			d, err := herdr.ParseDuration(val)
+			d, err := herdr.ParseDelay(val, time.Now())
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 				os.Exit(1)

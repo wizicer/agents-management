@@ -61,9 +61,9 @@ be updated from the actual release assets before it is pushed for public use.
    Release archives must include the main project's `LICENSE` file.
 2. Push the reviewed source changes and verify the ARM64 and Intel CI jobs.
 3. Create and push a semantic version tag such as `v0.2.0`.
-4. The release workflow waits for validation and creates a **draft** GitHub Release.
-   Review its packages, checksums, executable metadata, and release notes before
-   publishing it. The workflow does not publish the draft automatically.
+4. The release workflow waits for validation and publishes the GitHub Release
+   using its repository-scoped token. Review the source and version before pushing
+   the tag; no local GitHub CLI or personal API token is required.
 5. Download both archives and `checksums.txt` from that release. Use the actual
    release artifacts rather than a local snapshot when updating the tap:
 

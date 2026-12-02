@@ -380,7 +380,7 @@ go build ./cmd/am
 The entry point and command help are in [cmd/am](cmd/am). Implementation packages
 live under [internal](internal). Read [agents.md](agents.md) for repository
 conventions, including command/help/completion synchronization and commit rules.
-For packaging, local installation checks, and the draft-release workflow, see
+For packaging, local installation checks, and the tagged-release workflow, see
 [the release guide](docs/releasing.md).
 
 ## License

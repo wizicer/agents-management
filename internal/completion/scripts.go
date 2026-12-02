@@ -46,6 +46,9 @@ _am_commands() {
         'ss:List AI Agent sessions (shortcut for am session list)'
         'shelf:Publish and update workspace deliverables (md, pdf, site zip) to shelf'
         'sh:Alias for shelf'
+        'action:Interactive PM2-style button dashboard for workspace commands'
+        'actions:Launch interactive button dashboard (alias for am action ui)'
+        'as:Alias for am actions'
         'config:Manage global client settings (Ollama URL, model, thinking, etc.)'
         'install:Install am CLI shell completions and configuration'
         'completion:Generate shell completion script (bash or zsh)'
@@ -516,6 +519,21 @@ _am() {
                     '1:directory:_files -/'
             fi
             ;;
+        action|actions|as)
+            if (( CURRENT == 2 )); then
+                local -a action_cmds
+                action_cmds=(
+                    'ui:Launch interactive clickable button dashboard'
+                    'tui:Alias for ui'
+                    'list:List discovered actions'
+                    'ls:Alias for list'
+                    'run:Run a discovered action directly'
+                )
+                _describe -t action_cmds 'action subcommand' action_cmds
+            elif [[ $words[2] == "list" || $words[2] == "ls" ]]; then
+                _arguments $global_opts '(--json)'--json'[Output actions as JSON]'
+            fi
+            ;;
         hc|herdr)
             if (( CURRENT == 2 )); then
                 local -a hc_cmds
@@ -720,7 +738,7 @@ _am_completion() {
         cword=$COMP_CWORD
     fi
 
-    local commands="status s sync git file push pull move mv archive bundle unarchive unbundle ssh et node grant revoke session sessions ss shelf sh config install completion version help"
+    local commands="status s sync git file push pull move mv archive bundle unarchive unbundle ssh et node grant revoke session sessions ss shelf sh action actions as config install completion version help"
     if command -v hc >/dev/null 2>&1; then
         commands="$commands hc herdr"
     fi
@@ -1055,6 +1073,13 @@ _am_completion() {
             COMPREPLY=($(compgen -W "-n --name --as --whole-dir -a --all -f --force --keep-file --json -h --help" -- "$cur"))
         else
             COMPREPLY=($(compgen -f -- "$cur"))
+        fi
+        ;;
+    action|actions|as)
+        if [ $cword -eq 2 ]; then
+            COMPREPLY=($(compgen -W "ui tui list ls run -h --help" -- "$cur"))
+        elif [[ "${words[2]}" == "list" || "${words[2]}" == "ls" ]] && [[ "$cur" == -* ]]; then
+            COMPREPLY=($(compgen -W "--json -h --help" -- "$cur"))
         fi
         ;;
     hc|herdr)

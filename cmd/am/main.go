@@ -51,6 +51,8 @@ Agent Session & Shelf Commands:
   session      Inspect which local Agent sessions (Antigravity, Codex, Devin) operated on projects
   sessions, ss Shortcut to list local Agent sessions (alias for 'am session list')
   shelf, sh    Publish & update repository deliverables (md, pdf, site zip) to ~/OneDrive/shelf
+  action       Interactive PM2-style button dashboard for workspace commands (ui, list, run)
+  actions, as  Shortcut to launch the interactive button dashboard ('am action ui')
 
 Access & Node Management Commands:
   ssh          SSH into remote node and land directly inside the workspace directory
@@ -1183,6 +1185,8 @@ func printHelp(args []string) {
 		fmt.Println(nodeHelp)
 	case "hc", "herdr":
 		handleHerdr(subArgs, true, false, false)
+	case "action", "actions", "as":
+		fmt.Println(actionHelp)
 	default:
 		printRootHelp()
 	}
@@ -1342,6 +1346,10 @@ func main() {
 		handleCompletion(subArgs, showHelp)
 	case "hc", "herdr":
 		handleHerdr(subArgs, showHelp, verbose, quiet)
+	case "action":
+		handleActions(subArgs, showHelp, false)
+	case "actions", "as":
+		handleActions(subArgs, showHelp, true)
 	case "__complete":
 		if len(subArgs) > 0 && subArgs[0] == "nodes" {
 			handleCompleteNodes(cfgMgr)

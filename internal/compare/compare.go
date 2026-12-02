@@ -936,11 +936,6 @@ func (res *NodeCompareResult) CollectDifferences() []string {
 		diffs = append(diffs, ui.Badge("Untracked", fmt.Sprintf("Diffs: local +%d, remote +%d, mismatch %d", res.Untracked.LocalOnlyCount, res.Untracked.RemoteOnlyCount, res.Untracked.MismatchCount), "yellow"))
 	}
 
-	// 5. Working-environment and operating-system differences.
-	if res.RemoteOS != "" && !strings.EqualFold(res.RemoteOS, runtime.GOOS) {
-		diffs = append(diffs, ui.Badge("Environment", fmt.Sprintf("OS: local(%s) ⟷ remote(%s)", runtime.GOOS, res.RemoteOS), "cyan"))
-	}
-
 	return diffs
 }
 

@@ -287,11 +287,6 @@ func (r *NodeStatusReport) CollectDifferences() []string {
 		diffs = append(diffs, ui.Badge("Untracked", fmt.Sprintf("Remote +%d", r.RemoteUntracked), "yellow"))
 	}
 
-	// 7. OS and working-environment differences.
-	if r.RemoteOS != "" && !strings.EqualFold(r.RemoteOS, runtime.GOOS) {
-		diffs = append(diffs, ui.Badge("Environment", fmt.Sprintf("OS: local(%s) ⟷ remote(%s)", runtime.GOOS, r.RemoteOS), "cyan"))
-	}
-
 	return diffs
 }
 

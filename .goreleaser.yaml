@@ -1,0 +1,45 @@
+version: 2
+
+project_name: am
+
+before:
+  hooks:
+    - sh scripts/release-completions.sh
+
+builds:
+  - id: am
+    main: ./cmd/am
+    binary: am
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+    goarch:
+      - arm64
+      - amd64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }} -X main.commit={{ .Commit }} -X main.buildDate={{ .Date }}
+
+archives:
+  - id: macos
+    formats:
+      - tar.gz
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - README.md
+      - src: build/completions/*
+        dst: completions
+        strip_parent: true
+
+checksum:
+  name_template: checksums.txt
+
+release:
+  draft: true
+  extra_files:
+    - glob: install.sh
+
+changelog:
+  use: git

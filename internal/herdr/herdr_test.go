@@ -372,19 +372,19 @@ func TestSendInitialDelayEffectiveTimeThreshold(t *testing.T) {
 		t.Fatalf("expected next-day effective time, got %q", errOut.String())
 	}
 
-	// >30m same day: includes HH:MM:SS
+	// >30m same day: includes HH:MM:SS and rounds sub-second display
 	errOut.Reset()
 	c.Now = func() time.Time { return time.Date(2026, 12, 2, 10, 0, 0, 0, time.Local) }
 	if err := c.Send(context.Background(), SendOptions{
 		Target:       "t21",
 		Message:      "hi",
 		Count:        1,
-		InitialDelay: 40 * time.Minute,
+		InitialDelay: 40*time.Minute + 52109*time.Microsecond,
 	}); err != nil {
 		t.Fatalf("Send 40m failed: %v", err)
 	}
-	if !strings.Contains(errOut.String(), "effective at 10:40:00") {
-		t.Fatalf("expected same-day effective time, got %q", errOut.String())
+	if !strings.Contains(errOut.String(), "Waiting 40m0s before sending to t21 (effective at 10:40:00)") {
+		t.Fatalf("expected rounded duration and same-day effective time, got %q", errOut.String())
 	}
 }
 

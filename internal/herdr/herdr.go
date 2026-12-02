@@ -504,9 +504,9 @@ func (c *Client) Send(ctx context.Context, opts SendOptions) error {
 					layout = "15:04:05"
 				}
 				fmt.Fprintf(c.ErrOut, "⏳ Waiting %s before sending to %s (effective at %s)...\n",
-					opts.InitialDelay, resolved.Terminal, effectiveAt.Format(layout))
+					formatDisplayDuration(opts.InitialDelay), resolved.Terminal, effectiveAt.Format(layout))
 			} else {
-				fmt.Fprintf(c.ErrOut, "⏳ Waiting %s before sending to %s...\n", opts.InitialDelay, resolved.Terminal)
+				fmt.Fprintf(c.ErrOut, "⏳ Waiting %s before sending to %s...\n", formatDisplayDuration(opts.InitialDelay), resolved.Terminal)
 			}
 		}
 		if err := c.Sleep(ctx, opts.InitialDelay); err != nil {
@@ -667,4 +667,11 @@ func ParseDelay(raw string, now time.Time) (time.Duration, error) {
 		target = target.AddDate(0, 0, 1)
 	}
 	return target.Sub(now), nil
+}
+
+func formatDisplayDuration(d time.Duration) string {
+	if d >= time.Second {
+		return d.Round(time.Second).String()
+	}
+	return d.String()
 }

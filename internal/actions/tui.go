@@ -46,10 +46,11 @@ type tuiState struct {
 	filterText string
 	scrollY    int
 	follow     bool
-	statusMsg  string
-	hitboxes   []hitbox
-	width      int
-	height     int
+	statusMsg    string
+	hitboxes     []hitbox
+	width        int
+	height       int
+	autoReturned map[int]time.Time
 }
 
 // RunTUI launches the interactive PM2-like clickable button dashboard.
@@ -74,12 +75,13 @@ func RunTUI(dir string) error {
 
 	w, h := getTermSize()
 	st := &tuiState{
-		dir:     dir,
-		actions: actions,
-		mgr:     mgr,
-		follow:  true,
-		width:   w,
-		height:  h,
+		dir:          dir,
+		actions:      actions,
+		mgr:          mgr,
+		follow:       true,
+		width:        w,
+		height:       h,
+		autoReturned: make(map[int]time.Time),
 	}
 	st.applyFilter()
 
@@ -103,6 +105,7 @@ func RunTUI(dir string) error {
 			st.width, st.height = getTermSize()
 			st.render()
 		case <-mgr.NotifyCh:
+			st.checkAutoReturn()
 			st.width, st.height = getTermSize()
 			st.render()
 		case <-ticker.C:
@@ -111,6 +114,30 @@ func RunTUI(dir string) error {
 				st.width, st.height = nw, nh
 				st.render()
 			}
+		}
+	}
+}
+
+func (st *tuiState) checkAutoReturn() {
+	if st.activeTab <= 0 {
+		return
+	}
+	tasks := st.mgr.Tasks()
+	if st.activeTab > len(tasks) {
+		st.activeTab = 0
+		return
+	}
+	t := tasks[st.activeTab-1]
+	status, exitCode, started, _, _ := t.Snapshot()
+	if status == StatusExited && exitCode == 0 {
+		if st.autoReturned == nil {
+			st.autoReturned = make(map[int]time.Time)
+		}
+		if !st.autoReturned[t.ID].Equal(started) {
+			st.autoReturned[t.ID] = started
+			tabNum := st.activeTab
+			st.activeTab = 0
+			st.statusMsg = fmt.Sprintf("✓ %s exited 0 (press %d or Tab to view log)", t.Action.Name, tabNum)
 		}
 	}
 }

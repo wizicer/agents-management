@@ -216,6 +216,58 @@ func TestTUI2DNavigation(t *testing.T) {
 	}
 }
 
+func TestTUIAutoReturnOnExitZero(t *testing.T) {
+	mgr := NewManager()
+	defer mgr.StopAll()
+
+	st := &tuiState{
+		mgr:          mgr,
+		autoReturned: make(map[int]time.Time),
+	}
+
+	// 1. Exit 0 -> auto-returns to Main Menu (tab 0), keeping task tab alive
+	tOK := mgr.Start(Action{Name: "ok", Command: "true"})
+	st.activeTab = 1
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		s, _, _, _, _ := tOK.Snapshot()
+		if s == StatusExited {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	st.checkAutoReturn()
+	if st.activeTab != 0 {
+		t.Fatalf("expected auto-return to tab 0 on exit 0, got tab %d", st.activeTab)
+	}
+	if len(mgr.Tasks()) != 1 {
+		t.Fatalf("expected task tab to remain open, got %d tasks", len(mgr.Tasks()))
+	}
+
+	// Switching back to tab 1 to inspect log should stay on tab 1
+	st.activeTab = 1
+	st.checkAutoReturn()
+	if st.activeTab != 1 {
+		t.Fatalf("expected user-reopened tab 1 to stay open, got tab %d", st.activeTab)
+	}
+
+	// 2. Non-zero exit -> stays on task tab so user sees failure output
+	tFail := mgr.Start(Action{Name: "fail", Command: "false"})
+	st.activeTab = 2
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		s, _, _, _, _ := tFail.Snapshot()
+		if s == StatusExited {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	st.checkAutoReturn()
+	if st.activeTab != 2 {
+		t.Fatalf("expected non-zero exit to remain on tab 2, got tab %d", st.activeTab)
+	}
+}
+
 func TestParseInputSeqMouseAndKeys(t *testing.T) {
 	ev, n := parseInputSeq([]byte("\x1b[<0;15;8M"))
 	if ev.key != "mouse" || ev.btn != 0 || ev.mouseX != 15 || ev.mouseY != 8 || ev.isMove || n != 10 {

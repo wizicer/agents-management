@@ -957,7 +957,7 @@ func PrintResults(results []*NodeCompareResult, jsonOutput bool) error {
 
 		osDesc := res.RemoteOS
 		if res.RemoteOS != "" && !strings.EqualFold(res.RemoteOS, runtime.GOOS) {
-			osDesc = ui.Cyan(fmt.Sprintf("%s (different from local %s)", res.RemoteOS, runtime.GOOS))
+			osDesc = ui.Cyan(res.RemoteOS)
 		}
 		fmt.Printf("  Target Node:     %s (%s)\n", res.Node, osDesc)
 		fmt.Printf("  Remote Path:     %s\n", res.RemotePath)

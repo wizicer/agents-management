@@ -330,7 +330,7 @@ func (m *StatusManager) printDashboard(reports []*NodeStatusReport, defaultNode 
 
 		connDesc := r.RemoteOS
 		if r.RemoteOS != "" && !strings.EqualFold(r.RemoteOS, runtime.GOOS) {
-			connDesc = ui.Cyan(fmt.Sprintf("%s (different from local %s)", r.RemoteOS, runtime.GOOS))
+			connDesc = ui.Cyan(r.RemoteOS)
 		}
 		fmt.Printf("   📶 Connection:    Online (%s)\n", connDesc)
 		fmt.Printf("   🌐 Remote Path:   %s\n", r.RemotePath)
